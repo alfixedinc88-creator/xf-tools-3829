@@ -24907,9 +24907,11 @@ async function shipTrackingHistory(url, env) {
     env.DB.prepare(`SELECT * FROM ship_nostock_log WHERE UPPER(tracking) = ? ORDER BY id DESC LIMIT 20`).bind(clean).all().catch(()=>({results:[]})),
   ]);
 
+  // 🧭 Owner (2026-11-28): "if they use Picking by scan the record needs to show that too" — the pick of an order that was picked by scan says so
+  const pvRows = await shipPickVerifyRows(env, clean), byScan = pvRows.length > 0;
   for (const r of (picks.results || [])) {
     events.push({
-      type: 'pick', icon: '🧺', label: 'Picked', at: r.timestamp || '', by: r.initials || '',
+      type: 'pick', icon: byScan ? '🧭' : '🧺', label: byScan ? 'Picked — 🧭 Picking by scan' : 'Picked', at: r.timestamp || '', by: r.initials || '', byScan,
       detail: 'Order #' + (r.order_num || '—') + (r.carrier ? ' · ' + r.carrier : ''),
     });
   }
@@ -24981,7 +24983,7 @@ async function shipTrackingHistory(url, env) {
     }
   }
   // 🧭 Picked by scan (owner 2026-11-07): each item checked by its barcode, counted to the order's quantity
-  for (const r of await shipPickVerifyRows(env, clean)) {
+  for (const r of pvRows) {
     let lines = [], wrong = []; try { lines = JSON.parse(r.lines || '[]'); } catch (_) {} try { wrong = JSON.parse(r.wrong || '[]'); } catch (_) {}
     const sc = lines.reduce((a, l) => a + (l.scanned || 0), 0), ty = lines.reduce((a, l) => a + (l.typed || 0), 0), op = lines.reduce((a, l) => a + (l.opened || 0), 0);
     events.push({ type: 'pick-verify', icon: '🧭', label: r.complete ? 'Picked by scan — every item checked' : 'Picked by scan — NOT finished', at: r.done_at || r.started_at || '', by: r.by_user || '',
@@ -25049,6 +25051,7 @@ async function handleShipRoute(url, method, request, env, session, ctx) {
     if (path === '/ship/photo-report' && method === 'POST') return await shipPhotoReport(request, env, session); // ⚠ Wrong photo (Picking / Packing)
     if (path === '/ship/tracking-history' && method === 'GET') return await shipTrackingHistory(url, env);
     if (path === '/ship/carrier-tracking' && method === 'GET') return await shipCarrierTracking(url, env);
+    if (path === '/ship/dropoff-check' && method === 'GET') return await shipDropoffCheck(url, env, session); // 🚚 never scanned by USPS / UPS, by who dropped it off
     if (path === '/ship/package' && method === 'GET') return await shipPackageCheck(url, env);
     if (path === '/ship/manifest'     && method === 'GET')  return await shipGetManifest(url, env);
     if (path === '/ship/status-upload'&& method === 'POST') return await shipStatusUpload(request, env);
@@ -27757,6 +27760,56 @@ async function shipCarrierTracking(url, env) {
   const state = del ? 'delivered' : !events.length ? 'no_scan' : /exception|return|undeliver|attempt|alert|held|refused/i.test((last.status || '') + ' ' + (last.text || '')) ? 'problem'
     : /out for delivery/i.test((last.status || '') + ' ' + (last.text || '')) ? 'out_for_delivery' : 'in_transit';
   return J({ ok: true, tracking, carrier, link, state, deliveredAt: del ? del.at : null, deliveredWhere: del ? del.where : '', last, events });
+}
+
+// 🚚 Owner (2026-11-28): "I need to see which tracking number never got scanned at USPS — to make sure no one steals our package when they
+// drop it off from our location to USPS or UPS; if every time only he drops it off and he always has a high chance the package is never
+// scanned, we have to keep an eye on him". GET /ship/dropoff-check?days=14&page=1 (Mgmt / Admin / Owner): every label PACKED in the last N days
+// (older than 24 h, cancelled labels left out), who dropped it off (the first 🚚 USPS drop-off run that left after it was packed, within
+// 3 days — the same as Order Lookup's Activity History) and whether the carrier EVER scanned it. "Label created / pre-shipment / awaiting
+// item / UPS has not received it" are not scans (the label exists, the box is not in their hands). A first real scan is kept
+// (ship_carrier_scan) and never asked again; "no scan yet" is asked again after 6 h. Veeqo has no shipment → "can't check" (Stamps.com…).
+const SHIP_NOT_A_SCAN = /label (was |has been )?created|shipping label|label printed|awaiting item|pre[-_ ]?(shipment|transit)|shipment information|info(rmation)? (received|sent)|electronic|has not (yet )?received|not yet received|billing information|order processed|ready for ups|manifest/i;
+function shipFirstRealScan(events) { // → the earliest event that is a real carrier scan, or null
+  const real = (events || []).filter(e => !SHIP_NOT_A_SCAN.test((e.status || '') + ' ' + (e.description || e.message || '')) && (e.timestamp || e.occurred_at || e.created_at));
+  real.sort((a, b) => Date.parse(a.timestamp || a.occurred_at || a.created_at) - Date.parse(b.timestamp || b.occurred_at || b.created_at));
+  const f = real[0]; return f ? { at: new Date(Date.parse(f.timestamp || f.occurred_at || f.created_at)).toISOString(), text: String(f.description || f.message || f.status || '').slice(0, 120), where: _carrierEvtLoc(f.location || f.address) } : null;
+}
+async function shipDropoffCheck(url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  const roles = (session && session.roles) || [];
+  if (!roles.some(r => r === 'mgmt' || r === 'admin' || r === 'owner')) return J({ ok: false, error: 'Mgmt / Admin / Owner only' }, 403);
+  await ensureShipD1Tables(env);
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS ship_carrier_scan (tracking TEXT PRIMARY KEY, state TEXT, first_at TEXT, first_text TEXT, checked_at TEXT)').run();
+  const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1), SIZE = 40;
+  const now = Date.now(), since = new Date(now - days * 86400000).toISOString(), until = new Date(now - 24 * 3600000).toISOString();
+  const rows = await d1All(env, `SELECT UPPER(REPLACE(tracking, ' ', '')) AS tracking, MIN(timestamp) AS packed_at, MAX(initials) AS packed_by, MAX(order_num) AS order_num, MAX(carrier) AS carrier, MAX(shipment_id) AS shipment_id
+    FROM ship_scan_log WHERE timestamp >= ? AND timestamp <= ? GROUP BY UPPER(REPLACE(tracking, ' ', '')) ORDER BY packed_at LIMIT ? OFFSET ?`, [since, until, SIZE + 1, (page - 1) * SIZE]).catch(() => []);
+  const hasMore = rows.length > SIZE; rows.length = Math.min(rows.length, SIZE);
+  const cancelled = new Set(); if (rows.length) (await d1All(env, `SELECT UPPER(REPLACE(tracking, ' ', '')) AS t FROM ship_cancel_label_log WHERE UPPER(REPLACE(tracking, ' ', '')) IN (${rows.map(() => '?').join(',')})`, rows.map(r => r.tracking)).catch(() => [])).forEach(r => cancelled.add(r.t));
+  const runs = await d1All(env, 'SELECT name, left_at, returned_at FROM ship_usps_run_log WHERE left_at >= ? ORDER BY left_at', [since]).catch(() => []);
+  const runFor = at => { const t = Date.parse(at); return runs.find(r => { const l = Date.parse(r.left_at); return l >= t && l <= t + 3 * 86400000; }) || null; };
+  const cache = {}; if (rows.length) (await d1All(env, `SELECT * FROM ship_carrier_scan WHERE tracking IN (${rows.map(() => '?').join(',')})`, rows.map(r => r.tracking)).catch(() => [])).forEach(r => { cache[r.tracking] = r; });
+  const out = [];
+  const one = async r => {
+    if (cancelled.has(r.tracking)) return null;
+    const carrier = r.carrier || detectShipCarrier(r.tracking), run = runFor(r.packed_at), base = { tracking: r.tracking, carrier, orderNum: r.order_num || '', packedBy: r.packed_by || '', packedAt: r.packed_at,
+      droppedBy: run ? String(run.name || '').trim() : '', leftAt: run ? run.left_at : '', link: veeqoTrackingUrl(carrier, r.tracking) };
+    let c = cache[r.tracking];
+    if (!(c && c.state === 'scanned') && !(c && c.state === 'no_scan' && now - Date.parse(c.checked_at) < 6 * 3600000) && env.VEEQO_API_KEY) {
+      let sid = r.shipment_id || '';
+      if (!sid) { const lk = await veeqoLookupByTrackingSafe(env, r.tracking); if (lk.order) sid = veeqoExtractShipmentId(lk.order); }
+      let st = 'unknown', f = null;
+      if (sid) { const ev = await veeqoGetTrackingEventsSafe(env, sid); if (!ev.error) { f = shipFirstRealScan(ev.events); st = f ? 'scanned' : 'no_scan'; } else st = c ? c.state : 'unknown'; }
+      c = { tracking: r.tracking, state: st, first_at: f ? f.at : null, first_text: f ? (f.text + (f.where ? ' · ' + f.where : '')) : null, checked_at: new Date().toISOString() };
+      await env.DB.prepare('INSERT INTO ship_carrier_scan (tracking, state, first_at, first_text, checked_at) VALUES (?,?,?,?,?) ON CONFLICT(tracking) DO UPDATE SET state = excluded.state, first_at = excluded.first_at, first_text = excluded.first_text, checked_at = excluded.checked_at')
+        .bind(c.tracking, c.state, c.first_at, c.first_text, c.checked_at).run().catch(() => {});
+    }
+    const from = Date.parse(base.leftAt || base.packedAt), firstAt = c && c.first_at ? Date.parse(c.first_at) : 0;
+    return { ...base, state: (c && c.state) || 'unknown', firstScanAt: c && c.first_at || null, firstScanText: c && c.first_text || '', hoursToScan: firstAt && from ? Math.round((firstAt - from) / 360000) / 10 : null };
+  };
+  for (let i = 0; i < rows.length; i += 5) (await Promise.all(rows.slice(i, i + 5).map(one))).forEach(x => { if (x) out.push(x); });
+  return J({ ok: true, page, hasMore, days, since, until, rows: out });
 }
 
 // ── GET /ship/lookup?tracking= ────────────────────────────────────────────────

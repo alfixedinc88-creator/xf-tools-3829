@@ -15177,5 +15177,55 @@ console.log('\n📋 The Stock In list (scan the box you are putting away) shows 
     /<div class="icard" id="inv-sil-card" style="display:none">/.test(ih) && /var silCard = g\("inv-sil-card"\); if \(silCard\) silCard\.style\.display = mode === "in" \? "block" : "none";/.test(ih));
 }
 
+// Owner (2026-11-28): "Pack & Ship → Order Lookup: if they use Picking by scan the record needs to show that too; and I need to see which
+// tracking number never got scanned at USPS — to make sure no one steals our package when they drop it off at USPS or UPS; if every time only
+// he drops it off and he always has a high chance the package is never scanned, we have to keep an eye on him".
+console.log('\n🚚 Never scanned by USPS / UPS — by who dropped it off; Order Lookup shows 🧭 Picking by scan + who handled it');
+{
+  await get('/ship/picks?date=2026-01-01'); // the ship tables
+  const realFetch = globalThis.fetch; let vCalls = 0;
+  const T0 = Date.now() - 3 * 86400000, iso = ms => new Date(ms).toISOString(), day = ms => iso(ms).slice(0, 10);
+  const A = '9400100000000000099001', B = '9400100000000000099002', C = '9400100000000000099003', D = '9400100000000000099004', E1 = '1Z999AA10199990005';
+  const ins = sq.prepare('INSERT INTO ship_scan_log (date, timestamp, tracking, carrier, initials, shipment_id, order_num) VALUES (?,?,?,?,?,?,?)');
+  ins.run(day(T0), iso(T0), A, 'USPS', 'PK', '901', 'O-1'); ins.run(day(T0), iso(T0 + 60000), B, 'USPS', 'PK', '902', 'O-2'); ins.run(day(T0), iso(T0 + 120000), D, 'USPS', 'PK', '904', 'O-4');
+  ins.run(day(T0), iso(T0 + 5 * 3600000), C, 'USPS', 'MG', '903', 'O-3'); ins.run(day(T0), iso(T0 + 5 * 3600000 + 60000), E1, 'UPS', 'MG', '905', 'O-5');
+  sq.prepare('INSERT INTO ship_usps_run_log (date, name, left_at, returned_at, logged_in_by) VALUES (?,?,?,?,?)').run(day(T0), 'DR1', iso(T0 + 3600000), iso(T0 + 2 * 3600000), 'TS');
+  sq.prepare('INSERT INTO ship_usps_run_log (date, name, left_at, returned_at, logged_in_by) VALUES (?,?,?,?,?)').run(day(T0), 'DR2', iso(T0 + 6 * 3600000), null, 'TS');
+  sq.prepare('INSERT INTO ship_cancel_label_log (date, timestamp, tracking, canceled_by) VALUES (?,?,?,?)').run(day(T0), iso(T0), D, 'TS');
+  globalThis.fetch = async (u, o) => { u = String(u); const J = x => new Response(JSON.stringify(x), { headers: { 'Content-Type': 'application/json' } }); let mm;
+    if ((mm = u.match(/shipping\/tracking_events\/(\d+)/))) { vCalls++;
+      if (mm[1] === '901') return J([{ timestamp: iso(T0 + 2 * 3600000), description: 'Shipping Label Created, USPS Awaiting Item' }, { timestamp: iso(T0 + 4 * 3600000), description: 'Accepted at USPS Origin Facility', location: { city: 'BROOKLYN', state: 'NY' } }]);
+      if (mm[1] === '902') return J([{ timestamp: iso(T0 + 2 * 3600000), status: 'pre_transit', description: 'Shipping Label Created, USPS Awaiting Item' }]);
+      if (mm[1] === '905') return J([{ timestamp: iso(T0 + 7 * 3600000), description: 'Shipper created a label, UPS has not received the package yet.' }]);
+      return J([]); }
+    return realFetch(u, o); };
+  env.VEEQO_API_KEY = 'k';
+  const pkT = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+  const no = await call('/ship/dropoff-check?days=7', { headers: { 'X-Cred-Token': pkT } });
+  const r1 = await get('/ship/dropoff-check?days=7'), calls1 = vCalls, r2 = await get('/ship/dropoff-check?days=7'), calls2 = vCalls - calls1;
+  const R = t => (r1.rows || []).find(x => x.tracking === t) || {};
+  check('A (DR1, "Accepted at USPS Origin Facility") scanned, 3 h after drop-off; B (DR1, only "Label Created, Awaiting Item") NEVER scanned; C (DR2, no events) never; UPS "has not received" never; a cancelled label left out; a picker can\'t see it (403)',
+    no.status === 403 && r1.ok && R(A).state === 'scanned' && R(A).droppedBy === 'DR1' && R(A).hoursToScan === 3 && /Accepted/.test(R(A).firstScanText) && R(B).state === 'no_scan' && R(B).droppedBy === 'DR1'
+      && R(C).state === 'no_scan' && R(C).droppedBy === 'DR2' && R(E1).state === 'no_scan' && R(E1).droppedBy === 'DR2' && !(r1.rows || []).some(x => x.tracking === D), r1.rows);
+  check('…a first scan is kept (not asked again); "no scan yet" is asked again only after 6 h', calls1 === 4 && calls2 === 0 && (r2.rows || []).find(x => x.tracking === A).state === 'scanned', { calls1, calls2 });
+  const { readFileSync: rfD } = await import('node:fs');
+  const ph = rfD(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  const fnP = n => { const a = ph.indexOf('function ' + n + '('); return ph.slice(a, ph.indexOf('\n}\n', a) + 3); };
+  const stats = new Function(fnP('psDropoffStats') + '; return psDropoffStats;')()(r1.rows), S = w => stats.find(b => b.who === w) || {};
+  check('per person: DR1 2 packages, 1 never scanned = 50%; DR2 2 packages, 2 never = 100% (listed first); the card is in 📦 Undelivered Report (Mgmt) with a 🧩 Pages & Tabs check mark',
+    S('DR2').n === 2 && S('DR2').never === 2 && S('DR2').pct === 100 && S('DR1').n === 2 && S('DR1').never === 1 && S('DR1').pct === 50 && stats[0].who === 'DR2'
+      && /<div class="ps-card" id="ps-dropoff-card"/.test(ph) && ph.indexOf('id="ps-dropoff-card"') > ph.indexOf('id="ps-undelivered-content"') && /sel: '#ps-dropoff-card'/.test(rfD(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), stats);
+  // Order Lookup: picked by scan
+  sq.prepare('INSERT INTO ship_pick_log (date, timestamp, tracking, carrier, initials, order_num) VALUES (?,?,?,?,?,?)').run(day(T0), iso(T0 - 600000), A, 'USPS', 'KL', 'O-1');
+  await post('/ship/pick-verify', { tracking: A, orderNum: 'O-1', startedAt: iso(T0 - 600000), doneAt: iso(T0 - 500000), complete: true, lines: [{ sku: 'X', partNum: '1-1-1=10', need: 1, got: 1, scanned: 1 }] });
+  const h = await get('/ship/tracking-history?tracking=' + A), pick = (h.events || []).find(e => e.type === 'pick');
+  const handled = new Function(fnP('psOlHandledHtml') + '; return psOlHandledHtml;')()(h.events);
+  check('Order Lookup → Activity History: the pick says "Picked — 🧭 Picking by scan"; the 👣 line on top: 🧭 Picked by scan ✓ every item checked · 📦 Packed — PK · 🚚 Dropped off — DR1',
+    pick && /Picking by scan/.test(pick.label) && pick.byScan && /🧭 Picked by scan — <b>TS<\/b> <span[^>]*>✓ every item checked/.test(handled) && /📦 Packed — <b>PK<\/b>/.test(handled) && /🚚 Dropped off — <b>DR1<\/b>/.test(handled)
+      && /el\.innerHTML = d\.ok \? psOlHandledHtml\(d\.events\) \+ _psRenderTrackingHistory\(d\.events\)/.test(ph), { pick, handled });
+  globalThis.fetch = realFetch; delete env.VEEQO_API_KEY;
+  sq.exec(`DELETE FROM ship_scan_log WHERE tracking IN ('${A}','${B}','${C}','${D}','${E1}'); DELETE FROM ship_usps_run_log WHERE name IN ('DR1','DR2'); DELETE FROM ship_cancel_label_log WHERE tracking = '${D}'; DELETE FROM ship_pick_log WHERE tracking = '${A}'; DELETE FROM ship_pick_verify WHERE tracking = '${A}'; DELETE FROM ship_carrier_scan`);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
