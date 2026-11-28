@@ -1313,6 +1313,8 @@ body {
       <input id="ps-pks-inp" type="text" autocomplete="off" placeholder="scan here…" onkeydown="if(event.key==='Enter'){event.preventDefault();psPksScan(this.value);}"
         style="width:100%;box-sizing:border-box;padding:12px;border:2px solid var(--border);border-radius:10px;font-size:16px;background:var(--bg);color:var(--text)">
       <div id="ps-pks-msg" style="margin-top:8px"></div>
+      <!-- 🔢 Owner (2026-11-28): "if we don't have the barcode on the bag we scan the SKU — when we scan the SKU, auto pop up how many pieces we need" -->
+      <div id="ps-pks-pop" style="display:none;position:fixed;inset:0;z-index:9000;background:rgba(15,23,42,.55);align-items:center;justify-content:center;padding:16px"></div>
       <div id="ps-pks-out"></div>
     </div>
   </div>
@@ -6878,6 +6880,7 @@ function psPksLabelEcho(v) {
 }
 window.psPksScan = function(v) {
   v = String(v || '').trim(); var inp = document.getElementById('ps-pks-inp'); if (inp) inp.value = ''; if (!v) return;
+  var _pop = document.getElementById('ps-pks-pop'); if (_pop && _pop.style && _pop.style.display === 'flex') { _pop.style.display = 'none'; _pop.innerHTML = ''; } // 🔢 another scan → the SKU pop-up closes, nothing counted for it
   var tr = typeof psNormalizeTracking === 'function' ? psNormalizeTracking(v) : '';
   if (tr) { // a shipping label (UPS / USPS — the same check as 🧺 Picking)
     if (PKS && PKS.tracking === tr) { if (!PKS.labelAt || Date.now() - PKS.labelAt > 6000) psPksMsg('This order is open — scan the items', 'warn'); return; }
@@ -6955,6 +6958,11 @@ function psPksItem(v) {
   var me = PKS, code = String(v).trim().toUpperCase(), dig = psPksDigits(code);
   var spotHit = me.lines.filter(function(l) { return l.spots.some(function(s) { return String(s.location).toUpperCase() === code; }) || (code.indexOf('=') < 0 && /^\d+(-\d+)+$/.test(code) && l.parent === code); })[0];
   if (spotHit && !(dig.length >= 8 && spotHit.codes[dig])) { spotHit.spotOk = true; me.cur = me.lines.indexOf(spotHit); psPksMsg('📍 Right shelf for ' + _psAlEsc(spotHit.partNum || spotHit.sku) + ' — now scan each bag', 'ok'); psPksRender(); return; }
+  // 🔢 the order's SKU scanned (no barcode on the bag, owner 2026-11-28) → a pop-up: how many PIECES this item needs → one tap = taken.
+  // Only the listing SKU of a line on this order (e.g. XFB10=3/4, 8=3/8XA) — anything that is a part # (24-1-8=10X, a set bag 24-2-1&2=2)
+  // still counts as one bag, as before.
+  var skuHit = !/^\d+(-\d+)+/.test(code) && me.lines.filter(function(l) { return l.got < l.need && String(l.sku || '').trim().toUpperCase() === code; })[0];
+  if (skuHit) { me.cur = me.lines.indexOf(skuHit); psPksRender(); psPksSkuPop(me.cur); return; }
   if (/^[A-Z0-9]+=\d/.test(code) && code.indexOf('-') > 0 && !/^\d/.test(code)) { psPksBuzz(); psPksSay('Wrong shelf'); psPksMsg('❌ ' + _psAlEsc(code) + ' — nothing for this order on that shelf', 'bad'); me.wrong.push({ code: code, part: '', at: new Date().toISOString() }); return; }
   var local = null; me.lines.forEach(function(l) {
     var k = dig.length >= 8 && l.codes[dig] ? dig : dig.length === 11 ? Object.keys(l.codes).filter(function(c) { return c.length === 12 && c.slice(1) === dig; })[0] : null; // a scanner that drops the first digit
@@ -6997,6 +7005,33 @@ function psPksItem(v) {
     psPksAfter();
   });
 }
+// 🔢 the SKU pop-up: the item, the pieces still needed (big), the count box (filled in with what is left) and ✅ — kept as typed "by SKU"
+function psPksSkuPop(i) {
+  var pop = document.getElementById('ps-pks-pop'), l = PKS && PKS.lines[i]; if (!pop || !l) return;
+  var e = _psAlEsc, left = Math.round((l.need - l.got) * 100) / 100;
+  pop.innerHTML = '<div style="background:var(--bg2,#fff);color:var(--text);border-radius:16px;padding:18px;max-width:420px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.35);text-align:center">'
+    + (l.image ? '<img src="' + e(l.image) + '" alt="" style="width:110px;height:110px;object-fit:contain;border-radius:10px;background:#fff">' : '')
+    + '<div style="font-family:var(--mono);font-weight:900;font-size:18px;margin-top:6px">' + e(l.partNum || l.sku) + '</div>'
+    + '<div style="font-size:13px;color:var(--text2)">SKU ' + e(l.sku) + (l.name ? ' · ' + e(l.name) : '') + '</div>'
+    + '<div style="font-size:14px;margin-top:10px">Grab</div><div id="ps-pks-pop-need" style="font-size:56px;font-weight:900;line-height:1.05;color:var(--accent)">' + left + ' pcs</div>'
+    + '<div style="font-size:13px;color:var(--text2)">' + l.qty + ' × ' + l.unit + ' pcs = ' + l.need + ' pcs' + (l.got ? ' · ' + l.got + ' already picked' : '') + '</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:12px"><span style="font-size:13px">Pieces I took:</span>'
+    + '<input id="ps-pks-pop-n" type="number" inputmode="decimal" min="0" value="' + left + '" style="width:110px;padding:10px;font-size:20px;font-weight:800;text-align:center;border:2px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text)"></div>'
+    + '<button type="button" onclick="psPksPopOk(' + i + ')" style="width:100%;margin-top:12px;padding:14px;border-radius:12px;border:none;background:var(--green,#16a34a);color:#fff;font-weight:900;font-size:18px;cursor:pointer">✅ Took them</button>'
+    + '<button type="button" onclick="psPksPopClose()" style="width:100%;margin-top:8px;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text3);cursor:pointer">Cancel (nothing counted)</button></div>';
+  pop.style.display = 'flex';
+  psPksMsg('🔢 ' + e(l.partNum || l.sku) + ' — grab <b>' + left + ' pcs</b>, then tap ✅', 'warn'); psPksSay(left + ' pieces');
+}
+window.psPksPopClose = function() { var pop = document.getElementById('ps-pks-pop'); if (pop) { pop.style.display = 'none'; pop.innerHTML = ''; } if (window.psPksFocus) window.psPksFocus(); };
+window.psPksPopOk = function(i) {
+  var l = PKS && PKS.lines[i], inp = document.getElementById('ps-pks-pop-n'); if (!l || PKS.done) return window.psPksPopClose();
+  var left = Math.round((l.need - l.got) * 100) / 100, n = Math.round((parseFloat(inp && inp.value) || 0) * 100) / 100;
+  if (!(n > 0)) return;
+  if (n > left) { psPksBuzz(); psPksMsg('⚠ ' + n + ' is more than the ' + left + ' pcs still needed — count again', 'bad'); return; }
+  l.got = Math.round((l.got + n) * 100) / 100; l.typed = Math.round((l.typed + n) * 100) / 100; l.bySku = Math.round(((l.bySku || 0) + n) * 100) / 100; PKS.cur = i;
+  window.psPksPopClose();
+  psPksMsg('🔢 ' + _psAlEsc(l.partNum || l.sku) + ' — ' + n + ' pcs (by SKU scan) · ' + l.got + ' of ' + l.need, 'ok'); try { if (typeof _psBeep === 'function') _psBeep(880, 70); } catch (e) {} psPksAfter();
+};
 // ✋ no barcode / from an open bag: the pieces taken (kept as typed)
 window.psPksType = function(i) {
   var l = PKS && PKS.lines[i]; if (!l) return; var left = Math.round((l.need - l.got) * 100) / 100;
@@ -7032,7 +7067,7 @@ window.psPksStop = function() {
 function psPksSave(complete, note) {
   var me = PKS; if (!me || me.saved) return; me.saved = true;
   _psPostWithTimeout(PS_WORKER + '/ship/pick-verify', { tracking: me.tracking, orderNum: me.orderNum, startedAt: me.startedAt, doneAt: new Date().toISOString(), complete: !!complete, note: note || '',
-    lines: me.lines.map(function(l) { return { sku: l.sku, partNum: l.partNum, need: l.need, got: l.got, scanned: l.scanned, typed: l.typed, spotOk: l.spotOk, setOf: l.setOf || '', opened: l.opened || 0 }; }), wrong: me.wrong,
+    lines: me.lines.map(function(l) { return { sku: l.sku, partNum: l.partNum, need: l.need, got: l.got, scanned: l.scanned, typed: l.typed, spotOk: l.spotOk, setOf: l.setOf || '', opened: l.opened || 0, bySku: l.bySku || 0 }; }), wrong: me.wrong,
     _requestId: 'pks-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) }).catch(function() {});
 }
 function psPksRender() {
@@ -7048,7 +7083,7 @@ function psPksRender() {
       + '<div style="font-size:12px;color:var(--text2)">' + (l.setOf ? '🔗 part of the hot &amp; cold set <b>' + e(l.setOf) + '</b> · ' : '') + e(l.name) + '</div>'
       + '<div style="font-size:13px;margin-top:2px"><b>' + l.qty + '</b> × ' + l.unit + ' pcs = <b>' + l.need + ' pcs</b>' + (loc ? ' · 📍 <b style="font-family:var(--mono)">' + e(loc) + '</b>' : '') + (l.spotOk ? ' <span style="color:var(--green);font-weight:700">· shelf ✓</span>' : '') + '</div>'
       + '<div style="height:8px;border-radius:5px;background:var(--bg3);margin-top:4px;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:' + (done ? 'var(--green)' : 'var(--accent)') + '"></div></div>'
-      + '<div style="font-size:12px;margin-top:2px"><b>' + l.got + ' of ' + l.need + ' pcs</b>' + (l.typed ? ' <span style="color:#b45309">(' + l.typed + ' typed)</span>' : '') + (l.opened ? ' <span style="color:#b45309">(' + l.opened + ' from an opened bag)</span>' : '') + '</div></div>'
+      + '<div style="font-size:12px;margin-top:2px"><b>' + l.got + ' of ' + l.need + ' pcs</b>' + (l.typed ? ' <span style="color:#b45309">(' + l.typed + ' typed)</span>' : '') + (l.opened ? ' <span style="color:#b45309">(' + l.opened + ' from an opened bag)</span>' : '') + (l.bySku ? ' <span style="color:#b45309">(' + l.bySku + ' by SKU scan)</span>' : '') + '</div></div>'
       + (!done && !me.done ? '<button type="button" onclick="event.stopPropagation();psPksType(' + i + ')" style="padding:7px 9px;border-radius:8px;border:1.5px solid #b45309;background:var(--bg);color:#b45309;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap">✋ No barcode /<br>open bag</button>' : '')
       + (l.got && !me.done ? '<button type="button" onclick="event.stopPropagation();psPksUndo(' + i + ')" title="Start this item again" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text3);cursor:pointer">↺</button>' : '') + '</div>';
   }).join('');

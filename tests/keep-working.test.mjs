@@ -15227,5 +15227,46 @@ console.log('\n🚚 Never scanned by USPS / UPS — by who dropped it off; Order
   sq.exec(`DELETE FROM ship_scan_log WHERE tracking IN ('${A}','${B}','${C}','${D}','${E1}'); DELETE FROM ship_usps_run_log WHERE name IN ('DR1','DR2'); DELETE FROM ship_cancel_label_log WHERE tracking = '${D}'; DELETE FROM ship_pick_log WHERE tracking = '${A}'; DELETE FROM ship_pick_verify WHERE tracking = '${A}'; DELETE FROM ship_carrier_scan`);
 }
 
+// Owner (2026-11-28): "when we do the Picking by scan, if we don't have the barcode on the bag we have to scan the SKU — when we scan the SKU,
+// just auto pop up showing how many pieces we need for that item".
+console.log('\n🔢 Picking by scan: scan the order\'s SKU (no barcode on the bag) → a pop-up says how many pieces to grab');
+{
+  const { readFileSync: rfS } = await import('node:fs');
+  const ph = rfS(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), wk = rfS(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('// ── 🧭 Picking by scan'), ph.indexOf('// ── Picking product card'));
+  const els = {}; const el = id => els[id] || (els[id] = { id, value: '', innerHTML: '', textContent: '', style: {}, focus() {} });
+  const posts = [], said = [];
+  const pkg = { found: true, order: { orderNum: '333-444' }, items: [
+    { sku: 'XFB10=3/4', qty: 2, partNum: '24-1-8=10X', parent: '24-1-8', name: '3/4 elbow', spots: [{ location: 'C1=24-1-8', cases: 3 }], upcs: [{ inside: '000123456789', outside: '' }] },
+    { sku: '8-8-8=25', qty: 1, partNum: '8-8-8=25', parent: '8-8-8', name: 'tee', spots: [{ location: 'BO=8-8-8', cases: 1 }], upcs: [] } ] };
+  const win = {};
+  new Function('window', 'document', 'fetch', '_psPostWithTimeout', 'PS_WORKER', 'psCredToken', 'psInitials', 'psNormalizeTracking', '_psCancelOrderCache', 'psShowCancelOrderAlert', '_psAlEsc', '_psBeep', '_psSpeakAlert', '_psSkuMultiplier', 'xfShelfMapHtml', 'xfShelfNo', 'xfShelfName', 'confirm', 'prompt', 'navigator', src)(
+    win, { getElementById: el }, url => Promise.resolve({ json: () => Promise.resolve(/\/ship\/package/.test(url) ? pkg : {}) }), (url, body) => { posts.push({ url, body }); return Promise.resolve({ ok: true }); }, 'W', 'T', 'KL',
+    v => /^1Z/.test(v) ? v : null, {}, () => {}, v => String(v), () => {}, t => said.push(t), () => 1, () => '', p => String(p).split('-')[0], () => '', () => true, () => null, {});
+  const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); };
+  win.psPksScan('1Z999AA1SKUPOP0001'); await settle();
+  win.psPksScan('xfb10=3/4'); await settle();
+  const pop = el('ps-pks-pop');
+  check('scan the SKU XFB10=3/4 (2 × bag of 10) → the pop-up opens by itself: 24-1-8=10X, "Grab 20 pcs", the count box filled in with 20; nothing counted yet',
+    pop.style.display === 'flex' && /24-1-8=10X/.test(pop.innerHTML) && /id="ps-pks-pop-need"[^>]*>20 pcs</.test(pop.innerHTML) && /id="ps-pks-pop-n"[^>]*value="20"/.test(pop.innerHTML)
+      && /<b>0 of 20 pcs<\/b>/.test(el('ps-pks-out').innerHTML) && said.includes('20 pieces'), pop.innerHTML.slice(0, 500));
+  win.psPksPopClose(); check('…Cancel → closed, nothing counted', pop.style.display === 'none' && /<b>0 of 20 pcs<\/b>/.test(el('ps-pks-out').innerHTML), null);
+  win.psPksScan('XFB10=3/4'); await settle(); el('ps-pks-pop-n').value = '30'; win.psPksPopOk(1);
+  check('…typing more than needed (30 of 20) → refused, not counted', /more than the 20/.test(el('ps-pks-msg').innerHTML) && /<b>0 of 20 pcs<\/b>/.test(el('ps-pks-out').innerHTML), el('ps-pks-msg').innerHTML);
+  el('ps-pks-pop-n').value = '12'; win.psPksPopOk(1);
+  check('…12 taken → 12 of 20 (shown "12 by SKU scan"); scan the SKU again → the pop-up says the 8 still needed', /<b>12 of 20 pcs<\/b>/.test(el('ps-pks-out').innerHTML) && /12 by SKU scan/.test(el('ps-pks-out').innerHTML)
+    && (win.psPksScan('XFB10=3/4'), true), null);
+  await settle();
+  check('…(the pop-up now: Grab 8 pcs, box 8)', /id="ps-pks-pop-need"[^>]*>8 pcs</.test(pop.innerHTML) && /value="8"/.test(pop.innerHTML), pop.innerHTML.slice(0, 300));
+  win.psPksScan('8-8-8=25'); await settle();
+  check('…a part # bag label (8-8-8=25 — also that line\'s SKU) still counts as one bag, as before (25 of 25), and closes the open pop-up without counting it', pop.style.display === 'none' && /<b>25 of 25 pcs<\/b>/.test(el('ps-pks-out').innerHTML) && /<b>12 of 20 pcs<\/b>/.test(el('ps-pks-out').innerHTML), el('ps-pks-out').innerHTML.slice(0, 700));
+  win.psPksScan('XFB10=3/4'); await settle(); el('ps-pks-pop-n').value = (/id="ps-pks-pop-n"[^>]*value="([\d.]+)"/.exec(pop.innerHTML) || [])[1]; win.psPksPopOk(1); await settle(); // the box as the pop-up filled it in
+  const rec = posts.find(p => /pick-verify/.test(p.url));
+  check('…✅ with the 8 filled in → ✅ ALL PICKED; the record keeps 20 of 20, 20 typed (all 20 by SKU scan), 25 scanned',
+    /ALL PICKED/.test(el('ps-pks-msg').innerHTML) && rec && JSON.stringify(rec.body.lines.map(l => [l.partNum, l.need, l.got, l.scanned, l.typed, l.bySku])) === JSON.stringify([['8-8-8=25', 25, 25, 25, 0, 0], ['24-1-8=10X', 20, 20, 0, 20, 20]]), rec && rec.body.lines);
+  const L = rec.body.lines; check('…pieces add up: asked 45 = scanned 25 + typed 20 = got 45', L.reduce((a, l) => a + l.need, 0) === 45 && L.reduce((a, l) => a + l.scanned + l.typed, 0) === 45 && L.reduce((a, l) => a + l.got, 0) === 45, L);
+  check('…the Worker keeps "by SKU" and the order\'s 🧭 Activity History says it', /\.\.\.\(\+l\.bySku > 0 \? \{ bySku: \+l\.bySku \} : \{\}\)/.test(wk) && /of them by SKU scan — no barcode on the bag/.test(wk), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
