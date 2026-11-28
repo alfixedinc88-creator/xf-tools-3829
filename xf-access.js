@@ -254,6 +254,7 @@ document.addEventListener('input', function (e) {
       { key: 'undelivered', label: '📦 Undelivered Report', sel: '#ps-tab-undelivered', needs: 'Mgmt', parts: [
         { key: 'generate', label: 'Generate Report', sel: '#ps-undelivered-content > .ps-card:has(#ps-und-run-btn)' },
         { key: 'summary', label: 'Summary', sel: '#ps-und-summary' },
+        { key: 'dropoff', label: '🚚 Never scanned by USPS / UPS — who dropped it off', sel: '#ps-dropoff-card' },
         { key: 'download', label: '⬇ Download Spreadsheet', sel: '#ps-und-download-btn' } ] },
       { key: 'vsync', label: '🔄 Veeqo Sync', sel: '#ps-tab-vsync', needs: 'Mgmt', parts: [
         { key: 'status', label: 'Veeqo status', sel: '#ps-vsync-content > .ps-card:has(#ps-veeqo-status-text)' },

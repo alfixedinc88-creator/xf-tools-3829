@@ -1852,6 +1852,21 @@ body {
           <button class="ps-btn-export" id="ps-und-download-btn" onclick="psDownloadUndeliveredReport()">⬇ Download Spreadsheet</button>
         </div>
       </div>
+
+      <!-- 🚚 Owner (2026-11-28): "which tracking numbers never got scanned at USPS — to make sure no one steals our package when they drop it
+           off from our location to USPS or UPS; if only he drops it off and he always has a high chance the package is never scanned, we
+           have to keep an eye on him". Per person who dropped off: packages, never scanned by the carrier, % — and the list. -->
+      <div class="ps-card" id="ps-dropoff-card" style="margin-top:16px">
+        <div style="font-size:15px;font-weight:800">🚚 Never scanned by USPS / UPS — who dropped it off</div>
+        <div style="font-size:12.5px;color:var(--text2);margin:4px 0 10px;line-height:1.5">Every label packed in the last days (older than 24 h): who dropped it off (the 🚚 USPS drop-off run that left after it was packed) and whether the carrier EVER scanned it. "Label created / awaiting item" is not a scan. A first scan is kept; packages with no scan are asked again each run.</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <div><label style="display:block;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">Days back</label>
+            <input type="number" id="ps-drop-days" value="14" min="2" max="60" style="width:80px;padding:8px;border:1.5px solid var(--border);border-radius:8px;font-family:var(--mono);font-size:13px"></div>
+          <button class="ps-btn-primary" id="ps-drop-run" style="width:auto;padding:11px 24px" onclick="psDropoffRun()">🔍 Check</button>
+        </div>
+        <div id="ps-drop-progress" style="font-size:13px;color:var(--text2);font-family:var(--mono);margin-top:8px"></div>
+        <div id="ps-drop-out" style="margin-top:10px"></div>
+      </div>
     </div>
   </div>
 
@@ -5119,7 +5134,7 @@ async function _psLoadHistoryInto(el, tracking) {
   try {
     var r = await fetch(PS_WORKER + '/ship/tracking-history?tracking=' + encodeURIComponent(tracking), { headers: { 'X-Cred-Token': psCredToken } });
     var d = await r.json();
-    el.innerHTML = d.ok ? _psRenderTrackingHistory(d.events) : '<div style="font-size:12px;color:var(--err,#c0392b);">Could not load history — ' + (d.error || 'unknown error') + '</div>';
+    el.innerHTML = d.ok ? psOlHandledHtml(d.events) + _psRenderTrackingHistory(d.events) : '<div style="font-size:12px;color:var(--err,#c0392b);">Could not load history — ' + (d.error || 'unknown error') + '</div>';
     if (d.ok) el.dataset.loaded = '1';
   } catch (e) { el.innerHTML = '<div style="font-size:12px;color:var(--err,#c0392b);">Request failed — ' + e.message + '</div>'; }
   el.removeAttribute('data-loading'); if (!el.dataset.loaded) el.dataset.loaded = 'err';
@@ -5158,6 +5173,62 @@ var _psOrderLookupCardSeq = 0;
 
 // Renders one GET /ship/tracking-history event list into the same compact
 // timeline markup everywhere psToggleTrackingHistory uses it.
+// 👣 Owner (2026-11-28): who handled this package, at a glance — picked by (🧭 by scan: every item checked / not finished), packed by,
+// dropped off by. From the same Activity History events.
+function psOlHandledHtml(events) {
+  var E = function(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var ev = events || [], first = function(t) { return ev.filter(function(e) { return e.type === t; }).sort(function(a, b) { return String(a.at).localeCompare(String(b.at)); })[0]; };
+  var pk = first('pick'), pv = ev.filter(function(e) { return e.type === 'pick-verify'; }).sort(function(a, b) { return String(b.at).localeCompare(String(a.at)); })[0], pa = first('pack'), dr = first('dropoff');
+  var parts = [];
+  if (pv) parts.push('🧭 Picked by scan — <b>' + E(pv.by) + '</b>' + (/every item checked/.test(pv.label) ? ' <span style="color:var(--green)">✓ every item checked</span>' : ' <span style="color:#b45309">⚠ not finished</span>'));
+  else if (pk) parts.push('🧺 Picked — <b>' + E(pk.by) + '</b> <span style="color:var(--text3)">(not by scan)</span>');
+  if (pa) parts.push('📦 Packed — <b>' + E(pa.by) + '</b>');
+  if (dr) parts.push('🚚 Dropped off — <b>' + E(dr.by) + '</b>');
+  return parts.length ? '<div class="ps-ol-handled" style="margin-bottom:8px;padding:7px 10px;border-radius:8px;background:var(--bg3);font-size:12.5px;line-height:1.7">👣 ' + parts.join(' &nbsp;·&nbsp; ') + '</div>' : '';
+}
+// ── 🚚 Never scanned by USPS / UPS — who dropped it off (owner 2026-11-28) ──
+var PS_DROP = null;
+window.psDropoffRun = async function() {
+  var btn = document.getElementById('ps-drop-run'), pr = document.getElementById('ps-drop-progress'), out = document.getElementById('ps-drop-out');
+  var days = Math.min(60, Math.max(2, parseInt((document.getElementById('ps-drop-days') || {}).value, 10) || 14)), rows = [], page = 1, more = true;
+  btn.disabled = true; out.innerHTML = '';
+  try {
+    while (more && page <= 60) {
+      pr.textContent = '⏳ Asking the carriers… ' + rows.length + ' packages checked';
+      var d = await (await fetch(PS_WORKER + '/ship/dropoff-check?days=' + days + '&page=' + page, { headers: { 'X-Cred-Token': psCredToken } })).json();
+      if (!d || !d.ok) { pr.textContent = '✗ ' + ((d && d.error) || 'Could not check'); break; }
+      rows = rows.concat(d.rows || []); more = !!d.hasMore; page++;
+    }
+    PS_DROP = rows; pr.textContent = '✓ ' + rows.length + ' packages packed in the last ' + days + ' days (older than 24 h) checked'; psDropoffRender();
+  } catch (e) { pr.textContent = '✗ ' + e.message; }
+  btn.disabled = false;
+};
+function psDropoffStats(rows) { // per person who dropped it off: packages, scanned, never scanned, can't check, % never scanned
+  var by = {};
+  (rows || []).forEach(function(r) { var k = r.droppedBy || '— no drop-off run recorded'; var b = by[k] = by[k] || { who: k, n: 0, scanned: 0, never: 0, unknown: 0, slow: 0 };
+    b.n++; if (r.state === 'scanned') { b.scanned++; if (r.hoursToScan > 48) b.slow++; } else if (r.state === 'no_scan') b.never++; else b.unknown++; });
+  return Object.keys(by).map(function(k) { var b = by[k], known = b.scanned + b.never; b.pct = known ? Math.round(b.never / known * 1000) / 10 : 0; return b; })
+    .sort(function(a, b) { return b.pct - a.pct || b.never - a.never; });
+}
+window.psDropoffStats = psDropoffStats;
+function psDropoffRender() {
+  var out = document.getElementById('ps-drop-out'), rows = PS_DROP || [], E = function(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  if (!out) return; var st = psDropoffStats(rows), all = st.reduce(function(a, b) { return { n: a.n + b.scanned + b.never, x: a.x + b.never }; }, { n: 0, x: 0 }), avg = all.n ? all.x / all.n * 100 : 0;
+  var th = 'style="text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text3);padding:4px 8px;border-bottom:1px solid var(--border)"', td = 'style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:13px"';
+  var html = '<div style="font-size:12px;color:var(--text2);margin-bottom:6px">All together: <b>' + all.x + '</b> of ' + all.n + ' never scanned (' + Math.round(avg * 10) / 10 + '%). A person far above that is <b style="color:#b91c1c">red</b> — keep an eye on them.</div>'
+    + '<table style="width:100%;border-collapse:collapse"><thead><tr><th ' + th + '>Dropped off by</th><th ' + th + '>Packages</th><th ' + th + '>Scanned</th><th ' + th + '>Never scanned</th><th ' + th + '>% never</th><th ' + th + '>Can\'t check</th></tr></thead><tbody>'
+    + st.map(function(b) { var hot = b.never >= 2 && b.pct >= Math.max(5, avg * 2);
+        return '<tr' + (hot ? ' style="background:#fee2e2"' : '') + '><td ' + td + '><b>' + E(b.who) + '</b>' + (hot ? ' <span style="color:#b91c1c;font-weight:800">⚠ keep an eye</span>' : '') + '</td><td ' + td + '>' + b.n + '</td><td ' + td + '>' + b.scanned + (b.slow ? ' <span style="font-size:11px;color:var(--text3)">(' + b.slow + ' after 2+ days)</span>' : '') + '</td><td ' + td + '><b style="color:' + (b.never ? '#b91c1c' : 'inherit') + '">' + b.never + '</b></td><td ' + td + '>' + b.pct + '%</td><td ' + td + '>' + b.unknown + '</td></tr>'; }).join('')
+    + '</tbody></table>';
+  var never = rows.filter(function(r) { return r.state === 'no_scan'; }).sort(function(a, b) { return String(a.droppedBy).localeCompare(String(b.droppedBy)) || String(a.packedAt).localeCompare(String(b.packedAt)); });
+  html += '<div style="font-size:13px;font-weight:800;margin:14px 0 4px">❌ Never scanned by the carrier (' + never.length + ')</div>'
+    + (never.length ? '<table style="width:100%;border-collapse:collapse"><thead><tr><th ' + th + '>Tracking #</th><th ' + th + '>Order</th><th ' + th + '>Packed</th><th ' + th + '>Dropped off</th></tr></thead><tbody>'
+      + never.map(function(r) { return '<tr><td ' + td + '><span style="font-family:var(--mono);font-size:12px">' + E(r.tracking) + '</span> ' + (r.link ? '<a href="' + E(r.link) + '" target="_blank" rel="noopener" style="font-size:11px">' + E(r.carrier || 'carrier') + ' ↗</a>' : '') + '</td><td ' + td + '>' + E(r.orderNum || '—') + '</td><td ' + td + '>' + E(r.packedBy) + ' · ' + E(psFmtDateTime(r.packedAt)) + '</td><td ' + td + '><b>' + E(r.droppedBy || '— no run recorded') + '</b>' + (r.leftAt ? ' · ' + E(psFmtDateTime(r.leftAt)) : '') + '</td></tr>'; }).join('')
+      + '</tbody></table>' : '<div style="font-size:12px;color:var(--green)">✓ Every package was scanned by the carrier.</div>');
+  out.innerHTML = html;
+}
+window.psDropoffRender = psDropoffRender;
+
 function _psRenderTrackingHistory(events) {
   if (!events || !events.length) {
     return '<div style="font-size:12px;color:var(--text3);font-style:italic;">No activity logged for this tracking yet.</div>';
@@ -12465,5 +12536,5 @@ window.psAlSlipAdd = async function() {
 };
 </script>
 <script src="shelf-map.js?v=20261107a"></script>
-<script src="xf-access.js?v=20261125c"></script>
+<script src="xf-access.js?v=20261128a"></script>
 </html>
