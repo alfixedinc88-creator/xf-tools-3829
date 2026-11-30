@@ -15424,5 +15424,25 @@ console.log('\n⛔ AWD Shipment Builder: not enough inventory → flagged red, L
   check('…the Send Qty box\'s parent line follows typing (red flag live); ⛔ added in History', /input\.qty-inp\[data-sku\]/.test(ah) && /data-sku="\$\{awdH\(sku\)\}"/.test(ah) && /case 'builder_blocked':/.test(ah), null);
 }
 
+// Owner (2026-11-30): "the total pieces in Case Pack / Export Qty — as soon as I change the qty, it changes the pieces there too".
+console.log('\n🧮 AWD Shipment Builder: typing Send Qty updates that row\'s Case Pack / Export Qty (units · boxes · pcs) right away');
+{
+  const { readFileSync: rfC } = await import('node:fs');
+  const ah = rfC(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const src = [(ah.match(/function updQty\(sku,v\)\{[\s\S]*?catch\(e\)\{\}\}/) || [''])[0], grab('bldCpRefresh'), (ah.match(/function bldPcs\(sku,qty\)\{[\s\S]*?return\{exp,pk,pcs:exp\*pk\};\}/) || [''])[0]].join('\n');
+  const pill = { textContent: '10/box · 180 units · 18 boxes' }, pcs = { textContent: '= 1,800 pcs', title: '' };
+  const td = { getAttribute: () => '4-2-1=10X', querySelector: q => q === '.cp-pill.found' ? pill : q === '.bld-pcs' ? pcs : null };
+  const doc = { querySelectorAll: q => /td\.bld-cp/.test(q) ? [td] : [] };
+  const S = { shipment: { '4-2-1=10X': { qty: 180 } }, cpackMap: { '4-2-1=10X': { unitsPerBox: 10 } } };
+  const F = new Function('S', 'document', 'AWDSS', 'awdPackOf', 'awdActQty', 'updateSummary', 'saveShipmentToSheet', 'ge', 'awdFamWarnHtml', 'bldFamLine', 'fn', src + '\nreturn { updQty };')(
+    S, doc, { rows: {} }, k => +String(k).split('=').pop().match(/\d+/)[0], () => {}, () => {}, () => {}, () => null, () => '', () => '', n => Number(n).toLocaleString('en-US'));
+  F.updQty('4-2-1=10X', '255');
+  check('typing 255 in Send Qty for 4-2-1=10X (10 a box) → the cell says "10/box · 260 units · 26 boxes" and "= 2,600 pcs" at once (no redraw)', pill.textContent === '10/box · 260 units · 26 boxes' && pcs.textContent === '= 2,600 pcs', { pill: pill.textContent, pcs: pcs.textContent });
+  F.updQty('4-2-1=10X', '1');
+  check('…1 → "10/box · 10 units · 1 box" and "= 100 pcs"', pill.textContent === '10/box · 10 units · 1 box' && pcs.textContent === '= 100 pcs', { pill: pill.textContent, pcs: pcs.textContent });
+  check('…the cell is found by its SKU (td.bld-cp data-sku) and updQty calls it', /<td class="r bld-cp" data-sku="\$\{awdH\(sku\)\}">/.test(ah) && /bldCpRefresh\(sku\); \/\/ 🧮/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

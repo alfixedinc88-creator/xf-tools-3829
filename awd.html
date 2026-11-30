@@ -1758,6 +1758,15 @@ function awdShortBlock(what) {
   if (soft.length && !confirm('⚠ ' + soft.map(u => u.fam + ': shipping ' + u.pcs + ' pcs takes ' + (u.pcs - u.spare) + ' of the ' + u.reserve + ' pcs we keep for our other channels (' + u.keepDays + ' days)').join('\n') + '\n\nOK = ' + (what === 'send' ? 'send' : 'export') + ' anyway · Cancel = go back and lower it')) return true;
   return false;
 }
+// 🧮 Owner (2026-11-30): "the total pieces in Case Pack / Export Qty — as soon as I change the qty, it changes there too". One row's cell, again,
+// from the Send Qty just typed: N/box · export units · boxes, and "= N pcs" (the same numbers the whole list shows after a redraw).
+function bldCpRefresh(sku) {
+  let td = null; document.querySelectorAll('#bld-tbody td.bld-cp[data-sku]').forEach(function(x) { if (x.getAttribute('data-sku') === sku) td = x; });
+  const it = S.shipment[sku]; if (!td || !it) return;
+  const cp = S.cpackMap[String(sku).toUpperCase()], P = bldPcs(sku, it.qty), pill = td.querySelector('.cp-pill.found'), pc = td.querySelector('.bld-pcs');
+  if (pill && cp && cp.unitsPerBox > 0) { const boxes = Math.ceil((+it.qty || 0) / cp.unitsPerBox); pill.textContent = cp.unitsPerBox + '/box · ' + P.exp + ' units · ' + boxes + ' box' + (boxes !== 1 ? 'es' : ''); }
+  if (pc) { pc.textContent = '= ' + fn(P.pcs) + ' pcs'; pc.title = P.exp + ' units × ' + P.pk + ' pcs each'; }
+}
 function bldLowerTo(sku) { const mx = awdMaxQty(sku); if (!mx || !S.shipment[sku]) return; const q0 = S.shipment[sku].qty; if (mx.max >= q0) return; S.shipment[sku].qty = mx.max;
   if (typeof awdAct === 'function') awdAct('builder_qty', { sku, from: q0, to: mx.max, lowered: 1 }); saveShipmentToSheet(); renderBuilder(); if (typeof renderRecs === 'function') renderRecs(); awd_planner_toast('↓ ' + sku + ': ' + q0 + ' → ' + mx.max + ' (what the shelf has)', 'success'); }
 // ⬆ Owner (2026-11-30): "for Send Qty — if we still have a lot and it's good to ship to AWD, make it even: 4-2-1=10X, 5400 pcs in stock,
@@ -1798,6 +1807,7 @@ function bldFamLine(sku) {
 function removeSku(sku){if(S.shipment[sku]&&typeof awdAct==='function')awdAct('builder_remove',{sku,qty:S.shipment[sku].qty});delete S.shipment[sku];updateBadges();renderRecs();renderBuilder();saveShipmentToSheet();}
 function clearBuilder(){if(!Object.keys(S.shipment).length)return;if(typeof awdAct==='function')awdAct('builder_clear',{n:Object.keys(S.shipment).length,skus:Object.keys(S.shipment).slice(0,60)});S.shipment={};S.builders[S.bActive]=S.shipment;updateBadges();renderRecs();renderBuilder();saveShipmentToSheet();awd_planner_toast('Cleared');}
 function updQty(sku,v){if(!S.shipment[sku])return;const q0=S.shipment[sku].qty;S.shipment[sku].qty=Math.max(0,parseInt(v)||0);if(typeof awdActQty==='function')awdActQty(sku,q0,S.shipment[sku].qty);updateSummary();saveShipmentToSheet();var fw=ge('bld-fam-warn');if(fw)fw.innerHTML=awdFamWarnHtml();
+  bldCpRefresh(sku); // 🧮 the Case Pack / Export Qty cell (units · boxes · pcs) follows the typing (owner 2026-11-30)
   // ⛔ the parent lines under every Send Qty follow the typing (red "not enough" + ↓ Lower to)
   try{document.querySelectorAll('#bld-tbody input.qty-inp[data-sku]').forEach(function(inp){var k=inp.getAttribute('data-sku'),old=inp.parentNode.querySelector('.bld-fam-line'),t=document.createElement('div');t.innerHTML=bldFamLine(k);if(old)old.remove();if(t.firstChild)inp.parentNode.appendChild(t.firstChild);});}catch(e){}}
 
@@ -2248,7 +2258,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
       <td class="r">${db(r.netDays)}</td>
       <td class="r">${fn(r.recSend)}</td>
       <td><input type="number" class="qty-inp" data-sku="${awdH(sku)}" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)">${bldFamLine(sku)}</td>
-      <td class="r">${hasCP
+      <td class="r bld-cp" data-sku="${awdH(sku)}">${hasCP
         ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div> <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
         : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>`}</td>
       <td>${lPrefix
