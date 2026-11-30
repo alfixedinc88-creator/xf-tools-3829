@@ -15287,12 +15287,48 @@ console.log('\n📌 AWD Planner → Recommendations: + Add always on screen (rig
   const { readFileSync: rfR } = await import('node:fs');
   const ah = rfR(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
   check('the list scrolls in its own box; the header row (SKU, Product, … Action) is sticky at the top; the Action column (+Add / Remove) is sticky on the right edge with a solid background (the stock line under a row is not)',
-    /#page-recommendations \.tw\{overflow:auto;max-height:calc\(100vh - 150px\)\}/.test(ah) && /#page-recommendations thead th\{position:sticky;top:0;z-index:3/.test(ah)
+    /#page-recommendations \.tw\{overflow:auto;max-height:calc\(100vh - \d+px\)/.test(ah) /* height: owner 2026-11-30 "make it bigger" */ && /#page-recommendations thead th\{position:sticky;top:0;z-index:3/.test(ah)
       && /#page-recommendations thead th:last-child,#page-recommendations tbody tr:not\(\.awd-stock-tr\) td:last-child\{position:sticky;right:0;background:var\(--white,#fff\)/.test(ah), null);
   const rr = ah.slice(ah.indexOf('function renderRecs() {'), ah.indexOf('function renderDashboard() {'));
   check('…every recommendation row still ends with the Action cell: + Add (or Remove when it is in the builder) → the Shipment Builder; header still ends with "Action"',
     /<button class="btn btn-sm btn-primary" onclick="addSku\('\$\{esc\(r\.sku\)\}'\)">\+Add<\/button>/.test(rr) && /onclick="removeSku\(/.test(rr) && /<th>WH Stock<\/th><th>Action<\/th>\s*<\/tr><\/thead><tbody id="rec-tbody">/.test(ah)
       && /\s*<\/td>\s*<\/tr>\$\{awdStockRow\(r, 15\)\}/.test(rr), null);
+}
+
+// Owner (2026-11-30): "make the screen under SKU / Product bigger, and for all the sold out I can arrange by the sales on Amazon too, so if there's
+// no more room … I can pick the ones that sell most — AWD each shipment only allows us to ship 150 at a time".
+console.log('\n🔥 AWD Planner → Recommendations: sold-out filter, order by Amazon sales, 150 SKUs a shipment');
+{
+  const { readFileSync: rfH } = await import('node:fs');
+  const ah = rfH(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('the list is taller (fills the window under the top bars) and the Product column wider; a ❌ Sold out at Amazon filter and an Order select (fewest Net Days · 🔥 sells most a day · 🔥 Sold 90d)',
+    /#page-recommendations \.tw\{overflow:auto;max-height:calc\(100vh - 112px\);min-height:420px\}/.test(ah) && /min-width:240px;max-width:360px;color:var\(--gray-600\)" title="\$\{r\.name/.test(ah)
+      && /<option value="soldout">❌ Sold out at Amazon/.test(ah) && /id="rec-sort"[^>]*onchange="renderRecs\(\)"[^>]*><option value="days">[^<]*<\/option><option value="sales">🔥[^<]*<\/option><option value="sold90">/.test(ah), null);
+  const fx = ah.slice(ah.indexOf('function visRecs(){'), ah.indexOf('// 🕘 Owner (2026-10-27): every thing done in the Shipment Builder'));
+  const tg = ah.slice(ah.indexOf('function toggleAllVis(c){'), ah.indexOf('// ── BUILDER ──'));
+  const mk = (sort, filt, have, ans) => {
+    const vals = { 'rec-q': { value: '' }, 'rec-f': { value: filt }, 'rec-sort': { value: sort }, 'rec-all': { checked: true }, 'rec-bcount': { style: {}, textContent: '' } };
+    const S = { joined: [], shipment: {} }, asked = [], acts = [];
+    for (let i = 0; i < 200; i++) S.joined.push({ sku: 'K' + String(i).padStart(3, '0'), asin: 'B' + i, name: 'n' + i, netDays: i % 3 === 0 ? 0 : 10 + i, recSend: 5, dailySales: (i * 7) % 50, sold90: (i * 11) % 300, soldOut: i % 3 === 0 });
+    for (let i = 0; i < have; i++) S.shipment['OLD' + i] = { qty: 1 };
+    const F = new Function('ge', 'S', 'confirm', 'awdAct', 'updateBadges', 'renderRecs', 'renderBuilder', 'saveShipmentToSheet', 'awd_planner_toast',
+      'function stage(row){if(S.shipment[row.sku])return;S.shipment[row.sku]={row,qty:row.recSend||0};}\n' + fx + '\n' + tg + '\nreturn { visRecs, toggleAllVis, addAllVisible, awdRecBCount };')(
+      id => vals[id], S, q => { asked.push(q); return ans; }, (a, d) => acts.push([a, d]), () => {}, () => {}, () => {}, () => {}, () => {});
+    return { F, S, asked, acts, vals };
+  };
+  let t = mk('sales', 'soldout', 0, true); const v = t.F.visRecs();
+  check('…❌ Sold out filter → only sold-out rows (67 of 200); 🔥 sells most → the biggest daily sales first, never going up', v.length === 67 && v.every(r => r.soldOut) && v.every((r, i) => !i || v[i - 1].dailySales >= r.dailySales) && v[0].dailySales === 49, v.slice(0, 3));
+  t = mk('days', '', 0, true); const vd = t.F.visRecs();
+  check('…the default order is unchanged: fewest Net Days first', vd.every((r, i) => !i || vd[i - 1].netDays <= r.netDays), vd.slice(0, 3).map(r => r.netDays));
+  t = mk('sales', 'soldout', 109, true); t.F.addAllVisible(); const added = Object.keys(t.S.shipment).filter(k => !/^OLD/.test(k));
+  check('…109 already in the builder + Add All Visible (67 sold out) → asks (would make 176, AWD takes 150); OK → only the first 41 from the top (the best sellers), 150 in all',
+    /would make 176 SKUs — AWD takes 150/.test(t.asked[0] || '') && Object.keys(t.S.shipment).length === 150 && added.length === 41 && added.every(k => v.slice(0, 41).some(r => r.sku === k)), { asked: t.asked, n: Object.keys(t.S.shipment).length });
+  t = mk('sales', 'soldout', 109, false); t.F.addAllVisible();
+  check('…Cancel → nothing added (still 109), the tick-all box unticked', Object.keys(t.S.shipment).length === 109 && t.vals['rec-all'].checked === false, Object.keys(t.S.shipment).length);
+  t = mk('days', '', 0, true); t.F.toggleAllVis(false); t.S.shipment = {}; for (let i = 0; i < 20; i++) t.S.shipment['A' + i] = {}; t.F.addAllVisible();
+  check('…20 in the builder + 200 shown (220 > 150) → asks before adding', t.asked.length === 1, t.asked.length);
+  t = mk('days', 'critical', 0, true); t.F.addAllVisible();
+  check('…the counter says "📦 in this shipment: N of 150 SKUs" (red and "over" past 150)', (t.F.awdRecBCount(), /in this shipment: \d+ of 150 SKUs/.test(t.vals['rec-bcount'].textContent)) && t.asked.length === 0, t.vals['rec-bcount'].textContent);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
