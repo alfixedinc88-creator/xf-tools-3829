@@ -15280,5 +15280,20 @@ console.log('\n📌 FBA low — AWD has stock: the header row stays on top while
       && (fn.match(/<th ' \+ th/g) || []).length >= 8 && !/<th style=/.test(fn), null);
 }
 
+// Owner (2026-11-30): "AWD shipment planner → Recommendations: I thought it had a button to add to the Shipment Builder, I don't see it anymore
+// (it was in the last column, off the right edge), and when I scroll down I want the SKU / Product row to stay at the top too".
+console.log('\n📌 AWD Planner → Recommendations: + Add always on screen (right edge), header row stays on top');
+{
+  const { readFileSync: rfR } = await import('node:fs');
+  const ah = rfR(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('the list scrolls in its own box; the header row (SKU, Product, … Action) is sticky at the top; the Action column (+Add / Remove) is sticky on the right edge with a solid background (the stock line under a row is not)',
+    /#page-recommendations \.tw\{overflow:auto;max-height:calc\(100vh - 150px\)\}/.test(ah) && /#page-recommendations thead th\{position:sticky;top:0;z-index:3/.test(ah)
+      && /#page-recommendations thead th:last-child,#page-recommendations tbody tr:not\(\.awd-stock-tr\) td:last-child\{position:sticky;right:0;background:var\(--white,#fff\)/.test(ah), null);
+  const rr = ah.slice(ah.indexOf('function renderRecs() {'), ah.indexOf('function renderDashboard() {'));
+  check('…every recommendation row still ends with the Action cell: + Add (or Remove when it is in the builder) → the Shipment Builder; header still ends with "Action"',
+    /<button class="btn btn-sm btn-primary" onclick="addSku\('\$\{esc\(r\.sku\)\}'\)">\+Add<\/button>/.test(rr) && /onclick="removeSku\(/.test(rr) && /<th>WH Stock<\/th><th>Action<\/th>\s*<\/tr><\/thead><tbody id="rec-tbody">/.test(ah)
+      && /\s*<\/td>\s*<\/tr>\$\{awdStockRow\(r, 15\)\}/.test(rr), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
