@@ -15369,5 +15369,22 @@ console.log('\n⬆ AWD Shipment Builder: header row stays on top; Send Qty start
   check('…every script on the AWD page still reads (no broken line in the page); ⬆ Whole boxes is in 🧩 Pages & Tabs', !bad.length && /key: 'bldeven'[^\n]*sel: '#bld-even-btn'/.test(rfE(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), bad);
 }
 
+// Owner (2026-11-30): "Send Qty — is that pieces or bags?" (units = bags) → "give the total of the pieces we are going to send on Case Pack / Export Qty".
+console.log('\n🧮 AWD Shipment Builder: pieces on each row (Case Pack / Export Qty) and Total Pieces');
+{
+  const { readFileSync: rfP } = await import('node:fs');
+  const ah = rfP(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const fnS = (ah.match(/function bldPcs\(sku,qty\)\{[\s\S]*?return\{exp,pk,pcs:exp\*pk\};\}/) || [''])[0];
+  const S = { cpackMap: { '4-2-1=10X': { unitsPerBox: 10 }, '8-8-8=25': { unitsPerBox: 4 } } };
+  const awdPackOf = k => { const m = String(k).split('=').pop().match(/^(\d+)/); return m ? +m[1] : 1; };
+  const bldPcs = new Function('S', 'AWDSS', 'awdPackOf', fnS + '\nreturn bldPcs;')(S, { rows: { '9-9-9=OLD': { pack: 50 } } }, awdPackOf);
+  const a = bldPcs('4-2-1=10X', 171), b = bldPcs('8-8-8=25', 7), c = bldPcs('3-3-3=1', 40), d = bldPcs('9-9-9=OLD', 2);
+  check('4-2-1=10X Send 171 → exported 180 (18 boxes of 10) × 10 pcs = 1,800 pcs; 8-8-8=25 Send 7 → 8 (2 boxes of 4) × 25 = 200 pcs; no case pack 3-3-3=1 × 40 = 40 pcs; =OLD uses SKU Mgr\'s 50 pcs a unit → 100',
+    a.exp === 180 && a.pcs === 1800 && b.exp === 8 && b.pcs === 200 && c.pcs === 40 && d.pcs === 100, { a, b, c, d });
+  check('…pieces add up: 1,800 + 200 + 40 + 100 = 2,140 = Total Pieces (each SKU once, at what the export sends)', [a, b, c, d].reduce((t, x) => t + x.pcs, 0) === 2140, null);
+  check('…shown on every row under Case Pack / Export Qty ("= N pcs", with or without a template) and as Total Pieces in the Shipment Summary + the "total units · pcs" line',
+    (ah.match(/<div class="bld-pcs"[^>]*>= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>/g) || []).length === 2 && /id="sum-pcs"/.test(ah) && /const pcs=items\.reduce\(\(a,\[sku,i\]\)=>a\+bldPcs\(sku,i\.qty\)\.pcs,0\)/.test(ah) && /' total units · '\+fn\(pcs\)\+' pcs'/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
