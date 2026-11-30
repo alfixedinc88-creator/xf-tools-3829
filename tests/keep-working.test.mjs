@@ -15268,5 +15268,17 @@ console.log('\n🔢 Picking by scan: scan the order\'s SKU (no barcode on the ba
   check('…the Worker keeps "by SKU" and the order\'s 🧭 Activity History says it', /\.\.\.\(\+l\.bySku > 0 \? \{ bySku: \+l\.bySku \} : \{\}\)/.test(wk) && /of them by SKU scan — no barcode on the bag/.test(wk), null);
 }
 
+// Owner (2026-11-30): "for 'FBA low — AWD has stock' the Status / SKU · ASIN · name row — if I scroll down, I want that row to stay up there,
+// so I can see which number is for which one".
+console.log('\n📌 FBA low — AWD has stock: the header row stays on top while scrolling the list');
+{
+  const { readFileSync: rfF } = await import('node:fs');
+  const ah = rfF(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const fn = ah.slice(ah.indexOf('  var th = \'style="padding:6px 8px;text-align:right;font-size:11px'), ah.indexOf("<th ' + th + '>Send from AWD</th></tr>'"));
+  check('every header cell (tick-all, Status, SKU · ASIN · name, Sells a day … Send from AWD) is sticky at the top with a solid background; the list scrolls in its own box (not cut off sideways on a phone)',
+    /position:sticky;top:0;z-index:3;background:var\(--white,#fff\)/.test(fn) && /<div id="fl-scroll" style="overflow:auto;max-height:calc\(100vh - 150px\)[^"]*"><table style="border-collapse:separate;border-spacing:0;/.test(fn)
+      && (fn.match(/<th ' \+ th/g) || []).length >= 8 && !/<th style=/.test(fn), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
