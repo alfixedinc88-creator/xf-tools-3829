@@ -15341,13 +15341,14 @@ console.log('\n⬆ AWD Shipment Builder: header row stays on top; Send Qty start
   check('the Shipment Contents list scrolls in its own box with the header row (SKU · ASIN · Product · … Send Qty …) sticky at the top',
     /#bld-tw\{overflow:auto;max-height:calc\(100vh - \d+px\)/.test(ah) && /#bld-tw thead th\{position:sticky;top:0;z-index:3/.test(ah) && /<div class="tw" id="bld-tw"><table><thead><tr>\s*<th[^>]*onclick="bldToggleSort\(\)">SKU/.test(ah), null);
   const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
-  const src = [grab('awdFamUse'), grab('awdEvenQty'), grab('bldEvenAll'), grab('bldFamLine'), (ah.match(/function stage\(row\)\{[^\n]*/) || [''])[0]].join('\n');
+  const src = [grab('awdFamUse'), grab('awdEvenQty'), grab('bldEvenAll'), grab('bldFamLine'), grab('awdMaxQty'), (ah.match(/function bldPcs\(sku,qty\)\{[\s\S]*?return\{exp,pk,pcs:exp\*pk\};\}/) || [''])[0],
+    (ah.match(/function stage\(row\)\{[^\n]*/) || [''])[0], grab('awdStageCap')].join('\n');
   const mk = (shelf, otherDaily, other) => {
     const S = { shipment: {}, cpackMap: { '4-2-1=10X': { unitsPerBox: 10 }, '4-2-1=25': { unitsPerBox: 4 } } }, acts = [], asked = [];
     if (other) S.shipment['4-2-1=25'] = { qty: other, row: { sku: '4-2-1=25' } };
     const AWDSS = { loaded: true, rows: { '4-2-1=10X': { fam: '4-2-1', pack: 10 }, '4-2-1=25': { fam: '4-2-1', pack: 25 } }, fams: { '4-2-1': { shelfPcs: shelf, otherDailyPcs: otherDaily } } };
-    const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'awdAct', 'saveShipmentToSheet', 'renderBuilder', 'renderRecs', 'awd_planner_toast', 'confirm', 'fn', 'awdH',
-      src + '\nreturn { stage, awdEvenQty, bldEvenAll, bldFamLine, awdFamUse };')(S, AWDSS, () => ({ keepDays: 30 }), () => [], k => +String(k).split('=').pop().match(/\d+/)[0], (a, d) => acts.push([a, d]), () => {}, () => {}, () => {}, () => {}, q => { asked.push(q); return true; }, n => String(n), v => String(v));
+    const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'awdAct', 'saveShipmentToSheet', 'renderBuilder', 'renderRecs', 'awd_planner_toast', 'confirm', 'fn', 'awdH', 'esc',
+      src + '\nreturn { stage, awdEvenQty, bldEvenAll, bldFamLine, awdFamUse, awdMaxQty };')(S, AWDSS, () => ({ keepDays: 30 }), () => [], k => +String(k).split('=').pop().match(/\d+/)[0], (a, d) => acts.push([a, d]), () => {}, () => {}, () => {}, () => {}, q => { asked.push(q); return true; }, n => String(n), v => String(v), v => String(v));
     return { F, S, acts, asked };
   };
   let t = mk(5400, 0, 0); t.F.stage({ sku: '4-2-1=10X', recSend: 171 });
@@ -15358,8 +15359,9 @@ console.log('\n⬆ AWD Shipment Builder: header row stays on top; Send Qty start
   check('…the same parent already shipping =25 × 40 (1,000 pcs): 1,800 + 1,000 = 2,800 pcs ≤ 4,800 free (5,400 − 600 kept for other channels) → still 180; each piece counted once',
     t.S.shipment['4-2-1=10X'].qty === 180 && u.pcs === 2800 && u.spare === 4800 && /4-2-1: 4800 pcs free · 2 sizes · shipping 2800 ✅/.test(t.F.bldFamLine('4-2-1=10X')), { u, line: t.F.bldFamLine('4-2-1=10X') });
   t = mk(2700, 0, 40); t.F.stage({ sku: '4-2-1=10X', recSend: 171 });
-  check('…parent short (2,700 pcs; =25 × 40 = 1,000 + =10X 1,800 = 2,800) → Send Qty stays at Rec 171 (not raised) and the row says "⚠ short 100"',
-    t.S.shipment['4-2-1=10X'].qty === 171 && t.acts[0][1].rec == null && /shipping 2800 ⚠ short 100/.test(t.F.bldFamLine('4-2-1=10X')), t.F.bldFamLine('4-2-1=10X'));
+  // owner 2026-11-30 (later): "if there's not enough inventory … not allow to ship that many" → capped at what fits (was: stayed at Rec 171, flagged)
+  check('…parent short (2,700 pcs; =25 × 40 = 1,000 pcs already) → not raised to 180; capped at what fits: (2,700 − 1,000) ÷ 10 = 170 = 17 whole boxes; kept in History as lowered',
+    t.S.shipment['4-2-1=10X'].qty === 170 && t.acts[0][1].capped === 1 && t.acts[0][1].rec === 171 && /shipping 2700 ✅/.test(t.F.bldFamLine('4-2-1=10X')), { q: t.S.shipment['4-2-1=10X'].qty, line: t.F.bldFamLine('4-2-1=10X') });
   t = mk(5400, 0, 39); t.S.shipment['4-2-1=10X'] = { qty: 171, row: {} }; t.F.bldEvenAll();
   check('…⬆ Whole boxes (for SKUs already in the builder): asks, then 171 → 180 and =25 39 → 40; each change kept in 🕘 History ("⬆ whole boxes")',
     /4-2-1=10X: 171 → 180/.test(t.asked[0] || '') && t.S.shipment['4-2-1=10X'].qty === 180 && t.S.shipment['4-2-1=25'].qty === 40 && t.acts.filter(a => a[0] === 'builder_qty' && a[1].even).length === 2, { asked: t.asked, acts: t.acts });
@@ -15384,6 +15386,42 @@ console.log('\n🧮 AWD Shipment Builder: pieces on each row (Case Pack / Export
   check('…pieces add up: 1,800 + 200 + 40 + 100 = 2,140 = Total Pieces (each SKU once, at what the export sends)', [a, b, c, d].reduce((t, x) => t + x.pcs, 0) === 2140, null);
   check('…shown on every row under Case Pack / Export Qty ("= N pcs", with or without a template) and as Total Pieces in the Shipment Summary + the "total units · pcs" line',
     (ah.match(/<div class="bld-pcs"[^>]*>= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>/g) || []).length === 2 && /id="sum-pcs"/.test(ah) && /const pcs=items\.reduce\(\(a,\[sku,i\]\)=>a\+bldPcs\(sku,i\.qty\)\.pcs,0\)/.test(ah) && /' total units · '\+fn\(pcs\)\+' pcs'/.test(ah), null);
+}
+
+// Owner (2026-11-30): "if there's not enough inventory make sure we flag it, not allow to ship that many" (AWD Shipment Builder).
+console.log('\n⛔ AWD Shipment Builder: not enough inventory → flagged red, Lower-to button, export / send refused');
+{
+  const { readFileSync: rfN } = await import('node:fs');
+  const ah = rfN(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const src = [grab('awdFamUse'), grab('bldFamLine'), grab('awdMaxQty'), grab('awdShortFams'), grab('awdShortBlock'), grab('bldLowerTo'), (ah.match(/function bldPcs\(sku,qty\)\{[\s\S]*?return\{exp,pk,pcs:exp\*pk\};\}/) || [''])[0]].join('\n');
+  const mk = (shelf, otherDaily, q10, q25, ans) => {
+    const S = { shipment: {}, cpackMap: { '4-2-1=10X': { unitsPerBox: 10 }, '4-2-1=25': { unitsPerBox: 4 } } }, acts = [], said = [];
+    if (q10) S.shipment['4-2-1=10X'] = { qty: q10 }; if (q25) S.shipment['4-2-1=25'] = { qty: q25 };
+    const AWDSS = { loaded: true, rows: { '4-2-1=10X': { fam: '4-2-1', pack: 10 }, '4-2-1=25': { fam: '4-2-1', pack: 25 } }, fams: { '4-2-1': { shelfPcs: shelf, otherDailyPcs: otherDaily } } };
+    const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'awdAct', 'saveShipmentToSheet', 'renderBuilder', 'renderRecs', 'awd_planner_toast', 'confirm', 'alert', 'fn', 'awdH', 'esc',
+      src + '\nreturn { awdMaxQty, awdShortFams, awdShortBlock, bldLowerTo, bldFamLine, awdFamUse };')(S, AWDSS, () => ({ keepDays: 30 }), () => [], k => +String(k).split('=').pop().match(/\d+/)[0], (a, d) => acts.push([a, d]),
+      () => {}, () => {}, () => {}, () => {}, q => { said.push(q); return ans; }, q => said.push(q), n => String(n), v => String(v), v => String(v));
+    return { F, S, acts, said };
+  };
+  // 2,000 pcs on the shelf; =10X 180 (1,800 pcs) + =25 40 (1,000 pcs) = 2,800 → 800 short
+  let t = mk(2000, 0, 180, 40, true);
+  const line = t.F.bldFamLine('4-2-1=10X'), mx = t.F.awdMaxQty('4-2-1=10X');
+  check('=10X 180 (1,800 pcs) + =25 40 (1,000 pcs) = 2,800 pcs, shelf 2,000 → the row is red "⛔ not enough on the shelf (2000 pcs) — can\'t export / send" with "↓ Lower to 100" ((2,000 − 1,000) ÷ 10 = 100 = 10 boxes)',
+    /⛔ not enough on the shelf \(2000 pcs\)/.test(line) && /↓ Lower to 100</.test(line) && mx.max === 100 && t.F.awdShortFams().length === 1, { line, mx });
+  check('…Export / Send are refused while it is short (says which parent, how many short); kept in 🕘 History',
+    t.F.awdShortBlock('export') === true && /Not enough inventory — not exported[\s\S]*4-2-1: shipping 2800 pcs[\s\S]*only 2000 pcs on the shelf — short 800/.test(t.said[0] || '') && t.acts.some(a => a[0] === 'builder_blocked' && a[1].what === 'export')
+      && /if \(typeof awdShortBlock === 'function' && awdShortBlock\('export'\)\) return;/.test(ah) && /if \(typeof awdShortBlock === 'function' && awdShortBlock\('send'\)\) return;/.test(ah), t.said);
+  t.F.bldLowerTo('4-2-1=10X');
+  check('…↓ Lower to → 100 (History "lowered to what the shelf has"); now 1,000 + 1,000 = 2,000 pcs = the shelf → export goes ahead (no question)',
+    t.S.shipment['4-2-1=10X'].qty === 100 && t.acts.some(a => a[0] === 'builder_qty' && a[1].lowered && a[1].to === 100) && t.F.awdShortFams().length === 0 && t.F.awdShortBlock('export') === false && t.said.length === 1, t.S.shipment);
+  // inventory enough, but it eats into what we keep for other channels (20 pcs a day × 30 days = 600): ask
+  t = mk(3000, 20, 180, 40, false);
+  check('…enough on the shelf (3,000) but into the 600 kept for our other channels (2,800 > 2,400) → orange line, export asks — Cancel stops it; OK goes ahead',
+    /uses the stock kept for our other channels/.test(t.F.bldFamLine('4-2-1=10X')) && !/⛔/.test(t.F.bldFamLine('4-2-1=10X')) && t.F.awdShortBlock('export') === true && /takes 400 of the 600 pcs we keep/.test(t.said[0] || '')
+      && mk(3000, 20, 180, 40, true).F.awdShortBlock('send') === false, t.said);
+  check('…pieces add up: 1,800 + 1,000 = 2,800 shipping; short 2,800 − 2,000 = 800; after lowering 1,000 + 1,000 = 2,000 = shelf (each piece once, at whole boxes)', mk(2000, 0, 180, 40, true).F.awdFamUse()[0].pcs === 2800, null);
+  check('…the Send Qty box\'s parent line follows typing (red flag live); ⛔ added in History', /input\.qty-inp\[data-sku\]/.test(ah) && /data-sku="\$\{awdH\(sku\)\}"/.test(ah) && /case 'builder_blocked':/.test(ah), null);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
