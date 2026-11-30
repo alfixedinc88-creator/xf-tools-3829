@@ -82,6 +82,9 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
 #page-recommendations thead th:last-child,#page-recommendations tbody tr:not(.awd-stock-tr) td:last-child{position:sticky;right:0;background:var(--white,#fff);box-shadow:-3px 0 6px rgba(0,0,0,.07)}
 #page-recommendations thead th:last-child{z-index:4;background:var(--gray-50)}
 #page-recommendations tbody td:last-child{z-index:2}
+/* 📌 Owner (2026-11-30, Shipment Builder): "the SKU / ASIN row — make sure it stays at the top, so we can keep scrolling down" */
+#bld-tw{overflow:auto;max-height:calc(100vh - 112px);min-height:420px}
+#bld-tw thead th{position:sticky;top:0;z-index:3;box-shadow:0 1px 0 var(--gray-200)}
 table{width:100%;border-collapse:collapse}
 th{text-align:left;font-size:11px;font-weight:600;color:var(--gray-500);text-transform:uppercase;letter-spacing:.4px;padding:10px 12px;background:var(--gray-50);border-bottom:1px solid var(--gray-200);white-space:nowrap}
 th.sort{cursor:pointer;user-select:none}th.sort:hover{color:var(--gray-700);background:var(--gray-100)}
@@ -1044,8 +1047,8 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
               <div id="bld-manual-err" style="display:none;font-size:12px;color:var(--red,#C52A1A);margin-top:8px"></div>
             </div>
             <div class="card">
-              <div class="card-hdr"><div><div class="card-title">Shipment Contents</div><div class="card-sub" id="cpack-note"></div></div><span style="font-size:13px;color:var(--gray-500)" id="bld-units-lbl"></span></div>
-              <div class="tw"><table><thead><tr>
+              <div class="card-hdr"><div><div class="card-title">Shipment Contents</div><div class="card-sub" id="cpack-note"></div></div><div style="display:flex;gap:8px;align-items:center"><button class="btn btn-sm btn-secondary" id="bld-even-btn" onclick="bldEvenAll()" title="Send Qty → whole boxes (case pack), only where the parent SKU has enough on the shelf for every shipment">⬆ Whole boxes</button><span style="font-size:13px;color:var(--gray-500)" id="bld-units-lbl"></span></div></div>
+              <div class="tw" id="bld-tw"><table><thead><tr>
                 <th style="cursor:pointer;user-select:none" onclick="bldToggleSort()">SKU <span id="bld-sort-arrow" style="font-size:10px;color:var(--gray-400)">&#8645;</span></th><th class="bld-asin-h">ASIN</th><th>Product</th>
                 <th class="r">Net Days</th><th class="r">Rec Qty</th><th class="r">Send Qty</th>
                 <th class="r">Case Pack / Export Qty</th><th>Label</th><th class="bld-amzbc-h" style="white-space:nowrap" title="✅ = the bags carry AMAZON's barcode (FNSKU) · ☐ = our own UPC. Ticking saves it for every screen (box labels, Stock Out, Reorder Planner)">🏷 Amazon label</th>
@@ -1728,7 +1731,39 @@ function findRow(sku){
   var normalized = normalizeSkuForMatch(sku);
   return S.joined.find(function(r){ return normalizeSkuForMatch(r.sku) === normalized; });
 }
-function stage(row){if(S.shipment[row.sku])return;S.shipment[row.sku]={row,qty:row.recSend||0,addedAt:new Date().toISOString()};if(!S._quiet&&typeof awdAct==='function')awdAct('builder_add',{sku:row.sku,qty:row.recSend||0});saveShipmentToSheet();} // 🕒 when it was put in (owner 2026-10-24)
+function stage(row){if(S.shipment[row.sku])return;S.shipment[row.sku]={row,qty:row.recSend||0,addedAt:new Date().toISOString()};const ev=typeof awdEvenQty==='function'?awdEvenQty(row.sku):{};if(ev.ok)S.shipment[row.sku].qty=ev.up;if(!S._quiet&&typeof awdAct==='function')awdAct('builder_add',{sku:row.sku,qty:S.shipment[row.sku].qty,...(ev.ok&&ev.up!==(row.recSend||0)?{rec:row.recSend||0}:{})});saveShipmentToSheet();}
+// ⬆ Owner (2026-11-30): "for Send Qty — if we still have a lot and it's good to ship to AWD, make it even: 4-2-1=10X, 5400 pcs in stock,
+// Rec Qty 171, case pack 10 a box → start Send Qty at 180. And check the parent 4-2-1: if others of the same parent are being shipped too,
+// make sure we have enough for all of them". Send Qty → up to whole boxes, only when the parent SKU's shelf (minus what we keep for our other
+// channels) covers EVERY shipment of that parent (both builders, every bag size, each rounded to whole boxes as the export does).
+// The export already sends whole boxes (171 → 180), so this only makes the box show what is really sent; nothing is counted twice.
+function awdEvenQty(sku) {
+  const it = S.shipment[sku], cp = S.cpackMap[String(sku).toUpperCase()], q = it ? +it.qty || 0 : 0;
+  if (!it || !(cp && cp.unitsPerBox > 0) || !(q > 0)) return { ok: false, why: 'no case pack' };
+  const up = Math.ceil(q / cp.unitsPerBox) * cp.unitsPerBox;
+  if (!(AWDSS && AWDSS.loaded)) return { ok: false, up, why: 'stock not loaded' };
+  const o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam) return { ok: false, up, why: 'not in SKU Mgr' };
+  const u = awdFamUse().find(x => x.fam === o.fam); // already counts this SKU at whole boxes (= up)
+  if (!u || u.pcs > u.spare) return { ok: false, up, why: 'not enough for every shipment of ' + o.fam, u };
+  return { ok: true, up, u };
+}
+function bldEvenAll() {
+  const L = Object.keys(S.shipment).map(k => [k, awdEvenQty(k)]).filter(x => x[1].ok && x[1].up !== S.shipment[x[0]].qty);
+  const skip = Object.keys(S.shipment).filter(k => { const e = awdEvenQty(k); return !e.ok && e.why && /^not enough/.test(e.why); });
+  if (!L.length) { awd_planner_toast(skip.length ? '⚠ ' + skip.length + ' SKU(s) not changed — their parent SKU is short (see the warning above)' : 'Every Send Qty is already whole boxes', skip.length ? 'error' : 'success'); return; }
+  if (!confirm('⬆ Make Send Qty whole boxes for ' + L.length + ' SKU(s)?\n\n' + L.slice(0, 15).map(x => x[0] + ': ' + S.shipment[x[0]].qty + ' → ' + x[1].up).join('\n') + (L.length > 15 ? '\n…' : '') + (skip.length ? '\n\nNot changed (parent short): ' + skip.slice(0, 8).join(', ') : ''))) return;
+  L.forEach(x => { const q0 = S.shipment[x[0]].qty; S.shipment[x[0]].qty = x[1].up; if (typeof awdAct === 'function') awdAct('builder_qty', { sku: x[0], from: q0, to: x[1].up, even: 1 }); });
+  saveShipmentToSheet(); renderBuilder(); if (typeof renderRecs === 'function') renderRecs(); awd_planner_toast('⬆ ' + L.length + ' SKU(s) now whole boxes', 'success');
+}
+// the parent SKU check under each Send Qty: on the shelf (minus kept for other channels) vs every shipment of that parent
+function bldFamLine(sku) {
+  if (!(AWDSS && AWDSS.loaded)) return '';
+  const o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam) return '';
+  const u = awdFamUse().find(x => x.fam === o.fam); if (!u) return '';
+  const ok = u.pcs <= u.spare, others = u.parts.length - 1;
+  return '<div class="bld-fam-line" style="font-size:10px;line-height:1.3;margin-top:2px;white-space:nowrap;color:' + (ok ? 'var(--gray-500)' : 'var(--red)') + '" title="' + awdH(u.parts.join(' · ')) + '">'
+    + awdH(o.fam) + ': ' + fn(u.spare) + ' pcs free' + (others > 0 ? ' · ' + (others + 1) + ' sizes' : '') + ' · shipping ' + fn(u.pcs) + (ok ? ' ✅' : ' ⚠ short ' + fn(u.pcs - u.spare)) + '</div>';
+} // 🕒 when it was put in (owner 2026-10-24)
 
 function removeSku(sku){if(S.shipment[sku]&&typeof awdAct==='function')awdAct('builder_remove',{sku,qty:S.shipment[sku].qty});delete S.shipment[sku];updateBadges();renderRecs();renderBuilder();saveShipmentToSheet();}
 function clearBuilder(){if(!Object.keys(S.shipment).length)return;if(typeof awdAct==='function')awdAct('builder_clear',{n:Object.keys(S.shipment).length,skus:Object.keys(S.shipment).slice(0,60)});S.shipment={};S.builders[S.bActive]=S.shipment;updateBadges();renderRecs();renderBuilder();saveShipmentToSheet();awd_planner_toast('Cleared');}
@@ -2180,7 +2215,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
       <td class="r">${fn(r.recSend)}</td>
-      <td><input type="number" class="qty-inp" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)"></td>
+      <td><input type="number" class="qty-inp" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)">${bldFamLine(sku)}</td>
       <td class="r">${hasCP
         ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span> <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
         : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span>`}</td>
@@ -2742,9 +2777,9 @@ async function awdLblHistShow() {
 function awdActTxt(r) {
   const d = r.detail || {}, h = v => String(v == null ? '' : v).replace(/[<&]/g, '&lt;'), L = x => (x || []).slice(0, 12).map(h).join(', ') + ((x || []).length > 12 ? '…' : '');
   switch (r.action) {
-    case 'builder_add': return '➕ Added <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + ')' + (d.manual ? ' by hand' : '');
+    case 'builder_add': return '➕ Added <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + (d.rec != null ? ', Rec ' + h(d.rec) + ' ⬆ whole boxes' : '') + ')' + (d.manual ? ' by hand' : '');
     case 'builder_remove': return '✕ Removed <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + ')';
-    case 'builder_qty': return '✏️ Qty of <b>' + h(d.sku) + '</b>: ' + h(d.from) + ' → <b>' + h(d.to) + '</b>';
+    case 'builder_qty': return '✏️ Qty of <b>' + h(d.sku) + '</b>: ' + h(d.from) + ' → <b>' + h(d.to) + '</b>' + (d.even ? ' (⬆ whole boxes)' : '');
     case 'builder_clear': return '🧹 Cleared the builder (' + h(d.n) + ' SKUs: ' + L(d.skus) + ')';
     case 'builder_add_all': return '➕ Added all shown: ' + h(d.n) + ' SKUs (' + L(d.skus) + ')';
     case 'builder_remove_all': return '✕ Removed all shown: ' + h(d.n) + ' SKUs (' + L(d.skus) + ')';
