@@ -24818,6 +24818,16 @@ async function shipPackageCheck(url, env) {
       }
     }
   } catch (_) {}
+  // 📦 not bought by Auto Label (owner 2026-11-30): the order has another label on record → this box's items from Veeqo (its allocation),
+  // when the saved list is the same as the other label's (= the whole order was saved on both). Saved back, so the next scan is instant.
+  if (!split && r.order_num) try {
+    const sib = await d1All(env, "SELECT tracking, line_items FROM ship_manifest_log WHERE order_num = ? AND UPPER(REPLACE(tracking, ' ', '')) != ? LIMIT 5", [r.order_num, t]);
+    if (sib.length && sib.some(x => String(x.line_items || '') === String(r.line_items || ''))) {
+      const live = await shipBoxItemsLive(env, t);
+      if (live) { lines = live.items; split = { labels: live.boxes };
+        await env.DB.prepare('UPDATE ship_manifest_log SET line_items = ? WHERE id = ?').bind(JSON.stringify(live.items), r.id).run().catch(() => {}); }
+    }
+  } catch (_) {}
   const up = x => String(x || '').trim().toUpperCase();
   const photos = await productPhotoMap(env, lines.map(li => li.b || li.s)).catch(() => ({}));
   const fams = [];
@@ -25547,6 +25557,28 @@ function shipItemsMoreComplete(a, b) { // is list a more complete than list b?
 // its own tracking # and its own items (printed on its label), but Veeqo still has ONE allocation, so every look-up (scan / pick / pack, the
 // Veeqo sync) gave each box the WHOLE order. A box of a split order (2+ labels of ours for the order) now always gets the items printed on its
 // own label. A one-box order is left as it was (its label list can be short when Veeqo was not settled — the whole order fills it).
+// 📦 Owner (2026-11-30, two USPS labels of one order 23-2-2 / 23-3-4: "scan either one it still shows all of them — it is supposed to be
+// separated into two orders, only the one under that label"). A Veeqo order shipped in 2+ boxes: each box (allocation) has its own
+// tracking # and its OWN items (allocation.line_items). → [{ tracking, alloc }] of the order's boxes that have a tracking #.
+function veeqoTrackedAllocs(o) {
+  return (o && o.allocations || []).map(a => { const s = a && a.shipment; const tn = s && s.tracking_number ? (typeof s.tracking_number === 'object' ? String(s.tracking_number.tracking_number || '') : String(s.tracking_number || '')) : '';
+    return { tracking: tn.replace(/\s+/g, '').toUpperCase(), alloc: a }; }).filter(x => x.tracking);
+}
+// This label's own box items, asked from Veeqo now (a split order only) → { items, boxes } or null.
+async function shipBoxItemsLive(env, tracking) {
+  if (!env.VEEQO_API_KEY || !tracking) return null;
+  try {
+    const res = await veeqoFetch(env, `/orders?query=${encodeURIComponent(tracking)}&page_size=3&page=1`);
+    for (const o of (Array.isArray(res) ? res : [])) {
+      const boxes = veeqoTrackedAllocs(o), mine = boxes.find(b => b.tracking === tracking);
+      if (!mine) continue;
+      if (boxes.length < 2 || !Array.isArray(mine.alloc.line_items) || !mine.alloc.line_items.length) return null; // one box: the whole order is in it
+      const items = await veeqoExtractLineItems(env, o, mine.alloc);
+      return items.length ? { items, boxes: boxes.length, orderNum: String(o.number || o.id || '') } : null;
+    }
+  } catch (_) {}
+  return null;
+}
 async function shipSplitBoxItems(env, clean) {
   if (!clean || !env.DB) return null;
   try {
@@ -25675,8 +25707,10 @@ async function shipVeeqoOrder(env, clean, date, carrier) {
   const split = mergedBox ? null : await shipSplitBoxItems(env, clean); // 📦 a box of a split order: only what is on its label
   if (split) rawOrderItems = shipSplitWithBins(split, rawOrderItems);
   const orderItems = await shipMergeBinFromManifestCache(env, clean, rawOrderItems);
+  // 📦 a box of a split order (2+ tracked boxes): its allocation's items are exactly this box (owner 2026-11-30)
+  const splitAlloc = !mergedBox && veeqoTrackedAllocs(matched.order).length >= 2 && Array.isArray(matched.allocation.line_items) && matched.allocation.line_items.length > 0;
   await manifestUpsertScanned(env, date, clean, {
-    exactItems: !!split,
+    exactItems: !!split || splitAlloc,
     orderNum, channel: (matched.order.channel && matched.order.channel.name) || '', carrier,
     service: ((matched.order.allocations || [])[0]?.delivery_method?.name || ''),
     shipToState: (matched.order.deliver_to?.state || ''),
@@ -30568,6 +30602,29 @@ async function veeqoManifestSync(env) {
   const newRows = [];
   let upgraded = 0;
   for (const o of todayOrders) {
+    // 📦 Owner (2026-11-30): an order in 2+ boxes → one row per box (its own tracking #), each with ITS box's items — was one row with the
+    // whole order (and the other label got the whole order too). A box already saved with the whole order is corrected.
+    const boxes = veeqoTrackedAllocs(o);
+    if (boxes.length >= 2) {
+      const addr0 = veeqoExtractAddress(o);
+      for (const bx of boxes) {
+        const q = await shipSplitBoxItems(env, bx.tracking);
+        const its = q ? q.items : (Array.isArray(bx.alloc.line_items) && bx.alloc.line_items.length ? await veeqoExtractLineItems(env, o, bx.alloc) : null);
+        if (existingToday.has(bx.tracking)) {
+          if (its && its.length) for (const r of (existingBy[bx.tracking] || [])) {
+            if (r.uploaded_by === 'autolabel-merge' || String(r.line_items || '') === JSON.stringify(its)) continue;
+            await env.DB.prepare('UPDATE ship_manifest_log SET line_items = ? WHERE id = ?').bind(JSON.stringify(its), r.id).run(); upgraded++;
+          }
+          continue;
+        }
+        existingToday.add(bx.tracking);
+        newRows.push({ tracking: bx.tracking, orderNum: String(o.number || o.id || ''), channel: veeqoExtractChannel(o), carrier: veeqoExtractCarrier(o),
+          service: (bx.alloc.delivery_method && bx.alloc.delivery_method.name) || ((o.allocations || [])[0]?.delivery_method?.name || ''), shipToState: (o.deliver_to?.state || ''),
+          customerName: veeqoExtractCustomerName(o), city: addr0.city, zip: addr0.zip, lineItems: JSON.stringify(its || await veeqoExtractLineItems(env, o)),
+          address1: addr0.address1, address2: addr0.address2, weightLb: veeqoExtractWeightLb(o, bx.tracking) });
+      }
+      continue;
+    }
     const tracking = veeqoExtractTracking(o);
     const split = await shipSplitBoxItems(env, tracking); // 📦 a box of a split order keeps its own label's items (owner 2026-10-29)
     if (existingToday.has(tracking)) {
