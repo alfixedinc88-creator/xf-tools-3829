@@ -77,7 +77,7 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
 /* 📌 Owner (2026-11-30, AWD Planner → Recommendations): "the + Add to the Shipment Builder — I don't see it any more" (it was in the last column,
    off the right edge of the screen) "and when I scroll down I want the SKU / Product row to stay at the top too, so I can see what number is for
    what". The list scrolls in its own box: the header row stays on top, the Action column (+Add / Remove) stays on the right edge. */
-#page-recommendations .tw{overflow:auto;max-height:calc(100vh - 150px)}
+#page-recommendations .tw{overflow:auto;max-height:calc(100vh - 112px);min-height:420px} /* owner 2026-11-30: "make the screen under SKU / Product bigger" — the list fills the window under the top bars */
 #page-recommendations thead th{position:sticky;top:0;z-index:3;box-shadow:0 1px 0 var(--gray-200)}
 #page-recommendations thead th:last-child,#page-recommendations tbody tr:not(.awd-stock-tr) td:last-child{position:sticky;right:0;background:var(--white,#fff);box-shadow:-3px 0 6px rgba(0,0,0,.07)}
 #page-recommendations thead th:last-child{z-index:4;background:var(--gray-50)}
@@ -984,8 +984,12 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
       </div>
       <div class="fbar">
         <div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="rec-q" placeholder="Search SKU, ASIN, product…" oninput="renderRecs()"></div>
-        <select class="fsel" id="rec-f" onchange="renderRecs()"><option value="all">All</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option></select>
+        <select class="fsel" id="rec-f" onchange="renderRecs()"><option value="all">All</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option><option value="soldout">❌ Sold out at Amazon (nothing in FBA)</option></select>
+        <!-- 🔥 Owner (2026-11-30): "for all the sold out, I can arrange by the sales on Amazon too … pick the ones that sell most, because AWD only
+             takes 150 each shipment" -->
+        <select class="fsel" id="rec-sort" onchange="renderRecs()" title="Order of the list"><option value="days">Order: fewest Net Days first</option><option value="sales">🔥 Order: sells most on Amazon first (a day)</option><option value="sold90">🔥 Order: Sold 90d most first</option></select>
         <span style="font-size:12px;color:var(--gray-500)" id="rec-count"></span>
+        <span style="font-size:12px;font-weight:700" id="rec-bcount"></span>
         <div class="mla" style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm" onclick="addAllVisible()">Add All Visible</button><button class="btn btn-primary btn-sm" onclick="awd_switchTab('builder')">Shipment Builder →</button></div>
       </div>
       <div class="card"><div class="tw"><table><thead><tr>
@@ -1668,8 +1672,23 @@ function visRecs(){
     if(f==='critical'&&r.netDays>30)return false;
     if(f==='warning'&&(r.netDays<=30||r.netDays>60))return false;
     if(f==='ok'&&(r.netDays<=60||r.netDays>120))return false;
+    if(f==='soldout'&&!r.soldOut)return false;
     return true;
-  }).sort((a,b)=>a.netDays-b.netDays);
+  }).sort(awdRecSort);
+}
+// 🔥 the order of the Recommendations list (owner 2026-11-30): fewest Net Days first (as before), or the ones that sell most on Amazon first
+// (a day / last 90 days) — ties: fewest Net Days, then the SKU. AWD takes up to AWD_SHIP_MAX SKUs in one shipment.
+var AWD_SHIP_MAX = 150;
+function awdRecSort(a, b) {
+  var m = (ge('rec-sort') || {}).value || 'days';
+  var d = m === 'sales' ? (b.dailySales || 0) - (a.dailySales || 0) : m === 'sold90' ? (b.sold90 || 0) - (a.sold90 || 0) : 0;
+  return d || (a.netDays - b.netDays) || String(a.sku).localeCompare(String(b.sku));
+}
+// 📦 how many SKUs the builder on screen has, of the AWD_SHIP_MAX AWD takes in one shipment
+function awdRecBCount() {
+  var el = ge('rec-bcount'); if (!el) return; var n = Object.keys(S.shipment || {}).length, over = n > AWD_SHIP_MAX;
+  el.style.color = over ? 'var(--red)' : n >= AWD_SHIP_MAX - 10 ? '#c2410c' : 'var(--gray-600)';
+  el.textContent = '· 📦 in this shipment: ' + n + ' of ' + AWD_SHIP_MAX + ' SKUs' + (over ? ' — ⚠ ' + (n - AWD_SHIP_MAX) + ' over (AWD takes ' + AWD_SHIP_MAX + ' a shipment)' : n === AWD_SHIP_MAX ? ' — full' : '');
 }
 
 // 🕘 Owner (2026-10-27): every thing done in the Shipment Builder is kept (who = this sign-in, when = now) → 🕘 History (Admin only).
@@ -1684,8 +1703,13 @@ function awdActQty(sku, from, to) { // typing 1, 12, 120 → one record: 0 → 1
   _awdQtyLog[k].t = setTimeout(() => { const x = _awdQtyLog[k]; delete _awdQtyLog[k]; if (x.from !== x.to) awdAct('builder_qty', { sku: k, from: x.from, to: x.to }); }, 1500);
 }
 function togRec(sku,c){if(c)addSku(sku);else removeSku(sku);}
-function toggleAllVis(c){const L=visRecs().filter(r=>c?!S.shipment[r.sku]:!!S.shipment[r.sku]).map(r=>r.sku);S._quiet=true;try{visRecs().forEach(r=>{if(c)stage(r);else delete S.shipment[r.sku];});}finally{S._quiet=false;}if(L.length&&typeof awdAct==='function')awdAct(c?'builder_add_all':'builder_remove_all',{n:L.length,skus:L.slice(0,60)});updateBadges();renderRecs();renderBuilder();if(!c&&L.length)saveShipmentToSheet();}
-function addAllVisible(){ge('rec-all').checked=true;toggleAllVis(true);awd_planner_toast('Added to builder','success');}
+function toggleAllVis(c){let V=visRecs();let L=V.filter(r=>c?!S.shipment[r.sku]:!!S.shipment[r.sku]).map(r=>r.sku);
+  // 📦 AWD takes AWD_SHIP_MAX SKUs a shipment (owner 2026-11-30): adding more than room → ask; OK = only the first ones from the top of the list (as ordered)
+  const room=AWD_SHIP_MAX-Object.keys(S.shipment).length;
+  if(c&&L.length>room){const k=Math.max(0,room);if(!confirm('Adding all '+L.length+' shown would make '+(Object.keys(S.shipment).length+L.length)+' SKUs — AWD takes '+AWD_SHIP_MAX+' in one shipment.\n\nOK = add only the first '+k+' from the top of the list (as it is ordered now)\nCancel = add nothing')){const ra=ge('rec-all');if(ra)ra.checked=false;return false;}
+    const keep=new Set(L.slice(0,k));V=V.filter(r=>!!S.shipment[r.sku]||keep.has(r.sku));L=L.slice(0,k);}
+  S._quiet=true;try{V.forEach(r=>{if(c)stage(r);else delete S.shipment[r.sku];});}finally{S._quiet=false;}if(L.length&&typeof awdAct==='function')awdAct(c?'builder_add_all':'builder_remove_all',{n:L.length,skus:L.slice(0,60)});updateBadges();renderRecs();renderBuilder();if(!c&&L.length)saveShipmentToSheet();}
+function addAllVisible(){ge('rec-all').checked=true;if(toggleAllVis(true)!==false)awd_planner_toast('Added to builder','success');}
 
 // ── BUILDER ──
 // Confirmed elsewhere in this project: trailing X/XX on a SKU is a
@@ -3996,11 +4020,13 @@ function renderRecs() {
     if (f === 'critical' && r.netDays > 30) return false;
     if (f === 'warning' && (r.netDays <= 30 || r.netDays > 60)) return false;
     if (f === 'ok' && (r.netDays <= 60 || r.netDays > 120)) return false;
+    if (f === 'soldout' && !r.soldOut) return false;
     return true;
-  }).sort((a, b) => a.netDays - b.netDays);
+  }).sort(awdRecSort);
 
   const cntEl = ge('rec-count');
   if (cntEl) cntEl.textContent = data.length + ' SKU' + (data.length !== 1 ? 's' : '');
+  awdRecBCount();
   const tb = ge('rec-tbody');
   if (!tb) return;
   if (!data.length) {
@@ -4022,7 +4048,7 @@ function renderRecs() {
     return `<tr${ws.status === 'awaiting' ? ' style="opacity:.75"' : ''}>
       <td><input type="checkbox" ${inB ? 'checked' : ''} onchange="togRec('${esc(r.sku)}',this.checked)"></td>
       <td class="sku">${r.sku}${reoDisc ? '<div class="awd-reo-disc" title="Discontinued in Reorder' + (reoDisc.note ? ': ' + awdH(reoDisc.note) : '') + '" style="font-size:10px;font-weight:700;color:#6b7280">🚫 discontinued — ship what we have, not reordered</div>' : ''}</td>
-      <td style="font-size:12px;min-width:170px;max-width:280px;color:var(--gray-600)" title="${r.name||''}">${awdNameCell(r)}</td>
+      <td style="font-size:12px;min-width:240px;max-width:360px;color:var(--gray-600)" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="asin">${r.asin||'—'}</td>
       <td>${db(r.netDays)}${awdDaysSub(r)}</td>
       <td class="r">${fn(r.sold90)}</td>
