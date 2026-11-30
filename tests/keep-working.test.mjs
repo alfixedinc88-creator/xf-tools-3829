@@ -15331,5 +15331,43 @@ console.log('\n🔥 AWD Planner → Recommendations: sold-out filter, order by A
   check('…the counter says "📦 in this shipment: N of 150 SKUs" (red and "over" past 150)', (t.F.awdRecBCount(), /in this shipment: \d+ of 150 SKUs/.test(t.vals['rec-bcount'].textContent)) && t.asked.length === 0, t.vals['rec-bcount'].textContent);
 }
 
+// Owner (2026-11-30): "Shipment Builder — the SKU / ASIN row, make sure it stays at the top so we can keep scrolling down; and the Send QTY box:
+// if we still have a lot and it's good to ship to AWD, make it even — 4-2-1=10X, 5400 pcs in stock, Rec Qty 171, case pack 10 a box → start it at
+// 180. Also check the parent 4-2-1: if something with the same parent started to ship, make sure we have enough for all of them".
+console.log('\n⬆ AWD Shipment Builder: header row stays on top; Send Qty starts at whole boxes when the parent has enough for every shipment');
+{
+  const { readFileSync: rfE } = await import('node:fs');
+  const ah = rfE(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('the Shipment Contents list scrolls in its own box with the header row (SKU · ASIN · Product · … Send Qty …) sticky at the top',
+    /#bld-tw\{overflow:auto;max-height:calc\(100vh - \d+px\)/.test(ah) && /#bld-tw thead th\{position:sticky;top:0;z-index:3/.test(ah) && /<div class="tw" id="bld-tw"><table><thead><tr>\s*<th[^>]*onclick="bldToggleSort\(\)">SKU/.test(ah), null);
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const src = [grab('awdFamUse'), grab('awdEvenQty'), grab('bldEvenAll'), grab('bldFamLine'), (ah.match(/function stage\(row\)\{[^\n]*/) || [''])[0]].join('\n');
+  const mk = (shelf, otherDaily, other) => {
+    const S = { shipment: {}, cpackMap: { '4-2-1=10X': { unitsPerBox: 10 }, '4-2-1=25': { unitsPerBox: 4 } } }, acts = [], asked = [];
+    if (other) S.shipment['4-2-1=25'] = { qty: other, row: { sku: '4-2-1=25' } };
+    const AWDSS = { loaded: true, rows: { '4-2-1=10X': { fam: '4-2-1', pack: 10 }, '4-2-1=25': { fam: '4-2-1', pack: 25 } }, fams: { '4-2-1': { shelfPcs: shelf, otherDailyPcs: otherDaily } } };
+    const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'awdAct', 'saveShipmentToSheet', 'renderBuilder', 'renderRecs', 'awd_planner_toast', 'confirm', 'fn', 'awdH',
+      src + '\nreturn { stage, awdEvenQty, bldEvenAll, bldFamLine, awdFamUse };')(S, AWDSS, () => ({ keepDays: 30 }), () => [], k => +String(k).split('=').pop().match(/\d+/)[0], (a, d) => acts.push([a, d]), () => {}, () => {}, () => {}, () => {}, q => { asked.push(q); return true; }, n => String(n), v => String(v));
+    return { F, S, acts, asked };
+  };
+  let t = mk(5400, 0, 0); t.F.stage({ sku: '4-2-1=10X', recSend: 171 });
+  check('4-2-1=10X: Rec 171, 10 a box, 5,400 pcs on the shelf → Send Qty starts at 180 (whole boxes); History says "Rec 171 ⬆ whole boxes"',
+    t.S.shipment['4-2-1=10X'].qty === 180 && t.acts[0][1].qty === 180 && t.acts[0][1].rec === 171, { q: t.S.shipment['4-2-1=10X'].qty, a: t.acts });
+  // pieces: =10X 180 × 10 = 1,800 + =25 40 × 25 = 1,000 → 2,800 of 5,400 (keep 20 pcs a day × 30 = 600 for other channels → 4,800 free)
+  t = mk(5400, 20, 40); t.F.stage({ sku: '4-2-1=10X', recSend: 171 }); const u = t.F.awdFamUse()[0];
+  check('…the same parent already shipping =25 × 40 (1,000 pcs): 1,800 + 1,000 = 2,800 pcs ≤ 4,800 free (5,400 − 600 kept for other channels) → still 180; each piece counted once',
+    t.S.shipment['4-2-1=10X'].qty === 180 && u.pcs === 2800 && u.spare === 4800 && /4-2-1: 4800 pcs free · 2 sizes · shipping 2800 ✅/.test(t.F.bldFamLine('4-2-1=10X')), { u, line: t.F.bldFamLine('4-2-1=10X') });
+  t = mk(2700, 0, 40); t.F.stage({ sku: '4-2-1=10X', recSend: 171 });
+  check('…parent short (2,700 pcs; =25 × 40 = 1,000 + =10X 1,800 = 2,800) → Send Qty stays at Rec 171 (not raised) and the row says "⚠ short 100"',
+    t.S.shipment['4-2-1=10X'].qty === 171 && t.acts[0][1].rec == null && /shipping 2800 ⚠ short 100/.test(t.F.bldFamLine('4-2-1=10X')), t.F.bldFamLine('4-2-1=10X'));
+  t = mk(5400, 0, 39); t.S.shipment['4-2-1=10X'] = { qty: 171, row: {} }; t.F.bldEvenAll();
+  check('…⬆ Whole boxes (for SKUs already in the builder): asks, then 171 → 180 and =25 39 → 40; each change kept in 🕘 History ("⬆ whole boxes")',
+    /4-2-1=10X: 171 → 180/.test(t.asked[0] || '') && t.S.shipment['4-2-1=10X'].qty === 180 && t.S.shipment['4-2-1=25'].qty === 40 && t.acts.filter(a => a[0] === 'builder_qty' && a[1].even).length === 2, { asked: t.asked, acts: t.acts });
+  t = mk(5400, 0, 0); t.S.cpackMap = {}; t.F.stage({ sku: '4-2-1=10X', recSend: 171 });
+  check('…no case pack template → Send Qty = Rec 171 as before', t.S.shipment['4-2-1=10X'].qty === 171, t.S.shipment['4-2-1=10X'].qty);
+  const bad = [...ah.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)].map((m, i) => { try { new Function(m[1]); return null; } catch (e) { return i + ': ' + e.message; } }).filter(Boolean);
+  check('…every script on the AWD page still reads (no broken line in the page); ⬆ Whole boxes is in 🧩 Pages & Tabs', !bad.length && /key: 'bldeven'[^\n]*sel: '#bld-even-btn'/.test(rfE(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), bad);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
