@@ -15458,5 +15458,39 @@ console.log('\n🏬 AWD Shipment Builder: in stock now under the pieces we ship 
   check('…shown on every row (with or without a case pack template) right under the pieces, and in the Shipment Summary', (ah.match(/pcs each">= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>\$\{bldStockLine\(sku\)\}/g) || []).length === 2 && /id="sum-stock"/.test(ah) && /const st=bldStockOf\(items\.map\(x=>x\[0\]\)\)/.test(ah), null);
 }
 
+// Owner (2026-11-30, photo: 2 USPS labels of one customer — 23-2-2 (1,25=3/4X EL · 1,25=1/2X T) and 23-3-4 (1,100=1/2XC · 2,100=3/4 CINCH)):
+// "under Picking by scan, why these two — you scan either one it still shows all of them? it is supposed to be separated into two orders,
+// it needs to show only the one under that label".
+console.log('\n📦 One order in 2 boxes (labels): each label shows only ITS box\'s items (Veeqo sync, Picking by scan)');
+{
+  await get('/ship/picks?date=2026-01-01');
+  const realFetch = globalThis.fetch;
+  const T1 = '9334610990370323522865', T2 = '9334610990370323522278', nowIso = new Date().toISOString();
+  const sell = (sku) => ({ id: sku.length, sku_code: sku, stock_entries: [{ location: '' }], image_url: '' });
+  const order = { id: 77, number: 'SPLIT-1', shipped_at: nowIso, created_at: nowIso, channel: { name: 'eBay' }, deliver_to: { first_name: 'Garry', last_name: 'Graham', state: 'MO', city: 'WENTZVILLE', zip: '63385' },
+    line_items: [{ id: 1, quantity: 1, sellable: sell('23-2-2=25-3/4X-EL') }, { id: 2, quantity: 1, sellable: sell('23-2-2=25-1/2X-T') }, { id: 3, quantity: 1, sellable: sell('23-3-4=100-1/2XC') }, { id: 4, quantity: 2, sellable: sell('23-3-4=100-3/4-CINCH') }],
+    allocations: [
+      { id: 11, shipment: { id: 601, tracking_number: { tracking_number: T1 } }, line_items: [{ id: 21, quantity: 1, sellable: sell('23-2-2=25-3/4X-EL') }, { id: 22, quantity: 1, sellable: sell('23-2-2=25-1/2X-T') }] },
+      { id: 12, shipment: { id: 602, tracking_number: { tracking_number: T2 } }, line_items: [{ id: 23, quantity: 1, sellable: sell('23-3-4=100-1/2XC') }, { id: 24, quantity: 2, sellable: sell('23-3-4=100-3/4-CINCH') }] } ] };
+  globalThis.fetch = async (u, o) => { u = String(u); const J = x => new Response(JSON.stringify(x), { headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('api.veeqo.com/orders')) { const q = decodeURIComponent((u.match(/query=([^&]+)/) || [])[1] || ''); return J(!q || q === T1 || q === T2 ? [order] : []); }
+    return realFetch(u, o); };
+  env.VEEQO_API_KEY = 'k';
+  const skus = t => { const r = sq.prepare('SELECT line_items FROM ship_manifest_log WHERE tracking = ?').get(t); let li = []; try { li = JSON.parse(r.line_items); } catch (_) {} return li.map(x => x.s + '×' + x.q).sort().join(', '); };
+  const sy = await post('/veeqo/sync-manifest', {});
+  const s1 = skus(T1), s2 = skus(T2);
+  check('Veeqo sync: one row per box, each with ITS items — label …22865: 23-2-2 EL + T; label …22278: 23-3-4 1/2XC ×1 + CINCH ×2 (was the whole order on one label)',
+    s1 === '23-2-2=25-1/2X-T×1, 23-2-2=25-3/4X-EL×1' && s2 === '23-3-4=100-1/2XC×1, 23-3-4=100-3/4-CINCH×2', { sy, s1, s2 });
+  // a pair saved before this fix: the whole order on both labels → the label scanned shows only its box (asked from Veeqo, saved back)
+  const whole = JSON.stringify(order.line_items.map(li => ({ s: li.sellable.sku_code, q: li.quantity, b: '', i: '' })));
+  sq.prepare('UPDATE ship_manifest_log SET line_items = ? WHERE tracking IN (?, ?)').run(whole, T1, T2);
+  const p2 = await get('/ship/package?pick=1&tracking=' + T2);
+  const got = (p2.items || []).map(x => x.sku + '×' + x.qty).sort().join(', ');
+  check('…a pair saved before (the whole order on both): Picking by scan on …22278 shows only 23-3-4 1/2XC ×1 + CINCH ×2, and it is saved for next time',
+    got === '23-3-4=100-1/2XC×1, 23-3-4=100-3/4-CINCH×2' && p2.split && skus(T2) === '23-3-4=100-1/2XC×1, 23-3-4=100-3/4-CINCH×2', { got, split: p2.split });
+  globalThis.fetch = realFetch; delete env.VEEQO_API_KEY;
+  sq.exec(`DELETE FROM ship_manifest_log WHERE tracking IN ('${T1}','${T2}')`);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
