@@ -15444,5 +15444,19 @@ console.log('\n🧮 AWD Shipment Builder: typing Send Qty updates that row\'s Ca
   check('…the cell is found by its SKU (td.bld-cp data-sku) and updQty calls it', /<td class="r bld-cp" data-sku="\$\{awdH\(sku\)\}">/.test(ah) && /bldCpRefresh\(sku\); \/\/ 🧮/.test(ah), null);
 }
 
+// Owner (2026-11-30): "put the total number we have in stock right now under the total number we are going to ship in, fast to pick it up".
+console.log('\n🏬 AWD Shipment Builder: in stock now under the pieces we ship (each row + summary)');
+{
+  const { readFileSync: rfK } = await import('node:fs');
+  const ah = rfK(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const AWDSS = { loaded: true, rows: { '4-2-1=10X': { fam: '4-2-1', shelfPcs: 2000 }, '4-2-1=25': { fam: '4-2-1', shelfPcs: 3400 }, '8-8-8=5': { fam: '8-8-8', shelfPcs: 600 } }, fams: { '4-2-1': { shelfPcs: 5400 }, '8-8-8': { shelfPcs: 600 } } };
+  const F = new Function('AWDSS', 'fn', 'awdH', grab('bldStockLine') + '\n' + grab('bldStockOf') + '\nreturn { bldStockLine, bldStockOf };')(AWDSS, n => Number(n).toLocaleString('en-US'), v => String(v));
+  const L = F.bldStockLine('4-2-1=10X');
+  check('4-2-1=10X row: under "= N pcs" → "🏬 5,400 pcs in stock · 4-2-1 · this size 2,000" (the whole parent, every bag size, + this size)', /🏬 5,400 pcs in stock/.test(L) && /4-2-1 · this size 2,000/.test(L), L);
+  check('…the summary "🏬 In Stock Now" counts each parent once: 4-2-1 (5,400, two sizes in the shipment) + 8-8-8 (600) = 6,000 pcs — never 5,400 twice', F.bldStockOf(['4-2-1=10X', '4-2-1=25', '8-8-8=5']) === 6000, F.bldStockOf(['4-2-1=10X', '4-2-1=25', '8-8-8=5']));
+  check('…shown on every row (with or without a case pack template) right under the pieces, and in the Shipment Summary', (ah.match(/pcs each">= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>\$\{bldStockLine\(sku\)\}/g) || []).length === 2 && /id="sum-stock"/.test(ah) && /const st=bldStockOf\(items\.map\(x=>x\[0\]\)\)/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

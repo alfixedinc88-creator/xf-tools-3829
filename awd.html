@@ -1062,6 +1062,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
               <div class="card-hdr"><div class="card-title">Shipment Summary</div></div>
               <div style="padding:14px 18px"><div id="sum-items"></div>
                 <div class="sum-total"><span style="font-weight:600;color:var(--gray-700)">Total Units</span><span style="font-size:18px;font-weight:700;color:var(--blue)" id="sum-total">0</span></div>
+                <div class="sum-total" id="sum-stock-row" title="On our shelves now (SKU Mgr), every parent SKU in this shipment once — all bag sizes, in pieces"><span style="font-weight:600;color:var(--gray-700)">🏬 In Stock Now</span><span style="font-size:18px;font-weight:700;color:var(--gray-700)" id="sum-stock">—</span></div>
                 <div class="sum-total" id="sum-pcs-row" title="Every SKU as exported (whole boxes) × the pieces in one unit (the number after =)"><span style="font-weight:600;color:var(--gray-700)">Total Pieces</span><span style="font-size:18px;font-weight:700;color:var(--green)" id="sum-pcs">0</span></div>
               </div>
             </div>
@@ -1760,6 +1761,22 @@ function awdShortBlock(what) {
 }
 // 🧮 Owner (2026-11-30): "the total pieces in Case Pack / Export Qty — as soon as I change the qty, it changes there too". One row's cell, again,
 // from the Send Qty just typed: N/box · export units · boxes, and "= N pcs" (the same numbers the whole list shows after a redraw).
+// 🏬 Owner (2026-11-30): "put the total number we have in stock right now under the total number we are going to ship, fast to pick it up".
+// Under "= N pcs" on each row: the parent's pieces on our shelves now (SKU Mgr, every bag size — the same number the ⛔ check uses) and this size's.
+function bldStockLine(sku) {
+  if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return '';
+  const o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam) return '<div class="bld-stock" style="font-size:11px;color:var(--gray-400);margin-top:1px">🏬 not in SKU Mgr</div>';
+  const F = AWDSS.fams[o.fam] || {}, all = F.shelfPcs != null ? F.shelfPcs : (o.shelfPcs || 0), me = o.shelfPcs || 0;
+  return '<div class="bld-stock" style="font-size:11px;font-weight:700;color:var(--gray-700);margin-top:1px" title="On our shelves now (SKU Mgr) — ' + awdH(o.fam) + ', every bag size">🏬 ' + fn(all) + ' pcs in stock'
+    + (all !== me ? '<span style="font-weight:400;color:var(--gray-500)"> · ' + awdH(o.fam) + ' · this size ' + fn(me) + '</span>' : '') + '</div>';
+}
+// the pieces on the shelf for every parent in a list of SKUs, each parent once; null = stock not loaded
+function bldStockOf(skus) {
+  if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return null;
+  const seen = {}; let t = 0;
+  skus.forEach(k => { const o = AWDSS.rows[String(k).toUpperCase()]; if (!o || !o.fam || seen[o.fam]) return; seen[o.fam] = 1; const F = AWDSS.fams[o.fam] || {}; t += F.shelfPcs != null ? F.shelfPcs : (o.shelfPcs || 0); });
+  return t;
+}
 function bldCpRefresh(sku) {
   let td = null; document.querySelectorAll('#bld-tbody td.bld-cp[data-sku]').forEach(function(x) { if (x.getAttribute('data-sku') === sku) td = x; });
   const it = S.shipment[sku]; if (!td || !it) return;
@@ -2259,8 +2276,8 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
       <td class="r">${fn(r.recSend)}</td>
       <td><input type="number" class="qty-inp" data-sku="${awdH(sku)}" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)">${bldFamLine(sku)}</td>
       <td class="r bld-cp" data-sku="${awdH(sku)}">${hasCP
-        ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div> <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
-        : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>`}</td>
+        ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)} <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
+        : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)}`}</td>
       <td>${lPrefix
         ? `<button class="btn btn-sm btn-secondary" title="2/1 need label = 2 boxes already labeled, 1 box needs labels (made from another part # / bag size)" style="font-size:11px${lPrefix && lPrefix.includes('need label') ? ';color:#EA580C;border-color:#FDBA74' : ''}" onclick="copyLabelFromBuilder('${esc(sku)}','${esc(lPrefix)}')">📋 ${lPrefix}</button> <button class="btn btn-sm btn-secondary awd-tpl-edit" title="See / edit this SKU's template" style="font-size:11px;padding:2px 6px${(AWD_DB.tpl || {})[normalizeAmazonSKU(sku).toUpperCase()] ? ';color:#7C3AED;border-color:#C4B5FD' : ''}" onclick="awdTplEdit('${esc(sku)}','${esc(lPrefix)}')">✏️</button>`
         : `<label class="awd-force-tpl" style="font-size:11px;color:var(--gray-500);cursor:pointer;white-space:nowrap" title="Not enough stock worked out a label for this one — tick to make the template anyway (every box needs a label)"><input type="checkbox" onchange="awdForceTpl('${esc(sku)}', this.checked)"> Make template</label>`}${S.forceTpl[sku] && lPrefix ? ` <label style="font-size:10px;color:var(--gray-500);cursor:pointer" title="Untick to go back"><input type="checkbox" checked onchange="awdForceTpl('${esc(sku)}', this.checked)"> made</label>` : ''}</td>
@@ -3195,6 +3212,8 @@ function updateSummary(){if(typeof bldCheckQty==='function'){const co=ge('bld-ch
   ge('sum-total').textContent=fn(tot);
   // 🧮 owner 2026-11-30: total PIECES being sent = each SKU's export qty (whole boxes, as the file sends) × the pieces in one unit
   const pcs=items.reduce((a,[sku,i])=>a+bldPcs(sku,i.qty).pcs,0);const sp=ge('sum-pcs');if(sp)sp.textContent=fn(pcs);
+  // 🏬 in stock now for the parents in this shipment, each parent once (owner 2026-11-30: "the total we have in stock under the total we ship")
+  const ss=ge('sum-stock');if(ss){const st=bldStockOf(items.map(x=>x[0]));ss.textContent=st==null?'—':fn(st)+' pcs';}
   ge('bld-units-lbl').textContent=fn(tot)+' total units · '+fn(pcs)+' pcs';
 }
 // 🧮 Owner (2026-11-30): "give the total of the pieces we are going to send on Case Pack / Export Qty". One SKU: the export qty (Send Qty rounded
