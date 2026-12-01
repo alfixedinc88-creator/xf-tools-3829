@@ -15649,5 +15649,23 @@ console.log('\n🛟 AWD Shipment Builder: a Send Qty change is never lost (anoth
     /if\(typeof awdSnapAll==='function'\)awdSnapAll\(\);/.test(ah) && /onchange="bldQtyDone\('\$\{esc\(sku\)\}'\)"/.test(ah) && /\(d\.snap \? ' \(📦 whole boxes\)' : ''\)/.test(ah), null);
 }
 
+// Owner (2026-12-01): "for the Recommendations, the Sold 90D — we can arrange it by the sold-90-days numbers".
+console.log('\n🔥 AWD Recommendations: tap the Sold 90d header to order by it (most first ↔ least first)');
+{
+  const { readFileSync: rfO } = await import('node:fs');
+  const ah = rfO(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const els = { 'rec-sort': { value: 'days' }, 'rec-sold90-arrow': { textContent: '', style: {} } }; let renders = 0;
+  const F = new Function('ge', 'renderRecs', [grab('awdRecSort'), grab('awdRecSortSold90'), grab('awdRecSold90Arrow')].join('\n') + '\nreturn { awdRecSort, awdRecSortSold90, awdRecSold90Arrow };')(id => els[id], () => { renders++; F && F.awdRecSold90Arrow(); });
+  const rows = [{ sku: 'A', sold90: 40, netDays: 5 }, { sku: 'B', sold90: 900, netDays: 50 }, { sku: 'C', sold90: 0, netDays: 1 }, { sku: 'D', sold90: 900, netDays: 9 }];
+  F.awdRecSortSold90(); const most = rows.slice().sort(F.awdRecSort).map(r => r.sku).join('');
+  const arrowDown = els['rec-sold90-arrow'].textContent;
+  F.awdRecSortSold90(); const least = rows.slice().sort(F.awdRecSort).map(r => r.sku).join('');
+  check('tap Sold 90d → most first (900 D before 900 B: fewer Net Days first, then 40, then 0) ▼; tap again → least first ▲; the Order select follows',
+    most === 'DBAC' && arrowDown === '▼' && least === 'CADB' && els['rec-sold90-arrow'].textContent === '▲' && els['rec-sort'].value === 'sold90asc' && renders === 2, { most, least });
+  check('…the header is tappable and the select has "Sold 90d least first"; the default order (fewest Net Days) is unchanged',
+    /id="rec-th-sold90"[^>]*onclick="awdRecSortSold90\(\)"/.test(ah) && /<option value="sold90asc">/.test(ah) && /<option value="days">Order: fewest Net Days first<\/option>/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
