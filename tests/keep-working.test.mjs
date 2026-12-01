@@ -15492,5 +15492,36 @@ console.log('\n📦 One order in 2 boxes (labels): each label shows only ITS box
   sq.exec(`DELETE FROM ship_manifest_log WHERE tracking IN ('${T1}','${T2}')`);
 }
 
+// Owner (2026-12-01): "Shipment Builder — the SKU 10-1/2F19 TEE: I know we have somewhere to add that SKU to its parent SKU, check and let me know
+// to correct it, so when we do the case pack it has all the weight and how many". The place: Reorder → ✏️ (reorder_alias), read by every screen.
+console.log('\n🔗 AWD Shipment Builder: a listing SKU mapped to its part # (Reorder ✏️) → stock, parent and box template from the part #; not mapped → said, never blocks');
+{
+  sq.exec("DELETE FROM master_list WHERE base_sku = '77-1-2'");
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('77-1-2','1/2 F1960 tee','77-1-2=10','C1=7-1-2',5,100)").run();
+  await call('/reorder/fix/list', { method: 'GET' }); // makes the tables
+  sq.prepare("INSERT OR REPLACE INTO reorder_alias (raw, part, by_user, updated_at) VALUES ('10-1/2F19 TEE', '77-1-2=10', 'TS', '2026-12-01')").run();
+  const d = await post('/awd/stock-summary', { skus: ['10-1/2F19 TEE', '77-1-2=10X', '10-3/4F19 ELL'] });
+  const a = (d.rows || {})['10-1/2F19 TEE'] || {}, b = (d.rows || {})['77-1-2=10X'] || {}, u = (d.rows || {})['10-3/4F19 ELL'] || {};
+  check('"10-1/2F19 TEE" mapped (✏️) to 77-1-2=10 → part 77-1-2=10, parent 77-1-2, 10 pcs a unit, 500 pcs on the shelf (5 boxes × 100), known + mapped; the =10X listing: the same parent and 10 pcs a unit',
+    a.part === '77-1-2=10' && a.fam === '77-1-2' && a.pack === 10 && a.shelfPcs === 500 && a.known === true && a.mapped === true && b.part === '77-1-2=10X' && b.fam === '77-1-2' && b.pack === 10 && b.mapped === false && (d.fams || {})['77-1-2'].shelfPcs === 500, { a, b });
+  check('…a SKU not mapped and not in SKU Mgr ("10-3/4F19 ELL") → known: false (the page says "not linked — map it in Reorder ✏️", never "0 in stock")', u.known === false, u);
+  sq.exec("DELETE FROM reorder_alias WHERE raw = '10-1/2F19 TEE'; DELETE FROM master_list WHERE base_sku = '77-1-2'");
+  // the page: the template of the same part # + unknown never blocks
+  const { readFileSync: rfM } = await import('node:fs');
+  const ah = rfM(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let dd = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') dd++; else if (ah[i] === '}' && !--dd) break; } return ah.slice(a, i + 1); };
+  const S = { cpackMap: { '77-1-2=10X': { unitsPerBox: 20, weightLb: 18, lengthIn: 16, widthIn: 12, heightIn: 10 } }, shipment: { '10-1/2F19 TEE': { qty: 30 }, '10-3/4F19 ELL': { qty: 999 } } };
+  const AWDSS = { loaded: true, rows: { '10-1/2F19 TEE': { part: '77-1-2=10', fam: '77-1-2', pack: 10, known: true, mapped: true }, '77-1-2=10X': { part: '77-1-2=10X', fam: '77-1-2', pack: 10, known: true }, '77-1-2=25': { part: '77-1-2=25', fam: '77-1-2', pack: 25, known: true },
+    '10-3/4F19 ELL': { part: '10-3/4F19 ELL', fam: '10-3/4F19 ELL', pack: 1, known: false } }, fams: { '77-1-2': { shelfPcs: 500, known: true }, '10-3/4F19 ELL': { shelfPcs: 0, known: false } } };
+  const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'fn', 'awdH', 'alert', 'confirm', 'awdAct',
+    [grab('awdCpackFromPart'), grab('awdFamUse'), grab('awdShortFams'), grab('awdShortBlock'), grab('bldStockLine')].join('\n') + '\nreturn { awdCpackFromPart, awdShortFams, awdShortBlock, bldStockLine };')(
+    S, AWDSS, () => ({ keepDays: 30 }), () => [], () => 1, n => String(n), v => String(v), () => {}, () => true, () => {});
+  const n = F.awdCpackFromPart(), cp = S.cpackMap['10-1/2F19 TEE'] || {};
+  check('…"10-1/2F19 TEE" has no box template → uses 77-1-2=10X\'s (same parent, same 10 pcs a unit — X is only a listing marker; =25 never borrows it): 20 a box, 18 lb, 16×12×10, shown "📐 from 77-1-2=10X"; a SKU with its own template keeps its own; nothing saved over the AWD_Data file',
+    n === 1 && !S.cpackMap['77-1-2=25'] /* another bag size never borrows it */ && cp.unitsPerBox === 20 && cp.weightLb === 18 && cp.lengthIn === 16 && cp.from === '77-1-2=10X' && !S.cpackMap['77-1-2=10X'].from && /📐 from \$\{awdH\(cp\.from\)\} \(same part #\)/.test(ah) && /if\(typeof awdCpackFromPart==='function'\)awdCpackFromPart\(\);/.test(ah), cp);
+  check('…30 units of 10-1/2F19 TEE (300 pcs of 500) fits; the not-linked SKU (999) is not read as "0 in stock" → no ⛔ block; its row says to map it in Reorder → ✏️; the mapped one shows "🔗 → 77-1-2=10 · parent 77-1-2 (✏️ mapped)"',
+    F.awdShortFams().length === 0 && F.awdShortBlock('export') === false && /not linked to a part # in SKU Mgr — map it in Reorder → ✏️/.test(F.bldStockLine('10-3/4F19 ELL')) && /🔗 → 77-1-2=10 · parent 77-1-2 \(✏️ mapped\)/.test(F.bldStockLine('10-1/2F19 TEE')), F.bldStockLine('10-1/2F19 TEE'));
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
