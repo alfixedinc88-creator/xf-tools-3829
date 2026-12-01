@@ -8884,7 +8884,8 @@ console.log('\n👪 AWD: per part (all sizes) — Builder warns past our stock; 
   const S3 = { joined: [], shipment: { '31-1-5=2': { qty: 30 }, '31-1-5=5': { qty: 30 }, '31-1-5=10': { qty: 30 }, '31-1-5=25': { qty: 30 } }, cpackMap: {} };
   const w = mk(S3, AW).awdFamWarnHtml();
   check('Shipment Builder: 30 each of =2 / =5 / =10 / =25 → "⚠ 31-1-5: this shipment takes 1,260 pcs … but we only have 100 pcs on the shelf — lower it"',
-    /⚠ <b>31-1-5<\/b>: this shipment takes <b>1,260 pcs<\/b> \(2 30×2 · 5 30×5 · 10 30×10 · 25 30×25\) but we only have <b>100 pcs<\/b> on the shelf — lower it/.test(w), w);
+    // 2026-12-01: a parent SHORT on the shelf is in the big red ⛔ box (with its sizes), no longer repeated in the orange list
+    /⛔ <b[^>]*>31-1-5<\/b>: shipping <b>1,260 pcs<\/b>, we have <b>100 pcs<\/b> → short <b[^>]*>1,160 pcs<\/b>/.test(w) && /2 30×2 · 5 30×5 · 10 30×10 · 25 30×25/.test(w) && !/⚠ <b>31-1-5<\/b>/.test(w), w);
   const S4 = { joined: [], shipment: { '31-1-5=5': { qty: 4 } }, cpackMap: {} };
   check('…within the spare (4 × 5 = 20 ≤ 40) → no warning; over the spare but under the shelf (=25 × 3 = 75) → "keep 60 for our other channels → 40 pcs to send"',
     mk(S4, AW).awdFamWarnHtml() === '' && /keep 60 for our other channels \(60 days\) → <b>40 pcs<\/b> to send/.test(mk({ joined: [], shipment: { '31-1-5=25': { qty: 3 } }, cpackMap: {} }, AW).awdFamWarnHtml()), null);
@@ -15573,7 +15574,7 @@ console.log('\n⛔ Shipment Builder: a BIG red warning + red rows when a parent 
   const h = F.awdFamWarnHtml(), a = F.bldShortOf('4-2-1=10X'), b = F.bldShortOf('8-8-8=5'), c = F.bldShortOf('9-9-9=1');
   check('4-2-1 ships 60×10 + 8×25 = 800 pcs, we have 500 → BIG "⛔ NOT ENOUGH INVENTORY — 1 item … Do NOT put these in the Amazon worksheet", short 300; its rows red + "⛔ NOT ENOUGH — short 300 pcs"; 8-8-8 (50 of 1,000) fine; a not-linked SKU never red',
     /⛔ NOT ENOUGH INVENTORY — 1 item/.test(h) && /Do NOT put these in the Amazon worksheet/.test(h) && /4-2-1<\/b>: shipping <b>800 pcs<\/b>, we have <b>500 pcs<\/b> → short <b[^>]*>300 pcs/.test(h) && !/8-8-8/.test(h)
-      && a && a.pcs - a.shelf === 300 && !b && !c && /class="bld-short-row" style="background:#FEE2E2/.test(ah) && /⛔ NOT ENOUGH — short \$\{fn\(shortU\.pcs - shortU\.shelf\)\} pcs/.test(ah) && /bldShortRefresh\(\); \/\/ ⛔ red rows follow the typing/.test(ah), { h: h.slice(0, 400), a });
+      && a && a.pcs - a.shelf === 300 && !b && !c && /class="bld-short-row" style="background:#FEE2E2/.test(ah) && /\$\{shortU \? bldShortTag\(shortU\) : ''\}/.test(ah) && /'⛔ NOT ENOUGH — short '\) \+ fn\(u\.pcs - u\.shelf\) \+ ' pcs/.test(ah) && /bldShortRefresh\(\); \/\/ ⛔ red rows follow the typing/.test(ah), { h: h.slice(0, 400), a });
 }
 
 // Owner (2026-12-01, photo): "one of my guys — on his account, Stock Out Shelving keeps having that in there and he can't do anything about it" —
@@ -15707,6 +15708,33 @@ console.log('\n⬆ Shipment Builder: after Export (.xlsx / .txt) → a link to t
     shown === 'block' && a1 === 'https://sellercentral.amazon.com/fba/sendtoamazon' && a2 === 'https://sellercentral.amazon.com/awd/inbound/create' && a3 === 'https://sellercentral.amazon.com/fba/sendtoamazon'
       && /XLSX\.writeFile\(wb, 'Create workflow – template\.xlsx'\);\s*awdShowUploadLink\(isFba\);/.test(ah) && /a\.download='Create workflow – template\.txt'; a\.click\(\);\s*if \(typeof awdShowUploadLink === 'function'\) awdShowUploadLink\(isFba\);/.test(ah)
       && /target="_blank" rel="noopener" onclick="awdUploadClicked\(\)"/.test(ah) && /'builder_upload_open'/.test(wk), { a1, a2, a3 });
+}
+
+// Owner (2026-12-01, screenshot of the ⛔ box): "after each error, something to click 'I checked' and then allow us to download — we might have
+// more on the shelves; and when we click on the error, pop up all the inventory we have for those, then we can edit the quantities right there".
+console.log('\n✓ ⛔ Not enough: "✓ I checked — allow" lets Export go; tap an item → every spot we have it + change the Send Qty there');
+{
+  const { readFileSync: rfC } = await import('node:fs');
+  const ah = rfC(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), wk = rfC(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const store = {}, LS = { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+  const S = { shipment: { '4-2-1=10X': { qty: 60 }, '8-8-8=5': { qty: 10 } }, cpackMap: {} };
+  const AWDSS = { loaded: true, rows: { '4-2-1=10X': { fam: '4-2-1', pack: 10 }, '8-8-8=5': { fam: '8-8-8', pack: 5 } }, fams: { '4-2-1': { shelfPcs: 500 }, '8-8-8': { shelfPcs: 1000 } } };
+  const alerts = [];
+  const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'fn', 'awdH', 'localStorage', 'alert', 'confirm', 'awdAct',
+    [grab('awdFamUse'), grab('awdShortFams'), grab('awdShortOkAll'), grab('awdShortChecked'), grab('awdShortBlock'), grab('awdShortInvHtml')].join('\n') + '\nreturn { awdShortBlock, awdShortChecked, awdShortInvHtml, awdFamUse };')(
+    S, AWDSS, () => ({ keepDays: 30 }), () => [], k => +(String(k).split('=').pop().match(/\d+/) || [1])[0], n => Number(n).toLocaleString(), v => String(v), LS, m => alerts.push(m), () => true, () => {});
+  const b1 = F.awdShortBlock('export');
+  store.awd_short_ok = JSON.stringify({ '4-2-1': { pcs: 600, shelf: 500, by: 'TS', at: new Date().toISOString() } });
+  const b2 = F.awdShortBlock('export'); S.shipment['4-2-1=10X'].qty = 70; const b3 = F.awdShortBlock('export'); // more than checked → asks again
+  store.awd_short_ok = JSON.stringify({ '4-2-1': { pcs: 700, shelf: 500, by: 'TS', at: new Date(Date.now() - 4 * 86400000).toISOString() } }); const b4 = F.awdShortBlock('export'); // 4 days old → asks again
+  const inv = F.awdShortInvHtml({ locations: [{ partNum: '4-2-1=10X', location: 'C1=1-2-3', cases: 3, eachQty: 10 }, { partNum: '4-2-1=25', location: 'BO=1-1-1', cases: 2, eachQty: 4 }, { partNum: '4-2-1=10X', location: 'C2=0-0-0', cases: 0 }] }, '', '');
+  check('600 pcs of 4-2-1 with 500 → Export blocked; ✓ I checked (for 600 pcs) → Export goes; shipping MORE (700) or a check over 3 days old → blocked again',
+    b1 === true && b2 === false && b3 === true && b4 === true && alerts.length === 3, { b1, b2, b3, b4 });
+  check('…the pop-up lists every spot with stock (C1=1-2-3 3 cases × 10 × 10 = 300 pcs, BO=1-1-1 2 × 4 × 25 = 200 pcs; an empty spot left out); its Send Qty boxes change the builder (updQty) and the row below; the item, ⛔ tag and 🔍 button open it; the ✓ / ↩ are kept in the record',
+    /C1=1-2-3<\/b><\/td><td >3<\/td><td >10<\/td><td >300<\/td>/.test(inv) && /BO=1-1-1<\/b><\/td><td >2<\/td><td >4<\/td><td >200<\/td>/.test(inv) && !/C2=0-0-0/.test(inv)
+      && /function awdShortQty\(inp\) \{\s*const k = inp\.getAttribute\('data-sku'\); updQty\(k, inp\.value\);/.test(ah) && /🔍 See stock &amp; fix/.test(ah) && /✓ I checked — allow/.test(ah) && /class="bld-short-tag" onclick="awdShortPop\(/.test(ah)
+      && /awdAct\('builder_short_ok'/.test(ah) && /'builder_short_ok'/.test(wk), inv);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
