@@ -15667,5 +15667,23 @@ console.log('\n🔥 AWD Recommendations: tap the Sold 90d header to order by it 
     /id="rec-th-sold90"[^>]*onclick="awdRecSortSold90\(\)"/.test(ah) && /<option value="sold90asc">/.test(ah) && /<option value="days">Order: fewest Net Days first<\/option>/.test(ah), null);
 }
 
+// Owner (2026-12-01): "after we do the 'Export as .xlsx' I want a link we can just click, so it brings us to the AWD Amazon page to upload the file".
+console.log('\n⬆ Shipment Builder: after Export (.xlsx / .txt) → a link to the Amazon page to upload the file');
+{
+  const { readFileSync: rfU } = await import('node:fs');
+  const ah = rfU(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), wk = rfU(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const store = {}, els = { 'awd-upload-go': { style: {} }, 'awd-upload-a': { href: '', textContent: '' }, 'awd-upload-where': { textContent: '' } };
+  const F = new Function('localStorage', 'ge', (ah.match(/const AWD_UPLOAD_DEFAULT = [^\n]+/) || [''])[0] + '\nlet _awdUploadKind = "awd";\n' + grab('awdUploadUrl') + grab('awdShowUploadLink') + '; return { awdShowUploadLink, awdUploadUrl };')(
+    { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } }, id => els[id]);
+  F.awdShowUploadLink(false); const a1 = els['awd-upload-a'].href, shown = els['awd-upload-go'].style.display;
+  store['awd_upload_url_awd'] = 'https://sellercentral.amazon.com/awd/inbound/create'; F.awdShowUploadLink(false); const a2 = els['awd-upload-a'].href;
+  store['awd_upload_url_fba'] = 'javascript:alert(1)'; F.awdShowUploadLink(true); const a3 = els['awd-upload-a'].href;
+  check('the box shows after export with "⬆ Open Amazon AWD to upload the file ↗" (Seller Central → Send to Amazon to start); ✏️ a pasted page is used (kept on this device); never a non-https link; both .xlsx and .txt show it; the click is kept in the record',
+    shown === 'block' && a1 === 'https://sellercentral.amazon.com/fba/sendtoamazon' && a2 === 'https://sellercentral.amazon.com/awd/inbound/create' && a3 === 'https://sellercentral.amazon.com/fba/sendtoamazon'
+      && /XLSX\.writeFile\(wb, 'Create workflow – template\.xlsx'\);\s*awdShowUploadLink\(isFba\);/.test(ah) && /a\.download='Create workflow – template\.txt'; a\.click\(\);\s*if \(typeof awdShowUploadLink === 'function'\) awdShowUploadLink\(isFba\);/.test(ah)
+      && /target="_blank" rel="noopener" onclick="awdUploadClicked\(\)"/.test(ah) && /'builder_upload_open'/.test(wk), { a1, a2, a3 });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
