@@ -1079,6 +1079,12 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export as .xlsx
               </button>
               <p id="awd-exp-fmt" style="font-size:11px;color:var(--gray-400);text-align:center;margin-top:7px">Amazon AWD shipment upload format</p>
+              <!-- ⬆ Owner (2026-12-01): "after we do the Export as .xlsx, a link we just click and it brings us to the AWD Amazon page to upload the file" -->
+              <div id="awd-upload-go" style="display:none;margin-top:8px;padding:10px;border-radius:10px;border:2px solid #FF9900;background:#FFF7ED;text-align:center">
+                <div style="font-size:12px;color:#9A3412;margin-bottom:6px">✅ File saved — now upload it on Amazon:</div>
+                <a id="awd-upload-a" href="#" target="_blank" rel="noopener" onclick="awdUploadClicked()" style="display:block;padding:11px;border-radius:9px;background:#FF9900;color:#111;font-weight:800;font-size:14px;text-decoration:none">⬆ Open Amazon to upload the file ↗</a>
+                <div style="font-size:11px;color:var(--gray-500);margin-top:6px"><span id="awd-upload-where"></span> · <a href="#" onclick="awdUploadEdit();return false" style="color:var(--gray-500)">✏️ change the link</a></div>
+              </div>
               <!-- 📤 Owner (2026-10-25): "a button in Shipment Builder: send the shipment to Stock Out Big Company — all the boxes we need show
                    there so they can start getting them, how many boxes and what we need". -->
               <div id="awd-send-so" style="margin-top:8px">
@@ -5084,6 +5090,7 @@ function exportShipment(format) {
     const blob = new Blob([tsv], {type: 'text/plain;charset=utf-8'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href=url; a.download='Create workflow – template.txt'; a.click();
+    if (typeof awdShowUploadLink === 'function') awdShowUploadLink(isFba); // ⬆ the link to upload it on Amazon
     URL.revokeObjectURL(url);
     awd_planner_toast('Exported ' + items.length + ' SKUs · ' + fn(tot) + ' units (.txt' + (isFba ? ', 🚚 FBA layout' : '') + ')', 'success');
 
@@ -5101,6 +5108,26 @@ function exportShipment(format) {
   }
 }
 
+// ⬆ The Amazon page to upload the exported file: AWD (or 🚚 FBA for a builder that ships to FBA direct). Starts at Seller Central → Send to
+// Amazon; ✏️ change the link → paste the exact page (kept on this device). Every click kept in the record.
+const AWD_UPLOAD_DEFAULT = { awd: 'https://sellercentral.amazon.com/fba/sendtoamazon', fba: 'https://sellercentral.amazon.com/fba/sendtoamazon' };
+function awdUploadUrl(kind) { try { const v = localStorage.getItem('awd_upload_url_' + kind); if (v && /^https:\/\/[^\s]+$/.test(v)) return v; } catch (e) {} return AWD_UPLOAD_DEFAULT[kind]; }
+let _awdUploadKind = 'awd';
+function awdShowUploadLink(isFba) {
+  _awdUploadKind = isFba ? 'fba' : 'awd';
+  const box = ge('awd-upload-go'), a = ge('awd-upload-a'), w = ge('awd-upload-where'); if (!box || !a) return;
+  a.href = awdUploadUrl(_awdUploadKind); a.textContent = '⬆ Open Amazon ' + (isFba ? 'FBA' : 'AWD') + ' to upload the file ↗';
+  if (w) w.textContent = isFba ? '🚚 FBA direct shipment' : 'AWD shipment'; if (box.style) box.style.display = 'block';
+}
+function awdUploadClicked() { if (typeof awdAct === 'function') awdAct('builder_upload_open', { kind: _awdUploadKind, url: awdUploadUrl(_awdUploadKind) }); }
+function awdUploadEdit() {
+  const v = prompt('Paste the Amazon page where you upload the ' + (_awdUploadKind === 'fba' ? 'FBA' : 'AWD') + ' shipment file (starts with https://):', awdUploadUrl(_awdUploadKind));
+  if (v == null) return; const u = v.trim();
+  if (!u) { try { localStorage.removeItem('awd_upload_url_' + _awdUploadKind); } catch (e) {} }
+  else if (!/^https:\/\/[^\s]+$/.test(u)) { awd_planner_toast('That is not a web address (https://…)', 'error'); return; }
+  else { try { localStorage.setItem('awd_upload_url_' + _awdUploadKind, u); } catch (e) {} }
+  awdShowUploadLink(_awdUploadKind === 'fba'); awd_planner_toast('✅ Link saved on this device', 'success');
+}
 function doExportXLSX(allRows, name, skuCount, tot, isFba) {
   try {
     const wb = XLSX.utils.book_new();
@@ -5117,6 +5144,7 @@ function doExportXLSX(allRows, name, skuCount, tot, isFba) {
 
     XLSX.utils.book_append_sheet(wb, ws, 'Create workflow – template');
     XLSX.writeFile(wb, 'Create workflow – template.xlsx');
+    awdShowUploadLink(isFba); // ⬆ the link to upload it on Amazon
     awd_planner_toast('Exported ' + skuCount + ' SKUs · ' + fn(tot) + ' units (.xlsx' + (isFba ? ', 🚚 FBA layout' : '') + ')', 'success');
   } catch(e) {
     console.error('[XFITTING] XLSX export failed:', e);
@@ -7679,6 +7707,6 @@ window.saveNewTemplate = async function() {
 </script>
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261128a"></script>
+<script src="xf-access.js?v=20261201a"></script>
 </body>
 </html>
