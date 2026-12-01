@@ -15737,5 +15737,30 @@ console.log('\n✓ ⛔ Not enough: "✓ I checked — allow" lets Export go; tap
       && /awdAct\('builder_short_ok'/.test(ah) && /'builder_short_ok'/.test(wk), inv);
 }
 
+// Owner (2026-12-01): "for Put on Shelf I want the same thing as Picking by scan / Packing — how fast they are doing, and the Top 3 number kept at the top too".
+console.log('\n🏆 Put on Shelf: Top 3 (most boxes in any 60 minutes) + ⏱ each person\'s pace today');
+{
+  await get('/inventory/box-check?kind=putshelf'); // the table
+  const ins = sq.prepare("INSERT INTO box_check_log (at, started_at, by_user, label, product, ok, note) VALUES (?,?,?,?,?,?,?)");
+  const T0 = Date.parse('2026-11-20T15:00:00Z');
+  for (let i = 0; i < 12; i++) ins.run(new Date(T0 + i * 4 * 60000).toISOString(), new Date(T0 + i * 4 * 60000 - 45000).toISOString(), 'PZ', 'B' + i, 'C1=1-1-1', 1, 'Put on shelf — 1-1-1=10 → C1=1-1-1');
+  ins.run(new Date(T0 + 5 * 60000).toISOString(), null, 'PZ', 'BX', 'C9=9-9-9', 0, 'Put on shelf — wrong shelf'); // ❌ not a box put away
+  for (let i = 0; i < 5; i++) ins.run(new Date(T0 + i * 10 * 60000 + 30000).toISOString(), null, 'QY', 'Q' + i, 'C2=1-1-1', 1, 'Put on shelf — x');
+  const nowT = Date.now() - 3 * 3600000;
+  for (let i = 0; i < 7; i++) ins.run(new Date(nowT + i * 2 * 60000).toISOString(), new Date(nowT + i * 2 * 60000 - 40000).toISOString(), 'PZ', 'T' + i, 'C1=1-1-1', 1, 'Put on shelf — today');
+  const top = await get('/ship/speed-top'), P = (top.putshelf && top.putshelf.top) || [], pz = P.find(x => x.who === 'PZ'), qy = P.find(x => x.who === 'QY');
+  check('Top 3 board for Put on Shelf: PZ 12 boxes in 60 minutes (Nov 20, one every 4 min; today\'s 7 don\'t beat it), ⏱ 45 sec a box; QY 5; a ❌ wrong shelf never counts; PZ first',
+    pz && pz.n === 12 && qy && qy.n === 5 && P[0].who === 'PZ' && pz.avgSec === 45, P);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), d = await get('/inventory/box-check?kind=putshelf&day=' + today), me = (d.pace || []).find(x => x.who === 'PZ');
+  check('…⏱ today for everyone: PZ 7 boxes · 2 min a box · 30 an hour (6 steady gaps) · box → shelf 40 sec',
+    me && me.boxes === 7 && me.paceSec === 120 && me.perHour === 30 && me.avgSec === 40, d.pace);
+  const { readFileSync: rfP } = await import('node:fs');
+  const ih = rfP(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  check('…on the Put on Shelf tab: 🏆 Top 3 card on top (loaded with the day line), ⏱ chips under "Today"; a 🧩 Pages & Tabs check mark',
+    /<div id="ps2-speed-top"/.test(ih) && ih.indexOf('id="ps2-speed-top"') < ih.indexOf('id="ps2-step"') && /if \(window\.invPutShelfTop\) invPutShelfTop\(\);/.test(ih) && /\+ invPs2PaceHtml\(d\.pace\);/.test(ih)
+      && /key: 'top3', label: '🏆 Top 3 \+ ⏱ how fast \(Put on Shelf\)'/.test(rfP(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')));
+  sq.exec("DELETE FROM box_check_log WHERE by_user IN ('PZ','QY'); DELETE FROM speed_best2 WHERE kind = 'putshelf'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

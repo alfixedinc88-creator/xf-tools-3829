@@ -1215,6 +1215,8 @@ window.invCredLogin = async function() {
      parent part # on it), then scan the shelving column barcode where they put it. Match → all good; not a match → a warning and a voice
      'Not match', they have to confirm, then check where they put it." A check only — no stock is moved here (Stock In / Transfer do that). -->
 <div class="ipanel" id="inv-panel-putshelf">
+  <!-- 🏆 Owner (2026-12-01): "Put on Shelf — the same as Picking by scan / Packing: how fast they are doing, and the Top 3 kept at the top" -->
+  <div id="ps2-speed-top" style="margin-bottom:10px"></div>
   <div class="icard">
     <div class="icard-label">📥 Put on Shelf — scan the box, then the shelf</div>
     <div id="ps2-step" style="font-size:18px;font-weight:800;margin:6px 0">1️⃣ Scan the BOX you are putting away</div>
@@ -12710,13 +12712,45 @@ window.invCredLogin = async function() {
   };
   // The "Today:" line (everyone): the day's ✅ / ❌ counts. The 📜 History card shows to Admin / Owner only.
   window.invPutShelfDay = function() {
+    if (window.invPutShelfTop) invPutShelfTop(); // 🏆 the Top 3 on top (owner 2026-12-01)
     var el = g('ps2-day'), today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), card = g('ps2-hist-card');
     if (card && card.style) card.style.display = invPs2IsAdmin() ? '' : 'none';
     wFetch(W + '/inventory/box-check?kind=putshelf&day=' + encodeURIComponent(today)).then(function(r) { return r.json(); }).then(function(d) {
       if (!d || !d.ok || !el) return;
-      el.innerHTML = 'Today: <b style="color:var(--green)">✅ ' + (d.right || 0) + '</b> box' + (d.right === 1 ? '' : 'es') + ' put away · <b style="color:var(--red)">❌ ' + (d.wrong || 0) + '</b> not a match';
+      el.innerHTML = 'Today: <b style="color:var(--green)">✅ ' + (d.right || 0) + '</b> box' + (d.right === 1 ? '' : 'es') + ' put away · <b style="color:var(--red)">❌ ' + (d.wrong || 0) + '</b> not a match'
+        + invPs2PaceHtml(d.pace);
     }).catch(function() {});
     if (card && card.open) window.invPutShelfHist();
+  };
+  // ⏱ each person today: boxes, how long a box takes (box scanned → shelf), and the pace (one box to the next, steady work: 10 sec – 10 min,
+  // breaks left out — the same rule as Packing's ⏱; shown from 5 steady boxes on)
+  function invPs2PaceHtml(P) {
+    if (!P || !P.length) return '';
+    return '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">' + P.map(function(p) {
+      return '<div class="ps2-pace" style="padding:5px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg2);font-size:12px"><b>' + xfrEsc(p.who) + '</b> · ' + p.boxes + ' box' + (p.boxes === 1 ? '' : 'es')
+        + (p.paceSec != null ? ' · <span style="font-family:var(--mono);font-weight:700;color:var(--accent)">⏱ ' + invPs2Dur(p.paceSec) + ' a box · ' + p.perHour + ' an hour</span>' : '')
+        + (p.avgSec != null ? ' <span style="color:var(--text3)">(box → shelf ' + invPs2Dur(p.avgSec) + ')</span>' : '') + '</div>'; }).join('') + '</div>';
+  }
+  // 🏆 Top 3 — the most boxes one person put away in any 60 minutes in a row (the same board as Packing / Picking by scan; a record stays
+  // until someone beats it; who left is kept off the board from Pack & Ship's ✕)
+  var _ps2TopAt = 0;
+  window.invPutShelfTop = function(force) {
+    var el = g('ps2-speed-top'); if (!el) return; if (!force && Date.now() - _ps2TopAt < 120000 && el.innerHTML) return; _ps2TopAt = Date.now();
+    if (!el.innerHTML) el.innerHTML = '<div style="font-size:12px;color:var(--text3)">🏆 loading the Top 3…</div>';
+    wFetch(W + '/ship/speed-top').then(function(r) { return r.json(); }).then(function(d) {
+      var D = d && d.ok && d.putshelf; if (!D) { el.innerHTML = ''; return; }
+      var medal = ['🥇', '🥈', '🥉'], adm = invPs2IsAdmin(), lbl = function(st) { var t = Date.parse(st); if (isNaN(t)) return ''; var f = function(x) { return x.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }); };
+        return new Date(t).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + f(new Date(t)) + '–' + f(new Date(t + 3600000)); };
+      el.innerHTML = '<div style="border:1.5px solid #d4a017;background:var(--bg2);border-radius:10px;padding:8px 12px">'
+        + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><b style="font-size:13px;flex:1">🏆 Top 3 — most boxes put away in 60 minutes (📥 Put on Shelf)</b><span onclick="invPutShelfTop(true)" style="cursor:pointer;font-size:12px;color:var(--accent)">↻</span></div>'
+        + (D.top && D.top.length ? '<div style="display:flex;flex-wrap:wrap;gap:8px">' + D.top.map(function(r, i) {
+            return '<div class="ps2-top-row" style="flex:1 1 200px;padding:6px 10px;border-radius:8px;background:' + (i === 0 ? '#fef9e7' : 'var(--bg3)') + '"><div style="font-size:15px;font-weight:800">' + medal[i] + ' ' + xfrEsc(r.who)
+              + ' <span style="font-family:var(--mono);color:var(--accent)">' + r.n + '</span> <span style="font-size:11px;font-weight:600;color:var(--text3)">boxes an hour</span>'
+              + (adm && r.avgSec != null ? ' <span style="font-family:var(--mono);font-size:12px;color:var(--text2)">⏱ ' + invPs2Dur(r.avgSec) + ' a box</span>' : '') + '</div>'
+              + '<div style="font-size:11px;color:var(--text3)">' + xfrEsc(lbl(r.start)) + '</div></div>'; }).join('') + '</div>'
+          : '<div style="font-size:12px;color:var(--text3)">No hour on record yet.</div>')
+        + (adm && D.stillReading ? '<div style="font-size:11px;color:#b45309;margin-top:4px">⏳ Still reading older days — tap ↻ in a moment.</div>' : '') + '</div>';
+    }).catch(function() {});
   };
   function invPs2IsAdmin() { return !!(typeof INV_CRED_USER !== 'undefined' && INV_CRED_USER && INV_CRED_USER.roles && (INV_CRED_USER.roles.indexOf('admin') >= 0 || INV_CRED_USER.roles.indexOf('owner') >= 0)); }
   // ⏱ how long one box took: the box scanned (started_at) → its shelf scanned (at), in seconds (null when not known)
@@ -18300,6 +18334,6 @@ window.invCredLogin = async function() {
   };
 })();
 </script>
-<script src="xf-access.js?v=20261201a"></script>
+<script src="xf-access.js?v=20261201b"></script>
 </body>
 </html>

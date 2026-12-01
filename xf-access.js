@@ -139,6 +139,7 @@ document.addEventListener('input', function (e) {
         { key: 'stockinlist', label: '📋 Stock In list — ➕ add boxes, put away later (scan box → scan shelf)', sel: '#inv-sil-card, #inv-qa-list-btn' } ] },
       { key: 'putshelf', label: '📥 Put on Shelf (scan the box, then the shelf)', sel: '#inv-tab-putshelf', parts: [
         { key: 'hist', label: '📜 Put on Shelf — History', sel: '#ps2-hist-card' },
+        { key: 'top3', label: '🏆 Top 3 + ⏱ how fast (Put on Shelf)', sel: '#ps2-speed-top, #ps2-day .ps2-pace' },
         { key: 'map', label: '🗺 Shelf map (after a box scan + Show the shelf map)', sel: '.ps2-map, #ps2-map-btn' } ] },
       { key: 'transfer', label: 'Transfer', sel: '#inv-tab-transfer', parts: [
         { key: 'modecode', label: 'SKU / Part# / UPC / Name', sel: '#xfr-mode-code' },

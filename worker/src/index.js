@@ -1433,13 +1433,25 @@ async function reorderBackfillWeeklySales(request, url, env) {
 // 🔍 /inventory/box-check — owner (2026-10-23): "the packer scans the label, then the package, so they know they didn't grab the wrong
 // product — make sure we don't ship the wrong product to AWD / FBA". POST { label, product, labelPart, productPart, ok } = one check
 // (who / when, right or wrong, kept); GET ?day=YYYY-MM-DD (New York) = that day's checks, newest first.
-async function inventoryBoxCheck(request, url, env, session) {
-  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+async function boxCheckTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS box_check_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, label TEXT, product TEXT,
     label_part TEXT, product_part TEXT, ok INTEGER, note TEXT)`).run();
   // 📥 Put on Shelf (owner 2026-10-30: "history: what time they start the box and when they finish, by who, how many boxes — all the record"):
   // when the box was scanned (started_at) next to when its shelf was scanned (at).
   await env.DB.prepare('ALTER TABLE box_check_log ADD COLUMN started_at TEXT').run().catch(() => {});
+}
+// ⏱ one person's Put on Shelf day → { boxes, avgSec (box scanned → shelf), paceSec (one box to the next, steady work only: 10 sec – 10 min,
+// the same rule as Packing's ⏱), perHour } — paceSec / perHour only from 5+ steady boxes, never a made-up speed
+function putShelfPace(rows) {
+  const t = rows.map(r => Date.parse(r.at)).filter(x => !isNaN(x)).sort((a, b) => a - b);
+  const own = rows.map(r => { const a = Date.parse(r.started_at), b = Date.parse(r.at); return !isNaN(a) && !isNaN(b) && b >= a && b - a < 30 * 60000 ? b - a : null; }).filter(x => x != null);
+  let ms = 0, n = 0; for (let i = 1; i < t.length; i++) { const d = t[i] - t[i - 1]; if (d >= 10000 && d < 600000) { ms += d; n++; } }
+  return { boxes: rows.length, avgSec: own.length ? Math.round(own.reduce((a, x) => a + x, 0) / own.length / 1000) : null,
+    paceSec: n >= 5 ? Math.round(ms / n / 1000) : null, perHour: n >= 5 ? Math.round(3600000 / (ms / n)) : null };
+}
+async function inventoryBoxCheck(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await boxCheckTable(env);
   if (request.method === 'GET') {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('day') || '') ? url.searchParams.get('day') : new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     const r = nyDateRangeUTC(day);
@@ -1453,11 +1465,15 @@ async function inventoryBoxCheck(request, url, env, session) {
       if ((Date.parse(to) - Date.parse(from)) / 86400000 > 92) from = new Date(Date.parse(to) - 92 * 86400000).toISOString().slice(0, 10);
       const R = { start: nyDateRangeUTC(from).start, end: nyDateRangeUTC(to).end }, who = String(url.searchParams.get('who') || '').trim().slice(0, 40);
       const cnt = await d1First(env, "SELECT SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS r, SUM(CASE WHEN ok = 1 THEN 0 ELSE 1 END) AS w FROM box_check_log WHERE at >= ? AND at < ? AND note LIKE 'Put on shelf%'", [r.start, r.end]) || {};
-      if (!adm) return J({ ok: true, day, adminOnly: true, checks: [], right: cnt.r || 0, wrong: cnt.w || 0 });
+      // ⏱ everyone: each person's boxes today and how fast (owner 2026-12-01: "the same as Picking by scan / Packing — how fast they are doing")
+      const dayRows = await d1All(env, "SELECT by_user, at, started_at FROM box_check_log WHERE at >= ? AND at < ? AND ok = 1 AND note LIKE 'Put on shelf%' AND TRIM(COALESCE(by_user, '')) != '' ORDER BY at", [r.start, r.end]);
+      const byP = {}; dayRows.forEach(x => (byP[String(x.by_user).trim().toUpperCase()] = byP[String(x.by_user).trim().toUpperCase()] || []).push(x));
+      const pace = Object.keys(byP).map(w => Object.assign({ who: w }, putShelfPace(byP[w]))).sort((a, b) => b.boxes - a.boxes);
+      if (!adm) return J({ ok: true, day, adminOnly: true, checks: [], right: cnt.r || 0, wrong: cnt.w || 0, pace });
       const rows = await d1All(env, "SELECT * FROM box_check_log WHERE at >= ? AND at < ? AND note LIKE 'Put on shelf%'" + (who ? ' AND UPPER(by_user) LIKE ?' : '') + ' ORDER BY id DESC LIMIT 20000',
         who ? [R.start, R.end, '%' + who.toUpperCase() + '%'] : [R.start, R.end]);
       const people = (await d1All(env, "SELECT DISTINCT by_user FROM box_check_log WHERE at >= ? AND at < ? AND note LIKE 'Put on shelf%' ORDER BY by_user", [R.start, R.end])).map(x => x.by_user).filter(Boolean);
-      return J({ ok: true, day, from, to, who, people, checks: rows, right: cnt.r || 0, wrong: cnt.w || 0 });
+      return J({ ok: true, day, from, to, who, people, checks: rows, right: cnt.r || 0, wrong: cnt.w || 0, pace });
     }
     const rows = await d1All(env, 'SELECT * FROM box_check_log WHERE at >= ? AND at < ? ORDER BY id DESC LIMIT 500', [r.start, r.end]);
     return J({ ok: true, day, checks: rows, right: rows.filter(x => x.ok).length, wrong: rows.filter(x => !x.ok).length });
@@ -24597,7 +24613,11 @@ function psSpeedCount(rows, batchRule) {
   // still counts once, above). Nothing is left out as a "batch scan" any more.
   return { L, batch: 0 };
 }
+// 📥 Owner (2026-12-01): "Put on Shelf — the same as Picking by scan / Packing: how fast they are doing, and the Top 3 kept at the top".
+// Put on Shelf = boxes put away (a ✅ box → right shelf, box_check_log 'Put on shelf…'), one check once; ⏱ = box scanned → shelf scanned.
 const PS_SPEED_SRC = {
+  putshelf: { days: "SELECT DISTINCT substr(at, 1, 10) AS d FROM box_check_log WHERE ok = 1 AND note LIKE 'Put on shelf%' AND substr(at, 1, 10) > ? ORDER BY 1 LIMIT ?",
+    rows: "SELECT UPPER(TRIM(by_user)) AS who, at AS ts, started_at AS st, 'B' || id AS k FROM box_check_log WHERE ok = 1 AND note LIKE 'Put on shelf%' AND substr(at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
   pack: { days: "SELECT DISTINCT date AS d FROM ship_scan_log WHERE date > ? ORDER BY date LIMIT ?", rows: "SELECT UPPER(TRIM(initials)) AS who, timestamp AS ts, tracking AS k FROM ship_scan_log WHERE date = ? AND TRIM(COALESCE(initials, '')) != '' ORDER BY 1, timestamp", batch: true },
   pickscan: { days: "SELECT DISTINCT substr(COALESCE(done_at, at), 1, 10) AS d FROM ship_pick_verify WHERE complete = 1 AND substr(COALESCE(done_at, at), 1, 10) > ? ORDER BY 1 LIMIT ?",
     rows: "SELECT UPPER(TRIM(by_user)) AS who, COALESCE(done_at, at) AS ts, started_at AS st, tracking AS k FROM ship_pick_verify WHERE complete = 1 AND substr(COALESCE(done_at, at), 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false } };
@@ -24635,7 +24655,7 @@ async function shipSpeedTop(env, session) {
   // times; who was taken off the board, tap-for-orders and ✕ stay Admin / Owner only.
   if (!session) return J({ ok: false, error: 'Sign in' }, 401);
   const isAdm = (session.roles || []).some(r => r === 'admin' || r === 'owner');
-  await ensureShipD1Tables(env); await shipPickVerifyTable(env);
+  await ensureShipD1Tables(env); await shipPickVerifyTable(env); await boxCheckTable(env); // 📥 Put on Shelf's boxes
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS speed_best2 (kind TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, start TEXT, end TEXT, batch INTEGER, at TEXT, PRIMARY KEY (kind, who))').run();
   await env.DB.prepare('ALTER TABLE speed_best2 ADD COLUMN avg_sec INTEGER').run().catch(() => {}); // ⏱ average seconds a package in that 60 minutes
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT)').run();
