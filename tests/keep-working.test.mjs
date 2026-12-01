@@ -15667,6 +15667,30 @@ console.log('\n🔥 AWD Recommendations: tap the Sold 90d header to order by it 
     /id="rec-th-sold90"[^>]*onclick="awdRecSortSold90\(\)"/.test(ah) && /<option value="sold90asc">/.test(ah) && /<option value="days">Order: fewest Net Days first<\/option>/.test(ah), null);
 }
 
+// Owner (2026-12-01, screenshot): "how come it doesn't allow me to Export as .xlsx — is it because of that?" — yes (3 parents with 0 on the shelf),
+// but one of them (201-3-12) was only in Builder 2 and still stopped Builder 1's export.
+console.log('\n🧭 AWD Shipment Builder: a parent short only in the OTHER builder never stops this builder\'s Export / Send');
+{
+  const { readFileSync: rfX } = await import('node:fs');
+  const ah = rfX(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const mk = mine => {
+    const S = { shipment: mine, cpackMap: {} }, said = [];
+    const AWDSS = { loaded: true, rows: { '28-2-2=1XX': { fam: '28-2-2', pack: 1 }, '201-3-12=1': { fam: '201-3-12', pack: 1 }, '23-4-2=2X': { fam: '23-4-2', pack: 2 } },
+      fams: { '28-2-2': { shelfPcs: 0 }, '201-3-12': { shelfPcs: 0 }, '23-4-2': { shelfPcs: 5000 } } };
+    const other = [['201-3-12=1', { qty: 50 }, 2], ['28-2-2=1XX', { qty: 25 }, 2]];
+    const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'alert', 'confirm', 'awdAct', [grab('awdFamUse'), grab('awdShortFams'), grab('awdShortBlock')].join('\n') + '\nreturn { awdShortBlock, awdShortFams };')(
+      S, AWDSS, () => ({ keepDays: 30 }), () => other, () => 1, q => said.push(q), () => true, () => {});
+    return { F, said };
+  };
+  let t = mk({ '23-4-2=2X': { qty: 100 } });
+  check('Builder 1 ships only 23-4-2 (enough); Builder 2 ships 201-3-12 + 28-2-2 with 0 on the shelf → Builder 1 exports (not stopped by Builder 2\'s parents); the short list still names them',
+    t.F.awdShortBlock('export') === false && t.said.length === 0 && t.F.awdShortFams().length === 2, t.said);
+  t = mk({ '23-4-2=2X': { qty: 100 }, '28-2-2=1XX': { qty: 50 } });
+  check('…Builder 1 also ships 28-2-2 (0 on the shelf) → stopped, naming only 28-2-2 (75 pcs, both builders) — not 201-3-12',
+    t.F.awdShortBlock('export') === true && /28-2-2: shipping 75 pcs/.test(t.said[0] || '') && !/201-3-12/.test(t.said[0] || ''), t.said);
+}
+
 // Owner (2026-12-01): "after we do the 'Export as .xlsx' I want a link we can just click, so it brings us to the AWD Amazon page to upload the file".
 console.log('\n⬆ Shipment Builder: after Export (.xlsx / .txt) → a link to the Amazon page to upload the file');
 {
