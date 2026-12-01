@@ -15576,5 +15576,26 @@ console.log('\n⛔ Shipment Builder: a BIG red warning + red rows when a parent 
       && a && a.pcs - a.shelf === 300 && !b && !c && /class="bld-short-row" style="background:#FEE2E2/.test(ah) && /⛔ NOT ENOUGH — short \$\{fn\(shortU\.pcs - shortU\.shelf\)\} pcs/.test(ah) && /bldShortRefresh\(\); \/\/ ⛔ red rows follow the typing/.test(ah), { h: h.slice(0, 400), a });
 }
 
+// Owner (2026-12-01, photo): "one of my guys — on his account, Stock Out Shelving keeps having that in there and he can't do anything about it" —
+// "499 of 500 grabbed", BO=1-6-2-8 5-3-3=2XX "✓ Submitted — 1 cases" stuck under Ungrabbed (sent, but its Grabbed mark lost; every button off).
+console.log('\n🩹 Stock Out Pull List: an item already sent (✓ Submitted) never sits stuck under Ungrabbed');
+{
+  const { readFileSync: rfP } = await import('node:fs');
+  const ih = rfP(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const a = ih.indexOf('    var _fixed = 0;'), b = ih.indexOf('if (_fixed) { invSavePullList(); }', a) + 'if (_fixed) { invSavePullList(); }'.length;
+  const mine = [
+    { partNum: '5-3-3=2XX', location: 'BO=1-6-2-8', cases: 1, submitted: true, grabbed: false, addedAt: '2026-11-17T17:58:00Z' }, // the stuck one
+    { partNum: '1-1-1=10', cases: 2, submitted: true, grabbed: true, grabbedAt: '2026-11-20T10:00:00Z' },
+    { partNum: '2-2-2=5', cases: 1, submitted: true, noneFound: true, grabbed: false },   // None Found: stays None Found
+    { partNum: '3-3-3=1', cases: 1 } ];                                                   // not grabbed yet: stays Ungrabbed
+  let saved = 0;
+  new Function('mine', 'invSavePullList', ih.slice(a, b))(mine, () => saved++);
+  check('the stuck 5-3-3=2XX (sent, no Grabbed mark) → Grabbed (when = its add time), saved once; "500 of 500"-style count goes up by 1; nothing is sent again',
+    mine[0].grabbed === true && mine[0].grabbedAt === '2026-11-17T17:58:00Z' && saved === 1 && mine.filter(x => x.grabbed).length === 2 && !/invSubmitOnePullItem/.test(ih.slice(a, b)), mine[0]);
+  check('…a None Found item stays None Found, a not-grabbed (not sent) item stays Ungrabbed, an already-grabbed one keeps its own time; the change is noted on the locked design list',
+    mine[2].grabbed === false && mine[2].noneFound && !mine[3].grabbed && mine[1].grabbedAt === '2026-11-20T10:00:00Z'
+      && /2026-12-01 \| \(photo\) "for his account, the 'stock out shelving' keep have that in there/.test(rfP(fileURLToPath(new URL('../docs/LOCKED-DESIGNS.md', import.meta.url)), 'utf8')), mine);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

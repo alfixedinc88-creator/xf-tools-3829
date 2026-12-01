@@ -8200,6 +8200,13 @@ window.invCredLogin = async function() {
       if (prog) prog.style.display = "none";
       return;
     }
+    // 🩹 Owner (2026-12-01, photo: "499 of 500 grabbed", BO=1-6-2-8 5-3-3=2XX "✓ Submitted — 1 cases" stuck under Ungrabbed "and he can't do
+    // nothing about it"): an item whose Stock Out was already SENT (submitted) but lost its Grabbed mark sat in Ungrabbed with every button off
+    // (a sent row can't be un-checked, removed or None Found). Sent = done: it is marked Grabbed again (when = its grab / add time) and moves to
+    // Grabbed. Nothing is sent again and no stock changes — the Stock Out was already recorded when it was sent.
+    var _fixed = 0;
+    mine.forEach(function(x) { if (x.submitted && !x.grabbed && !x.noneFound) { x.grabbed = true; x.grabbedAt = x.grabbedAt || x.addedAt || null; _fixed++; } });
+    if (_fixed) { invSavePullList(); }
     // Progress: checked count (this tab only)
     var checkedCount = mine.filter(function(x) { return x.grabbed; }).length;
     if (prog) {
