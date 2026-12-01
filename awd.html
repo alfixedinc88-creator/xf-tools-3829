@@ -1386,6 +1386,18 @@ function buildCpackMap(rows){
     };
   });
   S.cpackCount=Object.keys(S.cpackMap).length;
+  if(typeof awdCpackFromPart==='function')awdCpackFromPart();
+}
+// 📐 Owner (2026-12-01): "10-1/2F19 TEE — we mapped that SKU to its part #, so when we do the case pack it has all the weight and how many".
+// A SKU with no case pack template of its own uses the template of another Amazon SKU with the SAME part # (same bag, same box), shown as
+// "📐 from <that SKU>". Only on this screen (never saved over the AWD_Data file); a SKU with its own template always keeps its own.
+function awdCpackFromPart(){
+  if(typeof AWDSS==='undefined'||!AWDSS.loaded)return 0;
+  // same part # = the same parent AND the same pieces a unit (=10 / =10X / =10XX are the same bag — X is only a listing marker)
+  const key=o=>o&&o.fam&&o.known!==false?o.fam+'|'+(o.pack||1):'';
+  const byPart={};Object.keys(AWDSS.rows||{}).forEach(k=>{const o=AWDSS.rows[k],cp=S.cpackMap[k],kk=key(o);if(kk&&cp&&cp.unitsPerBox>0&&!cp.from&&!byPart[kk])byPart[kk]=k;});
+  let n=0;Object.keys(AWDSS.rows||{}).forEach(k=>{const o=AWDSS.rows[k],cp=S.cpackMap[k];if(cp&&cp.unitsPerBox>0)return;const src=byPart[key(o)];if(!src||src===k)return;S.cpackMap[k]=Object.assign({},S.cpackMap[src],{from:src});n++;});
+  return n;
 }
 function loadCpackFromStorage(){
   try{
@@ -1741,7 +1753,7 @@ function awdStageCap(row){const mx=typeof awdMaxQty==='function'?awdMaxQty(row.s
 // ÷ the pieces in one unit, down to whole boxes when it has a case pack (the export rounds up). null = can't check (stock not loaded / not in SKU Mgr).
 function awdMaxQty(sku) {
   if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return null;
-  const K = String(sku).toUpperCase(), o = AWDSS.rows[K]; if (!o || !o.fam) return null;
+  const K = String(sku).toUpperCase(), o = AWDSS.rows[K]; if (!o || !o.fam || o.known === false) return null;
   const F = AWDSS.fams[o.fam] || {}, shelf = F.shelfPcs || 0, u = awdFamUse().find(x => x.fam === o.fam);
   const it = S.shipment[sku], own = it ? bldPcs(sku, it.qty).pcs : 0, others = (u ? u.pcs : 0) - own, pk = o.pack || awdPackOf(sku) || 1;
   const cp = S.cpackMap[K], upb = cp && cp.unitsPerBox > 0 ? cp.unitsPerBox : 1;
@@ -1765,16 +1777,18 @@ function awdShortBlock(what) {
 // Under "= N pcs" on each row: the parent's pieces on our shelves now (SKU Mgr, every bag size — the same number the ⛔ check uses) and this size's.
 function bldStockLine(sku) {
   if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return '';
-  const o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam) return '<div class="bld-stock" style="font-size:11px;color:var(--gray-400);margin-top:1px">🏬 not in SKU Mgr</div>';
+  const o = AWDSS.rows[String(sku).toUpperCase()];
+  if (!o || !o.fam || o.known === false) return '<div class="bld-stock bld-unlinked" style="font-size:11px;font-weight:700;color:#B45309;margin-top:1px;white-space:normal;max-width:240px" title="Reorder Planner → ✏️ on this SKU\'s row → type its part # (e.g. 29-1-2=10) → Save. Every screen then reads it as that part #.">🔗 not linked to a part # in SKU Mgr — map it in Reorder → ✏️ (stock, parent and box template come from the part #)</div>';
   const F = AWDSS.fams[o.fam] || {}, all = F.shelfPcs != null ? F.shelfPcs : (o.shelfPcs || 0), me = o.shelfPcs || 0;
   return '<div class="bld-stock" style="font-size:11px;font-weight:700;color:var(--gray-700);margin-top:1px" title="On our shelves now (SKU Mgr) — ' + awdH(o.fam) + ', every bag size">🏬 ' + fn(all) + ' pcs in stock'
-    + (all !== me ? '<span style="font-weight:400;color:var(--gray-500)"> · ' + awdH(o.fam) + ' · this size ' + fn(me) + '</span>' : '') + '</div>';
+    + (all !== me ? '<span style="font-weight:400;color:var(--gray-500)"> · ' + awdH(o.fam) + ' · this size ' + fn(me) + '</span>' : '') + '</div>'
+    + (o.part && String(o.part).toUpperCase() !== String(sku).toUpperCase() ? '<div class="bld-link" style="font-size:10px;color:var(--gray-500)" title="' + (o.mapped ? 'Mapped in Reorder → ✏️' : 'Read from the SKU') + '">🔗 → ' + awdH(o.part) + ' · parent ' + awdH(o.fam) + (o.mapped ? ' (✏️ mapped)' : '') + '</div>' : '');
 }
 // the pieces on the shelf for every parent in a list of SKUs, each parent once; null = stock not loaded
 function bldStockOf(skus) {
   if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return null;
   const seen = {}; let t = 0;
-  skus.forEach(k => { const o = AWDSS.rows[String(k).toUpperCase()]; if (!o || !o.fam || seen[o.fam]) return; seen[o.fam] = 1; const F = AWDSS.fams[o.fam] || {}; t += F.shelfPcs != null ? F.shelfPcs : (o.shelfPcs || 0); });
+  skus.forEach(k => { const o = AWDSS.rows[String(k).toUpperCase()]; if (!o || !o.fam || o.known === false || seen[o.fam]) return; seen[o.fam] = 1; const F = AWDSS.fams[o.fam] || {}; t += F.shelfPcs != null ? F.shelfPcs : (o.shelfPcs || 0); });
   return t;
 }
 function bldCpRefresh(sku) {
@@ -2060,7 +2074,7 @@ function awdFamUse() {
   var c = awdPlanCfg(), use = {};
   // 📦 both builders come off the same shelves → the other builder's pieces count too (marked "B2" / "B1"), never as free stock twice
   var all = Object.keys(S.shipment || {}).map(function(k) { return [k, S.shipment[k], 0]; }).concat(typeof awdOtherBuilders === 'function' ? awdOtherBuilders() : []);
-  all.forEach(function(x) { var sku = x[0], it = x[1], o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam || !(it.qty > 0)) return;
+  all.forEach(function(x) { var sku = x[0], it = x[1], o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam || o.known === false || !(it.qty > 0)) return; // 🔗 not linked to a part # → can't check, never "0 in stock"
     var cp = S.cpackMap[String(sku).toUpperCase()], q = cp && cp.unitsPerBox > 0 ? Math.ceil(it.qty / cp.unitsPerBox) * cp.unitsPerBox : it.qty, pk = o.pack || awdPackOf(sku);
     var u = use[o.fam] = use[o.fam] || { fam: o.fam, pcs: 0, parts: [] }; u.pcs += q * pk; u.parts.push((x[2] ? 'B' + x[2] + ': ' : '') + sku.split('=').slice(1).join('=') + ' ' + q + (pk > 1 ? '×' + pk : '')); });
   return Object.keys(use).map(function(f) { var F = AWDSS.fams[f] || {}, u = use[f], reserve = Math.ceil((F.otherDailyPcs || 0) * c.keepDays);
@@ -2073,7 +2087,7 @@ function awdFamUse() {
 function awdFamInBuilder() {
   var by = {};
   var all = Object.keys(S.shipment || {}).map(function(k) { return [k, S.shipment[k], 0]; }).concat(typeof awdOtherBuilders === 'function' ? awdOtherBuilders() : []); // 📦 both builders
-  all.forEach(function(x) { var sku = x[0], it = x[1], o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam || !(it.qty > 0)) return;
+  all.forEach(function(x) { var sku = x[0], it = x[1], o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam || o.known === false || !(it.qty > 0)) return; // 🔗 not linked to a part # → can't check, never "0 in stock"
     var cp = S.cpackMap[String(sku).toUpperCase()], q = cp && cp.unitsPerBox > 0 ? Math.ceil(it.qty / cp.unitsPerBox) * cp.unitsPerBox : it.qty, pk = o.pack || awdPackOf(sku);
     var u = by[o.fam] = by[o.fam] || { pcs: 0, parts: [] }; u.pcs += q * pk; u.parts.push(x[2] ? { sku: sku, qty: q, pk: pk, builder: x[2] } : { sku: sku, qty: q, pk: pk }); });
   return by;
@@ -2120,7 +2134,7 @@ function awdStockEnsure() {
   if (!skus.length || AWDSS.loading || (AWDSS.loaded && AWDSS.key === key)) return;
   AWDSS.loading = true;
   wFetch('https://xfitting-lookup.alfixedinc88.workers.dev/awd/stock-summary', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ skus: skus }) })
-    .then(function(r) { return r.json(); }).then(function(d) { AWDSS.loading = false; if (!d || !d.ok) return; AWDSS.rows = d.rows || {}; AWDSS.fams = d.fams || {}; AWDSS.amz = d.amz || {}; if (d.cfg) AWDSS.cfg = d.cfg; AWDSS.loaded = true; awdApplyOwnSales(); AWDSS.key = key;
+    .then(function(r) { return r.json(); }).then(function(d) { AWDSS.loading = false; if (!d || !d.ok) return; AWDSS.rows = d.rows || {}; AWDSS.fams = d.fams || {}; AWDSS.amz = d.amz || {}; if (d.cfg) AWDSS.cfg = d.cfg; AWDSS.loaded = true; awdApplyOwnSales(); AWDSS.key = key; awdCpackFromPart();
       awdPlanCfgShow(); awdApplyPlan(); renderDashboard(); renderInv(); if (typeof renderRecs === 'function') renderRecs(); updateBadges(); renderBuilder(); })
     .catch(function() { AWDSS.loading = false; });
 }
@@ -2276,7 +2290,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
       <td class="r">${fn(r.recSend)}</td>
       <td><input type="number" class="qty-inp" data-sku="${awdH(sku)}" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)">${bldFamLine(sku)}</td>
       <td class="r bld-cp" data-sku="${awdH(sku)}">${hasCP
-        ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)} <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
+        ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span>${cp.from?`<div class="bld-cp-from" style="font-size:10px;color:#7C3AED" title="This SKU has no box template of its own — the one of ${awdH(cp.from)} (same parent, same pieces a unit) is used: units per box, weight, size">📐 from ${awdH(cp.from)} (same part #)</div>`:''}<div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)} <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
         : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)}`}</td>
       <td>${lPrefix
         ? `<button class="btn btn-sm btn-secondary" title="2/1 need label = 2 boxes already labeled, 1 box needs labels (made from another part # / bag size)" style="font-size:11px${lPrefix && lPrefix.includes('need label') ? ';color:#EA580C;border-color:#FDBA74' : ''}" onclick="copyLabelFromBuilder('${esc(sku)}','${esc(lPrefix)}')">📋 ${lPrefix}</button> <button class="btn btn-sm btn-secondary awd-tpl-edit" title="See / edit this SKU's template" style="font-size:11px;padding:2px 6px${(AWD_DB.tpl || {})[normalizeAmazonSKU(sku).toUpperCase()] ? ';color:#7C3AED;border-color:#C4B5FD' : ''}" onclick="awdTplEdit('${esc(sku)}','${esc(lPrefix)}')">✏️</button>`

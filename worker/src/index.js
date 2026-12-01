@@ -17222,6 +17222,9 @@ async function awdStockSummary(request, env) {
   await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {});
   const disc = new Set((await all('SELECT part FROM reorder_discontinued')).map(r => U(r.part)));
   const byFam = {}; [...new Set([...Object.keys(shelf), ...Object.keys(inc)])].forEach(p => { (byFam[fam(p)] = byFam[fam(p)] || []).push(p); });
+  // 🔗 Owner (2026-12-01, "10-1/2F19 TEE"): a SKU whose part # is in SKU Mgr at all (any spot, even 0 boxes) is "known"; one that is not is not
+  // linked to a part # yet (map it in Reorder → ✏️) — the page then never reads it as "0 in stock" (and never blocks a shipment on it).
+  const famKnown = new Set((await all('SELECT DISTINCT part_num FROM master_list')).map(r => fam(part(r.part_num))).filter(Boolean));
   // 👪 Owner (2026-10-22): "we have 100 of 25-1-5 in total but ship =2, =5, =10 and =25 30 each — warn us, we don't have that much; and
   // save some for our shelf and other channels". Per part (every size together): shelf / still making / on the water in pieces, the
   // pieces our OTHER channels sell a day (eBay, Walmart, Shopify and Amazon SKUs that are not these FBA listings, last 90 days), and
@@ -17231,7 +17234,7 @@ async function awdStockSummary(request, env) {
   const fams = {};
   famsWanted.forEach(f => { const ps = byFam[f] || [];
     fams[f] = { shelfPcs: r2(ps.reduce((a, x) => a + ((shelf[x] || {}).pcs || 0), 0)), makingPcs: r2(ps.reduce((a, x) => a + ((inc[x] || {}).making || 0), 0)),
-      waterPcs: r2(ps.reduce((a, x) => a + ((inc[x] || {}).water || 0), 0)), noEaCases: r2(ps.reduce((a, x) => a + ((shelf[x] || {}).noEa || 0), 0)), otherPcs90: 0, otherDailyPcs: 0, received: null }; });
+      waterPcs: r2(ps.reduce((a, x) => a + ((inc[x] || {}).water || 0), 0)), noEaCases: r2(ps.reduce((a, x) => a + ((shelf[x] || {}).noEa || 0), 0)), otherPcs90: 0, otherDailyPcs: 0, received: null, known: famKnown.has(f) }; });
   const d90 = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
   for (const [t, ch] of SALES_TABLES) {
     for (const r of await all(`SELECT sku, SUM(units_ordered) AS u FROM ${t} WHERE period_start >= ? GROUP BY sku`, d90)) {
@@ -17253,7 +17256,8 @@ async function awdStockSummary(request, env) {
     const oShelf = others.reduce((a, x) => a + ((shelf[x] || {}).pcs || 0), 0), oMaking = others.reduce((a, x) => a + ((inc[x] || {}).making || 0), 0), oWater = others.reduce((a, x) => a + ((inc[x] || {}).water || 0), 0);
     rows[U(sku)] = { part: p, fam: fam(p), name: nameOf[p] || famName[fam(p)] || '', pack: pk, shelfPcs: r2(me.pcs), shelfSets: r2(me.pcs / pk), shelfCases: r2(me.cases), shelfSpots: me.spots, noEaCases: r2(me.noEa),
       makingPcs: r2(mi.making), waterPcs: r2(mi.water), otherShelfPcs: r2(oShelf), otherMakingPcs: r2(oMaking), otherWaterPcs: r2(oWater),
-      otherParts: others.filter(x => ((shelf[x] || {}).pcs || 0) + ((inc[x] || {}).making || 0) + ((inc[x] || {}).water || 0) > 0).slice(0, 8), discontinued: disc.has(p) };
+      otherParts: others.filter(x => ((shelf[x] || {}).pcs || 0) + ((inc[x] || {}).making || 0) + ((inc[x] || {}).water || 0) > 0).slice(0, 8), discontinued: disc.has(p),
+      known: famKnown.has(fam(p)), mapped: p !== reorderDashFix(reorderCleanPart(U(sku))) };
   }
   // 🛒 Owner (2026-11-17): "why there's also a lot of the listing it not even in the 'recommendations'? example like 'B0CWJ6DWX2'? already
   // sold out, but still not in the recommendations?" — Amazon's sales numbers (Inventory Health, units shipped 30 / 90 days) only come
