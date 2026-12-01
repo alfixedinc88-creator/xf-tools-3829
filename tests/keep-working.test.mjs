@@ -15455,7 +15455,7 @@ console.log('\n🏬 AWD Shipment Builder: in stock now under the pieces we ship 
   const L = F.bldStockLine('4-2-1=10X');
   check('4-2-1=10X row: under "= N pcs" → "🏬 5,400 pcs in stock · 4-2-1 · this size 2,000" (the whole parent, every bag size, + this size)', /🏬 5,400 pcs in stock/.test(L) && /4-2-1 · this size 2,000/.test(L), L);
   check('…the summary "🏬 In Stock Now" counts each parent once: 4-2-1 (5,400, two sizes in the shipment) + 8-8-8 (600) = 6,000 pcs — never 5,400 twice', F.bldStockOf(['4-2-1=10X', '4-2-1=25', '8-8-8=5']) === 6000, F.bldStockOf(['4-2-1=10X', '4-2-1=25', '8-8-8=5']));
-  check('…shown on every row (with or without a case pack template) right under the pieces, and in the Shipment Summary', (ah.match(/pcs each">= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>\$\{bldStockLine\(sku\)\}/g) || []).length === 2 && /id="sum-stock"/.test(ah) && /const st=bldStockOf\(items\.map\(x=>x\[0\]\)\)/.test(ah), null);
+  check('…shown on every row (with or without a case pack template) right under the pieces, and in the Shipment Summary', (ah.match(/pcs each">= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>(?:\$\{bldShipFamLine\(sku\)\})?\$\{bldStockLine\(sku\)\}/g) || []).length === 2 /* 📦 2026-12-01: the same parent's total sits between them */ && /id="sum-stock"/.test(ah) && /const st=bldStockOf\(items\.map\(x=>x\[0\]\)\)/.test(ah), null);
 }
 
 // Owner (2026-11-30, photo: 2 USPS labels of one customer — 23-2-2 (1,25=3/4X EL · 1,25=1/2X T) and 23-3-4 (1,100=1/2XC · 2,100=3/4 CINCH)):
@@ -15490,6 +15490,22 @@ console.log('\n📦 One order in 2 boxes (labels): each label shows only ITS box
     got === '23-3-4=100-1/2XC×1, 23-3-4=100-3/4-CINCH×2' && p2.split && skus(T2) === '23-3-4=100-1/2XC×1, 23-3-4=100-3/4-CINCH×2', { got, split: p2.split });
   globalThis.fetch = realFetch; delete env.VEEQO_API_KEY;
   sq.exec(`DELETE FROM ship_manifest_log WHERE tracking IN ('${T1}','${T2}')`);
+}
+
+// Owner (2026-12-01, photo "4/box · 48 units · 12 boxes = 240 pcs · 🏬 2,900 pcs in stock · 201-3-10 · this size 0"): "for the Shipment Builder,
+// if under this shipment we have others of the same parent, show all of them there too, so we can see how many total pieces we ship".
+console.log('\n📦 Shipment Builder: the same parent\'s total pieces in this shipment, on each of its rows');
+{
+  const { readFileSync: rfB } = await import('node:fs');
+  const ah = rfB(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const fnA = n => { const a = ah.indexOf('function ' + n + '('); return ah.slice(a, ah.indexOf('\n}', a) + 2); };
+  const S = { shipment: { '201-3-10=5': { qty: 48 }, '201-3-10=10X': { qty: 20 }, '30-3-4=10X': { qty: 30 }, '201-3-10=2': { qty: 0 } }, cpackMap: { '201-3-10=5': { unitsPerBox: 4 } } };
+  const AWDSS = { loaded: true, rows: { '201-3-10=5': { fam: '201-3-10', pack: 5 }, '201-3-10=10X': { fam: '201-3-10', pack: 10 }, '30-3-4=10X': { fam: '30-3-4', pack: 10 } } };
+  const f = new Function('S', 'AWDSS', 'awdPackOf', fnA('bldPcs').replace(/\n$/, '') + '\n' + fnA('fn') + fnA('awdH') + fnA('bldShipFamOf') + fnA('bldShipFamInner') + '; return bldShipFamInner;')(S, AWDSS, () => 1);
+  const a = f('201-3-10=5'), b = f('30-3-4=10X');
+  check('201-3-10=5 (48 × 5 = 240 pcs) + 201-3-10=10X (20 × 10 = 200) → "📦 201-3-10 in this shipment: 440 pcs" with each size; 30-3-4 alone → nothing extra; a size at 0 is left out; it updates when a Send Qty changes',
+    /📦 201-3-10 in this shipment: <b>440 pcs<\/b>/.test(a) && /=5 240/.test(a) && /=10X 200/.test(a) && !/=2 /.test(a) && b === ''
+      && /= \$\{fn\(bldPcs\(sku,item\.qty\)\.pcs\)\} pcs<\/div>\$\{bldShipFamLine\(sku\)\}\$\{bldStockLine\(sku\)\}/.test(ah) && /bldShipFamRefresh\(\); \/\/ 📦 the same parent's total/.test(ah), { a, b });
 }
 
 // Owner (2026-12-01): "Shipment Builder — the SKU 10-1/2F19 TEE: I know we have somewhere to add that SKU to its parent SKU, check and let me know

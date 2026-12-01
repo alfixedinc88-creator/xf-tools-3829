@@ -1784,6 +1784,19 @@ function bldStockLine(sku) {
     + (all !== me ? '<span style="font-weight:400;color:var(--gray-500)"> · ' + awdH(o.fam) + ' · this size ' + fn(me) + '</span>' : '') + '</div>'
     + (o.part && String(o.part).toUpperCase() !== String(sku).toUpperCase() ? '<div class="bld-link" style="font-size:10px;color:var(--gray-500)" title="' + (o.mapped ? 'Mapped in Reorder → ✏️' : 'Read from the SKU') + '">🔗 → ' + awdH(o.part) + ' · parent ' + awdH(o.fam) + (o.mapped ? ' (✏️ mapped)' : '') + '</div>' : '');
 }
+// 📦 Owner (2026-12-01): "if under this shipment we have others of the same parent, show all of them there too, so we can see how many total
+// pieces we are going to ship of it in this shipment". Under "= N pcs": every size of the same parent in THIS builder, its pieces, and the total.
+function bldShipFamOf(sku) { const o = (typeof AWDSS !== 'undefined' && AWDSS.rows) ? AWDSS.rows[String(sku).toUpperCase()] : null;
+  return String((o && o.fam) || String(sku).split('=')[0]).trim().toUpperCase().replace(/-+$/, ''); }
+function bldShipFamInner(sku) {
+  const fam = bldShipFamOf(sku), same = Object.keys(S.shipment || {}).filter(k => (+S.shipment[k].qty || 0) > 0 && bldShipFamOf(k) === fam);
+  if (same.length < 2) return '';
+  const parts = same.map(k => ({ k, pcs: bldPcs(k, S.shipment[k].qty).pcs })), tot = parts.reduce((a, x) => a + x.pcs, 0);
+  return '📦 ' + awdH(fam) + ' in this shipment: <b>' + fn(tot) + ' pcs</b><div style="font-weight:400;color:var(--gray-500)">'
+    + parts.map(x => (x.k === sku ? '<u>' : '') + awdH('=' + (x.k.split('=').slice(1).join('=') || x.k)) + ' ' + fn(x.pcs) + (x.k === sku ? '</u>' : '')).join(' · ') + '</div>';
+}
+function bldShipFamLine(sku) { return '<div class="bld-shipfam" data-sku="' + awdH(sku) + '" style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:2px" title="Every size of the same parent in this shipment">' + bldShipFamInner(sku) + '</div>'; }
+function bldShipFamRefresh() { document.querySelectorAll('#bld-tbody .bld-shipfam[data-sku]').forEach(function(el) { el.innerHTML = bldShipFamInner(el.getAttribute('data-sku')); }); }
 // the pieces on the shelf for every parent in a list of SKUs, each parent once; null = stock not loaded
 function bldStockOf(skus) {
   if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return null;
@@ -1797,6 +1810,7 @@ function bldCpRefresh(sku) {
   const cp = S.cpackMap[String(sku).toUpperCase()], P = bldPcs(sku, it.qty), pill = td.querySelector('.cp-pill.found'), pc = td.querySelector('.bld-pcs');
   if (pill && cp && cp.unitsPerBox > 0) { const boxes = Math.ceil((+it.qty || 0) / cp.unitsPerBox); pill.textContent = cp.unitsPerBox + '/box · ' + P.exp + ' units · ' + boxes + ' box' + (boxes !== 1 ? 'es' : ''); }
   if (pc) { pc.textContent = '= ' + fn(P.pcs) + ' pcs'; pc.title = P.exp + ' units × ' + P.pk + ' pcs each'; }
+  if (typeof bldShipFamRefresh === 'function') bldShipFamRefresh(); // 📦 the same parent's total on every row of it
 }
 function bldLowerTo(sku) { const mx = awdMaxQty(sku); if (!mx || !S.shipment[sku]) return; const q0 = S.shipment[sku].qty; if (mx.max >= q0) return; S.shipment[sku].qty = mx.max;
   if (typeof awdAct === 'function') awdAct('builder_qty', { sku, from: q0, to: mx.max, lowered: 1 }); saveShipmentToSheet(); renderBuilder(); if (typeof renderRecs === 'function') renderRecs(); awd_planner_toast('↓ ' + sku + ': ' + q0 + ' → ' + mx.max + ' (what the shelf has)', 'success'); }
@@ -2290,8 +2304,8 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
       <td class="r">${fn(r.recSend)}</td>
       <td><input type="number" class="qty-inp" data-sku="${awdH(sku)}" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)">${bldFamLine(sku)}</td>
       <td class="r bld-cp" data-sku="${awdH(sku)}">${hasCP
-        ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span>${cp.from?`<div class="bld-cp-from" style="font-size:10px;color:#7C3AED" title="This SKU has no box template of its own — the one of ${awdH(cp.from)} (same parent, same pieces a unit) is used: units per box, weight, size">📐 from ${awdH(cp.from)} (same part #)</div>`:''}<div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)} <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
-        : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldStockLine(sku)}`}</td>
+        ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span>${cp.from?`<div class="bld-cp-from" style="font-size:10px;color:#7C3AED" title="This SKU has no box template of its own — the one of ${awdH(cp.from)} (same parent, same pieces a unit) is used: units per box, weight, size">📐 from ${awdH(cp.from)} (same part #)</div>`:''}<div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldShipFamLine(sku)}${bldStockLine(sku)} <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
+        : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldShipFamLine(sku)}${bldStockLine(sku)}`}</td>
       <td>${lPrefix
         ? `<button class="btn btn-sm btn-secondary" title="2/1 need label = 2 boxes already labeled, 1 box needs labels (made from another part # / bag size)" style="font-size:11px${lPrefix && lPrefix.includes('need label') ? ';color:#EA580C;border-color:#FDBA74' : ''}" onclick="copyLabelFromBuilder('${esc(sku)}','${esc(lPrefix)}')">📋 ${lPrefix}</button> <button class="btn btn-sm btn-secondary awd-tpl-edit" title="See / edit this SKU's template" style="font-size:11px;padding:2px 6px${(AWD_DB.tpl || {})[normalizeAmazonSKU(sku).toUpperCase()] ? ';color:#7C3AED;border-color:#C4B5FD' : ''}" onclick="awdTplEdit('${esc(sku)}','${esc(lPrefix)}')">✏️</button>`
         : `<label class="awd-force-tpl" style="font-size:11px;color:var(--gray-500);cursor:pointer;white-space:nowrap" title="Not enough stock worked out a label for this one — tick to make the template anyway (every box needs a label)"><input type="checkbox" onchange="awdForceTpl('${esc(sku)}', this.checked)"> Make template</label>`}${S.forceTpl[sku] && lPrefix ? ` <label style="font-size:10px;color:var(--gray-500);cursor:pointer" title="Untick to go back"><input type="checkbox" checked onchange="awdForceTpl('${esc(sku)}', this.checked)"> made</label>` : ''}</td>
