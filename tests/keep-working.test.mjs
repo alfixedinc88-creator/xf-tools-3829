@@ -15762,5 +15762,37 @@ console.log('\n🏆 Put on Shelf: Top 3 (most boxes in any 60 minutes) + ⏱ eac
   sq.exec("DELETE FROM box_check_log WHERE by_user IN ('PZ','QY'); DELETE FROM speed_best2 WHERE kind = 'putshelf'");
 }
 
+// Owner (2026-12-01, screenshot of the orange list — 23-4-2 "the 2 builders together take 2,185 pcs … we only have 3,400 and keep 1,324"): "I want
+// those 23-4-2 able to fix too — click on each one, show all the items with all the quantities, change the quantities right there, and give me all
+// the math instantly: after that shipment how many pieces we have left".
+console.log('\n🧮 AWD Shipment Builder: the orange "keep for other channels" parents open the fix pop-up too, with the pieces left after the shipment');
+{
+  const { readFileSync: rfM } = await import('node:fs');
+  const ah = rfM(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const fnN = n => Number(n).toLocaleString('en-US');
+  const sum = new Function('fn', grab('awdShortSumHtml') + '\nreturn awdShortSumHtml;')(fnN);
+  const h = sum({ pcs: 2185, shelf: 3400, reserve: 1324, spare: 2076, keepDays: 30 });
+  check('23-4-2: shipping 2,185 of 3,400 → "After this shipment: 1,215 pcs left · we keep 1,324 for our other channels (30 days) → 109 pcs into it ⚠" (orange)',
+    /After this shipment: <b>1,215 pcs left<\/b>/.test(h) && /we keep <b>1,324<\/b> for our other channels \(30 days\) → <b>109 pcs<\/b> into it ⚠/.test(h) && /#B45309/.test(h), h);
+  const h2 = sum({ pcs: 2000, shelf: 3400, reserve: 1324, spare: 2076, keepDays: 30 });
+  check('…lowered to 2,000 pcs → 1,400 left, 76 pcs above what we keep ✓ (green); short → red with the pieces short', /<b>1,400 pcs left<\/b>/.test(h2) && /<b>76 pcs<\/b> above it ✓/.test(h2) && /#15803D/.test(h2)
+    && /short <b>75 pcs<\/b>/.test(sum({ pcs: 75, shelf: 0, reserve: 0, spare: 0 })), h2);
+  // a Builder 2 row changed in the pop-up → saved with Builder 2, the math follows
+  const els = { 'awd-short-pop': { getAttribute: () => '23-4-2' }, 'awd-short-pop-sum': { style: {}, innerHTML: '' }, 'bld-fam-warn': null };
+  const S = { builders: { 1: { '23-4-2=2X': { qty: 150 } }, 2: { '23-4-2=10X': { qty: 25 } } }, shipment: null, cpackMap: {} }; S.shipment = S.builders[1];
+  let saves = 0; const logs = [];
+  const AWDSS = { loaded: true, rows: { '23-4-2=2X': { fam: '23-4-2', pack: 2 }, '23-4-2=10X': { fam: '23-4-2', pack: 10 } }, fams: { '23-4-2': { shelfPcs: 3400, otherDailyPcs: 44.13 } } };
+  const pcsCell = { textContent: '' }, inp = { value: '10', getAttribute: k => ({ 'data-sku': '23-4-2=10X', 'data-b': '2' })[k], closest: () => ({ querySelector: () => pcsCell }) };
+  const F = new Function('S', 'AWDSS', 'ge', 'fn', 'awdPlanCfg', 'awdPackOf', 'saveShipmentToSheet', 'awdActQty', 'awdFamWarnHtml',
+    [grab('awdFamUse'), grab('awdShortSumHtml'), grab('awdShortQtyOther'), (ah.match(/function bldPcs\(sku,qty\)\{[\s\S]*?return\{exp,pk,pcs:exp\*pk\};\}/) || [''])[0],
+     'function awdOtherBuilders(){ return Object.keys(S.builders[2]).map(k => [k, S.builders[2][k], 2]); }'].join('\n') + '\nreturn { awdShortQtyOther };')(
+    S, AWDSS, id => els[id], fnN, () => ({ keepDays: 30 }), k => +String(k).split('=').pop().match(/\d+/)[0], () => saves++, (k, a, b) => logs.push([k, a, b]), () => '');
+  F.awdShortQtyOther(inp);
+  check('…Builder 2\'s 23-4-2=10X changed in the pop-up 25 → 10: saved with Builder 2, kept in 🕘 History, its row says 100 pcs, and the math: 150×2 + 10×10 = 400 pcs → 3,000 left',
+    S.builders[2]['23-4-2=10X'].qty === 10 && saves === 1 && logs[0][0] === '23-4-2=10X (Builder 2)' && pcsCell.textContent === '100' && /Shipping <b>400 pcs<\/b>/.test(els['awd-short-pop-sum'].innerHTML) && /<b>3,000 pcs left<\/b>/.test(els['awd-short-pop-sum'].innerHTML), els['awd-short-pop-sum'].innerHTML);
+  check('…every orange parent is tappable + "🔍 fix" (the same pop-up as the red ones); Builder 2 rows have a Send Qty box there', ah.includes("var E2 = encodeURIComponent(u.fam)") && ah.includes(">🔍 fix</button>: '") && ah.includes('awdShortPop(decodeURIComponent(\\\'\' + E2') && /oninput="awdShortQtyOther\(this\)"/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
