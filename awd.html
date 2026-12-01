@@ -1800,10 +1800,13 @@ function bldQtyDone(sku) { const it = S.shipment[sku]; if (!it) return; const q0
 function awdShortFams() { return (typeof AWDSS !== 'undefined' && AWDSS.loaded) ? awdFamUse().filter(u => u.pcs > u.shelf) : []; }
 // true = stop (refused, or asked and cancelled). what = 'export' / 'send'
 function awdShortBlock(what) {
-  const hard = awdShortFams();
+  // 🧭 Owner (2026-12-01, screenshot: Builder 1 blocked by 201-3-12, which is only in Builder 2): only the parents THIS builder ships stop its
+  // Export / Send — a parent short only because of the OTHER builder stops that builder, not this one. (The red box still lists every short parent.)
+  const mineF = {}; Object.keys(S.shipment || {}).forEach(k => { const o = (AWDSS.rows || {})[String(k).toUpperCase()]; if (o && o.fam && (+S.shipment[k].qty || 0) > 0) mineF[o.fam] = 1; });
+  const hard = awdShortFams().filter(u => mineF[u.fam]);
   if (hard.length) { alert('⛔ Not enough inventory — ' + (what === 'send' ? 'not sent' : 'not exported') + '.\n\n' + hard.map(u => u.fam + ': shipping ' + u.pcs + ' pcs (' + u.parts.join(' · ') + ') but only ' + u.shelf + ' pcs on the shelf — short ' + (u.pcs - u.shelf)).join('\n')
       + '\n\nLower those rows (the red "↓ Lower to" button on each) and try again.'); if (typeof awdAct === 'function') awdAct('builder_blocked', { what, fams: hard.map(u => u.fam + ' ' + u.pcs + '/' + u.shelf) }); return true; }
-  const soft = (typeof AWDSS !== 'undefined' && AWDSS.loaded) ? awdFamUse().filter(u => u.pcs > u.spare) : [];
+  const soft = (typeof AWDSS !== 'undefined' && AWDSS.loaded) ? awdFamUse().filter(u => u.pcs > u.spare && mineF[u.fam]) : [];
   if (soft.length && !confirm('⚠ ' + soft.map(u => u.fam + ': shipping ' + u.pcs + ' pcs takes ' + (u.pcs - u.spare) + ' of the ' + u.reserve + ' pcs we keep for our other channels (' + u.keepDays + ' days)').join('\n') + '\n\nOK = ' + (what === 'send' ? 'send' : 'export') + ' anyway · Cancel = go back and lower it')) return true;
   return false;
 }
