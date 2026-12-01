@@ -1811,6 +1811,7 @@ function bldCpRefresh(sku) {
   if (pill && cp && cp.unitsPerBox > 0) { const boxes = Math.ceil((+it.qty || 0) / cp.unitsPerBox); pill.textContent = cp.unitsPerBox + '/box · ' + P.exp + ' units · ' + boxes + ' box' + (boxes !== 1 ? 'es' : ''); }
   if (pc) { pc.textContent = '= ' + fn(P.pcs) + ' pcs'; pc.title = P.exp + ' units × ' + P.pk + ' pcs each'; }
   if (typeof bldShipFamRefresh === 'function') bldShipFamRefresh(); // 📦 the same parent's total on every row of it
+  if (typeof bldShortRefresh === 'function') bldShortRefresh(); // ⛔ red rows follow the typing
 }
 function bldLowerTo(sku) { const mx = awdMaxQty(sku); if (!mx || !S.shipment[sku]) return; const q0 = S.shipment[sku].qty; if (mx.max >= q0) return; S.shipment[sku].qty = mx.max;
   if (typeof awdAct === 'function') awdAct('builder_qty', { sku, from: q0, to: mx.max, lowered: 1 }); saveShipmentToSheet(); renderBuilder(); if (typeof renderRecs === 'function') renderRecs(); awd_planner_toast('↓ ' + sku + ': ' + q0 + ' → ' + mx.max + ' (what the shelf has)', 'success'); }
@@ -2134,13 +2135,38 @@ function awdRecStockCells(r) {
     + (over ? '<div style="font-size:10px;color:var(--red);font-weight:700">more than in stock</div>' : '') : '<span style="color:var(--gray-400)">0</span>') + '</td>';
   return stock + inB;
 }
+// ⛔ Owner (2026-12-01): "if there's not enough inventory to ship it in our shipment, give us a BIG warning, easy to see, so we make sure not to
+// put it into the Amazon worksheet — we don't want to pay the shipping fees for something we don't have". The parent this row is short on, or null.
+function bldShortOf(sku) {
+  if (!(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return null;
+  var o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam || o.known === false) return null; // not linked → never read as 0 in stock
+  return awdFamUse().find(function(u) { return u.fam === o.fam && u.pcs > u.shelf; }) || null; // the same as awdShortFams()
+}
+function bldShortRefresh() {
+  document.querySelectorAll('#bld-tbody input.qty-inp[data-sku]').forEach(function(inp) {
+    var tr = inp.closest('tr'), td = tr && tr.querySelector('td.sku'); if (!tr || !td) return;
+    var u = bldShortOf(inp.getAttribute('data-sku')), tag = td.querySelector('.bld-short-tag');
+    if (tag) { if (tag.nextSibling && tag.nextSibling.nodeName === 'BR') tag.nextSibling.remove(); tag.remove(); }
+    tr.classList.toggle('bld-short-row', !!u); tr.style.background = u ? '#FEE2E2' : ''; tr.style.boxShadow = u ? 'inset 5px 0 0 #DC2626' : '';
+    if (u) td.insertAdjacentHTML('afterbegin', '<div class="bld-short-tag" style="display:inline-block;margin-bottom:3px;padding:2px 8px;border-radius:6px;background:#DC2626;color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px">⛔ NOT ENOUGH — short ' + fn(u.pcs - u.shelf) + ' pcs</div><br>');
+  });
+}
 function awdFamWarnHtml() {
   if (!AWDSS.loaded) return '';
-  var bad = awdFamUse().filter(function(u) { return u.pcs > u.spare; });
-  if (!bad.length) return '';
+  var hard = awdFamUse().filter(function(u) { return u.pcs > u.shelf; }), hardF = {}; // the same as awdShortFams() hard.forEach(function(u) { hardF[u.fam] = 1; });
+  var big = hard.length ? '<div class="awd-short-big" style="border:3px solid #DC2626;background:#FEE2E2;border-radius:12px;padding:12px 16px;margin-bottom:12px;color:#7F1D1D">'
+    + '<div style="font-size:20px;font-weight:900;color:#B91C1C;line-height:1.25">⛔ NOT ENOUGH INVENTORY — ' + hard.length + ' item' + (hard.length === 1 ? '' : 's') + '</div>'
+    + '<div style="font-size:14px;font-weight:800;margin:2px 0 8px">Do NOT put these in the Amazon worksheet — we would pay shipping for boxes we don\'t have. Lower them (↓ Lower to) or take them off.</div>'
+    + hard.map(function(u) { return '<div style="font-size:14px;padding:4px 0;border-top:1px solid #FCA5A5">⛔ <b style="font-size:15px">' + awdH(u.fam) + '</b>: shipping <b>' + fn(u.pcs) + ' pcs</b>, we have <b>' + fn(u.shelf) + ' pcs</b> → short <b style="color:#B91C1C">' + fn(u.pcs - u.shelf) + ' pcs</b>'
+        + '<div style="font-size:12px;color:#991B1B">' + u.parts.map(awdH).join(' · ') + '</div></div>'; }).join('')
+    + '<div style="font-size:12px;margin-top:6px">Export and 📤 Send stay blocked until every one is fixed. The rows are red below.</div></div>' : '';
+  var bad = awdFamUse().filter(function(u) { return u.pcs > u.spare && !hardF[u.fam]; });
+  if (!bad.length) return big;
+  return big + (function() {
   return '<div class="awd-fam-warn" style="border:1.5px solid var(--red);background:#FEF2F2;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#7F1D1D">'
     + bad.map(function(u) { return '⚠ <b>' + awdH(u.fam) + '</b>: ' + (u.parts.some(function(p) { return /^B\d/.test(p); }) ? 'the 2 builders together take' : 'this shipment takes') + ' <b>' + fn(u.pcs) + ' pcs</b> (' + u.parts.map(awdH).join(' · ') + ') but ' + (u.pcs > u.shelf ? 'we only have <b>' + fn(u.shelf) + ' pcs</b> on the shelf'
         : 'we only have <b>' + fn(u.shelf) + ' pcs</b> and keep ' + fn(u.reserve) + ' for our other channels (' + u.keepDays + ' days) → <b>' + fn(u.spare) + ' pcs</b> to send') + ' — lower it'; }).join('<br>') + '</div>';
+  })();
 }
 function awdPackOf(sku) { var m = String(sku || '').split('=').pop().trim().match(/^(\d+)/); return m ? parseInt(m[1], 10) || 1 : 1; }
 function awdStockEnsure() {
@@ -2296,8 +2322,9 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
     if (!lPrefix && S.forceTpl[sku]) lPrefix = String(hasCP ? boxes : item.qty) + ' need label';
     if (lPrefix) S.tplPrefix[sku.toUpperCase()] = lPrefix;
 
-    return`<tr>
-      <td class="sku">${sku}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
+    const shortU = bldShortOf(sku); // ⛔ not enough on our shelves for this parent (owner 2026-12-01: a BIG warning)
+    return`<tr${shortU ? ' class="bld-short-row" style="background:#FEE2E2;box-shadow:inset 5px 0 0 #DC2626"' : ''}>
+      <td class="sku">${shortU ? `<div class="bld-short-tag" style="display:inline-block;margin-bottom:3px;padding:2px 8px;border-radius:6px;background:#DC2626;color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px">⛔ NOT ENOUGH — short ${fn(shortU.pcs - shortU.shelf)} pcs</div><br>` : ''}${sku}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
       <td class="bld-asin" style="font-family:monospace;font-size:12px;white-space:nowrap">${bldAsin(sku,item)?`<a href="https://www.amazon.com/dp/${encodeURIComponent(bldAsin(sku,item))}" target="_blank" rel="noopener" style="color:var(--blue,#2563eb)" title="Open on Amazon">${bldAsin(sku,item).replace(/[<>&"]/g,'')}</a>`:'<span style="color:var(--gray-400)">—</span>'}</td>
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
