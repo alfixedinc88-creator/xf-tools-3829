@@ -15558,5 +15558,23 @@ console.log('\n⚖ AWD case pack template: a listing SKU mapped to its part # ge
   check('…a part # SKU (77-1-2=10X, 2 a box) still reads its own parent as before: 0.12 × 10 × 2 = 2.4 lb', mk({}).tplCalc('77-1-2=10X', '2').lb === 2.4, mk({}).tplCalc('77-1-2=10X', '2'));
 }
 
+// Owner (2026-12-01): "Shipment Builder — if there's not enough inventory to ship it in our shipment, give us a BIG warning, easy to see, so we
+// make sure not to put that into the Amazon worksheet; don't want to pay the shipping fees for something we don't have".
+console.log('\n⛔ Shipment Builder: a BIG red warning + red rows when a parent is short on our shelves');
+{
+  const { readFileSync: rfW } = await import('node:fs');
+  const ah = rfW(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { shipment: { '4-2-1=10X': { qty: 60 }, '4-2-1=25': { qty: 8 }, '8-8-8=5': { qty: 10 }, '9-9-9=1': { qty: 5 } }, cpackMap: {} };
+  const AWDSS = { loaded: true, rows: { '4-2-1=10X': { fam: '4-2-1', pack: 10 }, '4-2-1=25': { fam: '4-2-1', pack: 25 }, '8-8-8=5': { fam: '8-8-8', pack: 5 }, '9-9-9=1': { fam: '9-9-9', pack: 1, known: false } },
+    fams: { '4-2-1': { shelfPcs: 500 }, '8-8-8': { shelfPcs: 1000 }, '9-9-9': { shelfPcs: 0, known: false } } };
+  const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'fn', 'awdH',
+    [grab('awdFamUse'), grab('awdShortFams'), grab('bldShortOf'), grab('awdFamWarnHtml')].join('\n') + '\nreturn { bldShortOf, awdFamWarnHtml };')(S, AWDSS, () => ({ keepDays: 30 }), () => [], () => 1, n => Number(n).toLocaleString(), v => String(v));
+  const h = F.awdFamWarnHtml(), a = F.bldShortOf('4-2-1=10X'), b = F.bldShortOf('8-8-8=5'), c = F.bldShortOf('9-9-9=1');
+  check('4-2-1 ships 60×10 + 8×25 = 800 pcs, we have 500 → BIG "⛔ NOT ENOUGH INVENTORY — 1 item … Do NOT put these in the Amazon worksheet", short 300; its rows red + "⛔ NOT ENOUGH — short 300 pcs"; 8-8-8 (50 of 1,000) fine; a not-linked SKU never red',
+    /⛔ NOT ENOUGH INVENTORY — 1 item/.test(h) && /Do NOT put these in the Amazon worksheet/.test(h) && /4-2-1<\/b>: shipping <b>800 pcs<\/b>, we have <b>500 pcs<\/b> → short <b[^>]*>300 pcs/.test(h) && !/8-8-8/.test(h)
+      && a && a.pcs - a.shelf === 300 && !b && !c && /class="bld-short-row" style="background:#FEE2E2/.test(ah) && /⛔ NOT ENOUGH — short \$\{fn\(shortU\.pcs - shortU\.shelf\)\} pcs/.test(ah) && /bldShortRefresh\(\); \/\/ ⛔ red rows follow the typing/.test(ah), { h: h.slice(0, 400), a });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
