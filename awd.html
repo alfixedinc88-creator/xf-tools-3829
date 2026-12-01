@@ -1809,7 +1809,7 @@ function awdShortBlock(what) {
   // 🧭 Owner (2026-12-01, screenshot: Builder 1 blocked by 201-3-12, which is only in Builder 2): only the parents THIS builder ships stop its
   // Export / Send — a parent short only because of the OTHER builder stops that builder, not this one. (The red box still lists every short parent.)
   const mineF = {}; Object.keys(S.shipment || {}).forEach(k => { const o = (AWDSS.rows || {})[String(k).toUpperCase()]; if (o && o.fam && (+S.shipment[k].qty || 0) > 0) mineF[o.fam] = 1; });
-  const hard = awdShortFams().filter(u => mineF[u.fam]);
+  const hard = awdShortFams().filter(u => mineF[u.fam] && !(typeof awdShortChecked === 'function' && awdShortChecked(u))); // ✓ checked → allowed (owner 2026-12-01)
   if (hard.length) { alert('⛔ Not enough inventory — ' + (what === 'send' ? 'not sent' : 'not exported') + '.\n\n' + hard.map(u => u.fam + ': shipping ' + u.pcs + ' pcs (' + u.parts.join(' · ') + ') but only ' + u.shelf + ' pcs on the shelf — short ' + (u.pcs - u.shelf)).join('\n')
       + '\n\nLower those rows (the red "↓ Lower to" button on each) and try again.'); if (typeof awdAct === 'function') awdAct('builder_blocked', { what, fams: hard.map(u => u.fam + ' ' + u.pcs + '/' + u.shelf) }); return true; }
   const soft = (typeof AWDSS !== 'undefined' && AWDSS.loaded) ? awdFamUse().filter(u => u.pcs > u.spare && mineF[u.fam]) : [];
@@ -2187,24 +2187,98 @@ function bldShortOf(sku) {
   var o = AWDSS.rows[String(sku).toUpperCase()]; if (!o || !o.fam || o.known === false) return null; // not linked → never read as 0 in stock
   return awdFamUse().find(function(u) { return u.fam === o.fam && u.pcs > u.shelf; }) || null; // the same as awdShortFams()
 }
+// ✓ Owner (2026-12-01): "after each error, something to click 'I checked' and then allow us to download — some we might have more on the
+// shelves". Kept on this device for 3 days, for the pieces checked (shipping MORE than that asks again). Each check / undo is kept in the record.
+function awdShortOkAll() { try { return JSON.parse(localStorage.getItem('awd_short_ok') || '{}') || {}; } catch (e) { return {}; } }
+function awdShortChecked(u) { const c = awdShortOkAll()[u.fam]; return c && u.pcs <= c.pcs && Date.now() - Date.parse(c.at || 0) < 3 * 86400000 ? c : null; }
+function awdShortCheck(fam, on) {
+  const u = awdFamUse().find(x => x.fam === fam), all = awdShortOkAll(); if (!u) return;
+  if (on && !confirm('✓ ' + fam + ': shipping ' + u.pcs + ' pcs but SKU Mgr shows ' + u.shelf + '.\n\nYou checked the shelves and we REALLY have them?\n\n(Please fix the count in Inventory too — kept in the record.)')) return;
+  const me = (window.XF_CRED_USER && (XF_CRED_USER.displayName || XF_CRED_USER.username)) || (function() { try { const x = JSON.parse(localStorage.getItem('xf_cred_user') || 'null'); return (x && (x.displayName || x.username)) || ''; } catch (e) { return ''; } })();
+  if (on) all[fam] = { pcs: u.pcs, shelf: u.shelf, by: me, at: new Date().toISOString() }; else delete all[fam];
+  try { localStorage.setItem('awd_short_ok', JSON.stringify(all)); } catch (e) {}
+  if (typeof awdAct === 'function') awdAct('builder_short_ok', { fam, on: !!on, pcs: u.pcs, shelf: u.shelf });
+  renderBuilder(); const p = ge('awd-short-pop'); if (p && p.style.display !== 'none') awdShortPop(fam);
+}
+// 🔍 Owner (2026-12-01): "when we click on the error, pop up all the inventory we have for those, then we can edit the quantities right there"
+function awdShortPop(fam) {
+  let m = ge('awd-short-pop');
+  if (!m) { m = document.createElement('div'); m.id = 'awd-short-pop'; m.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;padding:30px 12px;overflow-y:auto';
+    m.onclick = e => { if (e.target === m) m.style.display = 'none'; }; document.body.appendChild(m); }
+  m.style.display = 'flex'; m.setAttribute('data-fam', fam);
+  const famOf = k => { const o = AWDSS.rows[String(k).toUpperCase()]; return o && o.fam; };
+  const mine = Object.keys(S.shipment || {}).filter(k => famOf(k) === fam), others = (typeof awdOtherBuilders === 'function' ? awdOtherBuilders() : []).filter(x => famOf(x[0]) === fam && x[1].qty > 0);
+  const u = awdFamUse().find(x => x.fam === fam) || { pcs: 0, shelf: (AWDSS.fams[fam] || {}).shelfPcs || 0 }, c = u.pcs ? awdShortChecked(u) : null;
+  const th = 'style="text-align:left;font-size:11px;color:var(--gray-500);padding:4px 6px;border-bottom:1px solid var(--gray-200)"', td = 'style="padding:5px 6px;border-bottom:1px solid var(--gray-100);font-size:13px"', sh = u.pcs > u.shelf;
+  m.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:720px;width:100%;padding:16px 18px;box-shadow:0 10px 40px rgba(0,0,0,.25)">'
+    + '<div style="display:flex;align-items:center;gap:8px"><div style="font-size:18px;font-weight:900;flex:1">' + (sh ? '⛔ ' : '✅ ') + awdH(fam) + '</div><button type="button" class="btn btn-sm btn-secondary" onclick="ge(\'awd-short-pop\').style.display=\'none\'">✕ Close</button></div>'
+    + '<div id="awd-short-pop-sum" style="font-size:14px;margin:4px 0 10px;color:' + (sh ? '#B91C1C' : '#15803D') + '">' + awdShortSumHtml(u) + (c ? ' · <b style="color:#92400E">✓ checked by ' + awdH(c.by || '?') + '</b>' : '') + '</div>'
+    + '<div style="font-weight:800;margin-top:6px">📦 In this shipment — change the Send Qty here</div>'
+    + '<table style="width:100%;border-collapse:collapse;margin-top:4px"><thead><tr><th ' + th + '>SKU</th><th ' + th + '>Send Qty</th><th ' + th + '>= pcs</th><th ' + th + '></th></tr></thead><tbody>'
+    + mine.map(k => { const it = S.shipment[k], mx = typeof awdMaxQty === 'function' ? awdMaxQty(k) : null;
+        return '<tr><td ' + td + '><b style="font-family:monospace">' + awdH(k) + '</b></td><td ' + td + '><input type="number" min="0" value="' + (+it.qty || 0) + '" data-sku="' + awdH(k) + '" class="awd-short-qty" oninput="awdShortQty(this)" style="width:90px;padding:5px 7px;border:1.5px solid var(--gray-300);border-radius:7px;font-size:14px"></td>'
+          + '<td ' + td + ' class="awd-short-pcs">' + fn(bldPcs(k, it.qty).pcs) + '</td><td ' + td + '>' + (mx && mx.max < (+it.qty || 0) ? '<button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;padding:3px 8px;font-size:11px" onclick="var i=this.closest(\'tr\').querySelector(\'input\');i.value=' + mx.max + ';awdShortQty(i)">↓ Lower to ' + mx.max + '</button>' : '') + '</td></tr>'; }).join('')
+    + others.map(x => '<tr style="color:var(--gray-500)"><td ' + td + '>' + awdH(x[0]) + ' <span style="font-size:11px">(Builder ' + x[2] + ')</span></td><td ' + td + '>' + fn(x[1].qty) + '</td><td ' + td + '>' + fn(bldPcs(x[0], x[1].qty).pcs) + '</td><td ' + td + '><span style="font-size:11px">change it in Builder ' + x[2] + '</span></td></tr>').join('')
+    + '</tbody></table>'
+    + '<div style="font-weight:800;margin-top:12px">🏬 Every spot we have it (SKU Mgr)</div><div id="awd-short-pop-inv" style="font-size:13px;color:var(--gray-500);margin-top:4px">⏳ Reading SKU Mgr…</div>'
+    + (sh ? '<div style="margin-top:12px;text-align:right">' + (c ? '<button type="button" class="btn btn-sm btn-secondary" onclick="awdShortCheck(ge(\'awd-short-pop\').getAttribute(\'data-fam\'), false)">↩ Undo the check</button>'
+      : '<button type="button" class="btn btn-sm" style="background:#15803D;color:#fff;border:none;padding:8px 14px;font-weight:800" onclick="awdShortCheck(ge(\'awd-short-pop\').getAttribute(\'data-fam\'), true)">✓ I checked — we have them, allow export</button>') + '</div>' : '')
+    + '</div>';
+  wFetch(W + '/inventory/lookup?code=' + encodeURIComponent(fam)).then(r => r.json()).then(d => {
+    const el = ge('awd-short-pop-inv'); if (!el || m.getAttribute('data-fam') !== fam) return;
+    el.innerHTML = awdShortInvHtml(d, th, td);
+  }).catch(() => { const el = ge('awd-short-pop-inv'); if (el) el.textContent = 'Could not read SKU Mgr — check WiFi'; });
+}
+function awdShortSumHtml(u) { const sh = u.pcs > u.shelf; return 'Shipping <b>' + fn(u.pcs) + ' pcs</b> · on our shelves <b>' + fn(u.shelf) + ' pcs</b>' + (sh ? ' → short <b>' + fn(u.pcs - u.shelf) + ' pcs</b>' : ' — enough ✓'); }
+// every spot with stock of the parent (every bag size): part #, spot, cases, each / case, pieces
+function awdShortInvHtml(d, th, td) {
+  const L = ((d && d.locations) || []).filter(l => !l.isPlaceholder && (parseFloat(l.cases) || 0) > 0).sort((a, b) => String(a.location).localeCompare(String(b.location), undefined, { numeric: true }));
+  if (!L.length) return '<span style="color:#B91C1C;font-weight:700">Nothing on our shelves in SKU Mgr.</span> If it is really there, count it in Inventory → 🔍 Audit.';
+  return '<table style="width:100%;border-collapse:collapse"><thead><tr><th ' + th + '>Part #</th><th ' + th + '>Spot</th><th ' + th + '>Cases</th><th ' + th + '>Each / case</th><th ' + th + '>Pieces</th></tr></thead><tbody>'
+    + L.map(l => { const cs = parseFloat(l.cases) || 0, ea = parseFloat(l.eachQty) || 0, pk = awdPackOf(l.partNum || '') || 1;
+        return '<tr><td ' + td + '><span style="font-family:monospace">' + awdH(l.partNum || '') + '</span></td><td ' + td + '><b>' + awdH(l.location) + '</b></td><td ' + td + '>' + fn(cs, 2) + '</td><td ' + td + '>' + (ea ? fn(ea) : '—') + '</td><td ' + td + '>' + (ea ? fn(cs * ea * pk) : '<span style="color:#B91C1C">no Each/case</span>') + '</td></tr>'; }).join('') + '</tbody></table>';
+}
+function awdShortQty(inp) {
+  const k = inp.getAttribute('data-sku'); updQty(k, inp.value);
+  const row = inp.closest('tr'), pc = row && row.querySelector('.awd-short-pcs'); if (pc && S.shipment[k]) pc.textContent = fn(bldPcs(k, S.shipment[k].qty).pcs);
+  document.querySelectorAll('#bld-tbody input.qty-inp[data-sku]').forEach(function(bi) { if (bi.getAttribute('data-sku') === k) bi.value = inp.value; }); // the row below shows it too
+  const fam = ge('awd-short-pop').getAttribute('data-fam'), u = awdFamUse().find(x => x.fam === fam) || { pcs: 0, shelf: 0 }, sm = ge('awd-short-pop-sum');
+  if (sm) { sm.style.color = u.pcs > u.shelf ? '#B91C1C' : '#15803D'; sm.innerHTML = awdShortSumHtml(u); }
+}
+// the tag on a short row: red ⛔ NOT ENOUGH (tap → the stock pop-up), or amber ✓ checked when someone checked we have them
+function bldShortTag(u) { const c = typeof awdShortChecked === 'function' && awdShortChecked(u);
+  return '<div class="bld-short-tag" onclick="awdShortPop(decodeURIComponent(\'' + encodeURIComponent(u.fam).replace(/'/g, '%27') + '\'))" title="Tap: every spot we have it + change the Send Qty" style="cursor:pointer;display:inline-block;margin-bottom:3px;padding:2px 8px;border-radius:6px;background:' + (c ? '#F59E0B' : '#DC2626') + ';color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px">'
+    + (c ? '✓ checked — short ' : '⛔ NOT ENOUGH — short ') + fn(u.pcs - u.shelf) + ' pcs</div><br>'; }
 function bldShortRefresh() {
   document.querySelectorAll('#bld-tbody input.qty-inp[data-sku]').forEach(function(inp) {
     var tr = inp.closest('tr'), td = tr && tr.querySelector('td.sku'); if (!tr || !td) return;
     var u = bldShortOf(inp.getAttribute('data-sku')), tag = td.querySelector('.bld-short-tag');
     if (tag) { if (tag.nextSibling && tag.nextSibling.nodeName === 'BR') tag.nextSibling.remove(); tag.remove(); }
     tr.classList.toggle('bld-short-row', !!u); tr.style.background = u ? '#FEE2E2' : ''; tr.style.boxShadow = u ? 'inset 5px 0 0 #DC2626' : '';
-    if (u) td.insertAdjacentHTML('afterbegin', '<div class="bld-short-tag" style="display:inline-block;margin-bottom:3px;padding:2px 8px;border-radius:6px;background:#DC2626;color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px">⛔ NOT ENOUGH — short ' + fn(u.pcs - u.shelf) + ' pcs</div><br>');
+    if (u) td.insertAdjacentHTML('afterbegin', bldShortTag(u));
   });
 }
 function awdFamWarnHtml() {
+  var awdShortChecked = typeof window !== 'undefined' && typeof window.awdShortChecked === 'function' ? window.awdShortChecked : (typeof globalThis.awdShortChecked === 'function' ? globalThis.awdShortChecked : function() { return null; });
   if (!AWDSS.loaded) return '';
-  var hard = awdFamUse().filter(function(u) { return u.pcs > u.shelf; }), hardF = {}; // the same as awdShortFams() hard.forEach(function(u) { hardF[u.fam] = 1; });
-  var big = hard.length ? '<div class="awd-short-big" style="border:3px solid #DC2626;background:#FEE2E2;border-radius:12px;padding:12px 16px;margin-bottom:12px;color:#7F1D1D">'
-    + '<div style="font-size:20px;font-weight:900;color:#B91C1C;line-height:1.25">⛔ NOT ENOUGH INVENTORY — ' + hard.length + ' item' + (hard.length === 1 ? '' : 's') + '</div>'
-    + '<div style="font-size:14px;font-weight:800;margin:2px 0 8px">Do NOT put these in the Amazon worksheet — we would pay shipping for boxes we don\'t have. Lower them (↓ Lower to) or take them off.</div>'
-    + hard.map(function(u) { return '<div style="font-size:14px;padding:4px 0;border-top:1px solid #FCA5A5">⛔ <b style="font-size:15px">' + awdH(u.fam) + '</b>: shipping <b>' + fn(u.pcs) + ' pcs</b>, we have <b>' + fn(u.shelf) + ' pcs</b> → short <b style="color:#B91C1C">' + fn(u.pcs - u.shelf) + ' pcs</b>'
-        + '<div style="font-size:12px;color:#991B1B">' + u.parts.map(awdH).join(' · ') + '</div></div>'; }).join('')
-    + '<div style="font-size:12px;margin-top:6px">Export and 📤 Send stay blocked until every one is fixed. The rows are red below.</div></div>' : '';
+  var hard = awdFamUse().filter(function(u) { return u.pcs > u.shelf; }), hardF = {}; hard.forEach(function(u) { hardF[u.fam] = 1; }); // the same as awdShortFams()
+  var unchk = hard.filter(function(u) { return !awdShortChecked(u); }), chk = hard.filter(function(u) { return awdShortChecked(u); });
+  var E = function(f) { return encodeURIComponent(f).replace(/'/g, '%27'); };
+  var btn = 'padding:5px 10px;border-radius:7px;font-size:12px;font-weight:800;cursor:pointer;margin-left:6px';
+  var line = function(u, ok) { var c = awdShortChecked(u);
+    return '<div style="font-size:14px;padding:6px 0;border-top:1px solid ' + (ok ? '#FCD34D' : '#FCA5A5') + ';display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
+      + '<div style="flex:1;min-width:240px;cursor:pointer" onclick="awdShortPop(decodeURIComponent(\'' + E(u.fam) + '\'))" title="Tap: every spot we have it + change the Send Qty here">' + (ok ? '✓' : '⛔') + ' <b style="font-size:15px;text-decoration:underline dotted">' + awdH(u.fam) + '</b>: shipping <b>' + fn(u.pcs) + ' pcs</b>, we have <b>' + fn(u.shelf) + ' pcs</b> → short <b style="color:#B91C1C">' + fn(u.pcs - u.shelf) + ' pcs</b>'
+      + '<div style="font-size:12px;color:#991B1B">' + u.parts.map(awdH).join(' · ') + (ok ? ' · <b style="color:#92400E">✓ checked by ' + awdH(c.by || '?') + ' ' + awdH(c.at ? new Date(c.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '') + ' — can export</b>' : '') + '</div></div>'
+      + '<button type="button" onclick="awdShortPop(decodeURIComponent(\'' + E(u.fam) + '\'))" style="' + btn + ';border:1.5px solid #B91C1C;background:#fff;color:#B91C1C">🔍 See stock &amp; fix</button>'
+      + (ok ? '<button type="button" onclick="awdShortCheck(decodeURIComponent(\'' + E(u.fam) + '\'), false)" style="' + btn + ';border:1.5px solid #92400E;background:#fff;color:#92400E">↩ Undo</button>'
+        : '<button type="button" onclick="awdShortCheck(decodeURIComponent(\'' + E(u.fam) + '\'), true)" style="' + btn + ';border:none;background:#15803D;color:#fff">✓ I checked — allow</button>') + '</div>'; };
+  var big = (unchk.length ? '<div class="awd-short-big" style="border:3px solid #DC2626;background:#FEE2E2;border-radius:12px;padding:12px 16px;margin-bottom:12px;color:#7F1D1D">'
+    + '<div style="font-size:20px;font-weight:900;color:#B91C1C;line-height:1.25">⛔ NOT ENOUGH INVENTORY — ' + unchk.length + ' item' + (unchk.length === 1 ? '' : 's') + '</div>'
+    + '<div style="font-size:14px;font-weight:800;margin:2px 0 8px">Do NOT put these in the Amazon worksheet — we would pay shipping for boxes we don\'t have. Tap one to see every spot we have it and fix the Send Qty right there — or ✓ I checked (we really have them).</div>'
+    + unchk.map(function(u) { return line(u, false); }).join('')
+    + '<div style="font-size:12px;margin-top:6px">Export and 📤 Send stay blocked until each one is fixed or ✓ checked. The rows are red below.</div></div>' : '')
+    + (chk.length ? '<div class="awd-short-ok" style="border:2px solid #F59E0B;background:#FFFBEB;border-radius:12px;padding:10px 14px;margin-bottom:12px;color:#78350F">'
+      + '<div style="font-size:14px;font-weight:900">✓ Checked — short on record, but we have them (' + chk.length + ')</div>' + chk.map(function(u) { return line(u, true); }).join('') + '</div>' : '');
   var bad = awdFamUse().filter(function(u) { return u.pcs > u.spare && !hardF[u.fam]; });
   if (!bad.length) return big;
   return big + (function() {
@@ -2369,7 +2443,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();if(typeo
 
     const shortU = bldShortOf(sku); // ⛔ not enough on our shelves for this parent (owner 2026-12-01: a BIG warning)
     return`<tr${shortU ? ' class="bld-short-row" style="background:#FEE2E2;box-shadow:inset 5px 0 0 #DC2626"' : ''}>
-      <td class="sku">${shortU ? `<div class="bld-short-tag" style="display:inline-block;margin-bottom:3px;padding:2px 8px;border-radius:6px;background:#DC2626;color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px">⛔ NOT ENOUGH — short ${fn(shortU.pcs - shortU.shelf)} pcs</div><br>` : ''}${sku}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
+      <td class="sku">${shortU ? bldShortTag(shortU) : ''}${sku}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
       <td class="bld-asin" style="font-family:monospace;font-size:12px;white-space:nowrap">${bldAsin(sku,item)?`<a href="https://www.amazon.com/dp/${encodeURIComponent(bldAsin(sku,item))}" target="_blank" rel="noopener" style="color:var(--blue,#2563eb)" title="Open on Amazon">${bldAsin(sku,item).replace(/[<>&"]/g,'')}</a>`:'<span style="color:var(--gray-400)">—</span>'}</td>
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
