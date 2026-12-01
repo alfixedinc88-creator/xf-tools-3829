@@ -790,7 +790,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
       <a class="logo" href="#"><div class="logo-mark">XF</div><div class="logo-text">X<span>FITTING</span></div></a>
       <div class="hdiv"></div><span class="hdr-title">AWD Shipment Planner</span> <span style="font-size:10px;background:#1A56DB;color:#fff;padding:2px 7px;border-radius:20px;font-weight:600;opacity:.85">v1.0.8</span>
     </div>
-    <div class="hdr-r"><span id="data-pill" style="font-size:12px;color:var(--gray-500);padding:4px 12px;background:var(--gray-100);border-radius:999px;cursor:pointer" onclick="awd_switchTab('upload')">No data loaded</span><button class="back-btn" onclick="window.xfRefresh ? xfRefresh() : location.reload()" title="Reload this page">🔄 Refresh</button><button class="back-btn" data-xf-signout onclick="xfSignOut()">🚪 Sign Out</button><button class="back-btn" onclick="window.xfGoHome ? xfGoHome() : (location.href='index.html')">&#8592; Apps</button>
+    <div class="hdr-r"><span id="data-pill" style="font-size:12px;color:var(--gray-500);padding:4px 12px;background:var(--gray-100);border-radius:999px;cursor:pointer" onclick="awd_switchTab('upload')">No data loaded</span><button class="back-btn" onclick="window.awdRefreshSafe ? awdRefreshSafe() : (window.xfRefresh ? xfRefresh() : location.reload())" title="Reload this page (saves a waiting Shipment Builder change first)">🔄 Refresh</button><button class="back-btn" data-xf-signout onclick="xfSignOut()">🚪 Sign Out</button><button class="back-btn" onclick="window.xfGoHome ? xfGoHome() : (location.href='index.html')">&#8592; Apps</button>
       
     </div>
   </header>
@@ -1758,8 +1758,36 @@ function awdMaxQty(sku) {
   const it = S.shipment[sku], own = it ? bldPcs(sku, it.qty).pcs : 0, others = (u ? u.pcs : 0) - own, pk = o.pack || awdPackOf(sku) || 1;
   const cp = S.cpackMap[K], upb = cp && cp.unitsPerBox > 0 ? cp.unitsPerBox : 1;
   const max = Math.max(0, Math.floor(Math.floor(Math.max(0, shelf - others) / pk) / upb) * upb);
-  return { max, shelf, others, pk, fam: o.fam, spare: u ? u.spare : shelf };
+  const reserve = Math.ceil((F.otherDailyPcs || 0) * ((typeof awdPlanCfg === 'function' ? awdPlanCfg() : {}).keepDays || 0)), spare = Math.max(0, shelf - reserve);
+  const maxSpare = Math.max(0, Math.floor(Math.floor(Math.max(0, spare - others) / pk) / upb) * upb); // the most that still leaves what we keep for our other channels
+  return { max, maxSpare, shelf, others, pk, fam: o.fam, spare: u ? u.spare : spare, upb };
 }
+// 📦 Owner (2026-12-01): "make sure the Send Qty is our case pack quantities — 25/box and Rec Qty 24 → 25; go up if we have enough inventory,
+// or go down if not, and average it out". Send Qty → whole boxes: UP to the next whole box when the parent (every size, both builders) still
+// leaves what we keep for our other channels; else DOWN to the whole box below. Not lowered to 0 (that row shows ⛔ + ↓ Lower to instead).
+// No case pack template → unchanged. Stock not loaded → up (the export already sends whole boxes, rounded up).
+function awdSnapQty(sku, q) {
+  q = +q || 0; const cp = S.cpackMap[String(sku).toUpperCase()], upb = cp && cp.unitsPerBox > 0 ? cp.unitsPerBox : 0;
+  if (!upb || q <= 0 || q % upb === 0) return q;
+  const up = Math.ceil(q / upb) * upb, down = Math.floor(q / upb) * upb, mx = awdMaxQty(sku);
+  if (!mx) return up;
+  // what fits with THIS row at "up" (awdMaxQty counts this row at its whole boxes already, so others = the rest)
+  if (up <= mx.maxSpare) return up;
+  return down > 0 ? down : q;
+}
+// every row of the builder on screen → whole boxes (kept in 🕘 History, saved) — once the case packs, the stock and the saved list are loaded
+function awdSnapAll() {
+  if (S._snapping || !S.shipLoaded || !(S.cpackCount > 0) || !(typeof AWDSS !== 'undefined' && AWDSS.loaded)) return 0;
+  S._snapping = true; let n = 0;
+  try { Object.keys(S.shipment || {}).forEach(k => { const it = S.shipment[k], q0 = +it.qty || 0, q = awdSnapQty(k, q0); if (q !== q0) { it.qty = q; n++; if (typeof awdAct === 'function') awdAct('builder_qty', { sku: k, from: q0, to: q, snap: 1 }); } });
+    if (n) { saveShipmentToSheet(); if (typeof awd_planner_toast === 'function') awd_planner_toast('📦 ' + n + ' Send Qty set to whole boxes (case pack)', 'success'); }
+  } finally { S._snapping = false; }
+  return n;
+}
+// typing done (Enter / leaving the box) → that row to whole boxes
+function bldQtyDone(sku) { const it = S.shipment[sku]; if (!it) return; const q0 = +it.qty || 0, q = awdSnapQty(sku, q0); if (q === q0) return; it.qty = q;
+  if (typeof awdAct === 'function') awdAct('builder_qty', { sku, from: q0, to: q, snap: 1 }); saveShipmentToSheet(); renderBuilder(); if (typeof renderRecs === 'function') renderRecs();
+  awd_planner_toast('📦 ' + sku + ': ' + q0 + ' → ' + q + ' (whole boxes)', 'success'); }
 // the parents whose shipments (both builders) take more pieces than the shelf has — export / send are refused until lowered
 function awdShortFams() { return (typeof AWDSS !== 'undefined' && AWDSS.loaded) ? awdFamUse().filter(u => u.pcs > u.shelf) : []; }
 // true = stop (refused, or asked and cancelled). what = 'export' / 'send'
@@ -2252,7 +2280,7 @@ async function bldAmzSaveAll() {
   if (await bldAmzSave(rows)) awd_planner_toast('💾 Saved ' + rows.length + ' listings');
   renderBuilder();
 }
-function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
+function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();if(typeof awdSnapAll==='function')awdSnapAll();
   const items=Object.entries(S.shipment);
   const manualOpen=ge('bld-manual-panel')&&ge('bld-manual-panel').style.display!=='none';
   ge('bld-empty').style.display=(items.length||manualOpen)?'none':'';
@@ -2329,7 +2357,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
       <td class="r">${fn(r.recSend)}</td>
-      <td><input type="number" class="qty-inp" data-sku="${awdH(sku)}" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)">${bldFamLine(sku)}</td>
+      <td><input type="number" class="qty-inp" data-sku="${awdH(sku)}" value="${item.qty}" min="0" oninput="updQty('${esc(sku)}',this.value)" onchange="bldQtyDone('${esc(sku)}')">${bldFamLine(sku)}</td>
       <td class="r bld-cp" data-sku="${awdH(sku)}">${hasCP
         ? `<span class="cp-pill found">${cp.unitsPerBox}/box · ${exportQty} units · ${boxes} box${boxes!==1?'es':''}</span>${cp.from?`<div class="bld-cp-from" style="font-size:10px;color:#7C3AED" title="This SKU has no box template of its own — the one of ${awdH(cp.from)} (same parent, same pieces a unit) is used: units per box, weight, size">📐 from ${awdH(cp.from)} (same part #)</div>`:''}<div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${exportQty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldShipFamLine(sku)}${bldStockLine(sku)} <button class="btn btn-sm btn-secondary awd-tpl-edit" style="padding:2px 6px;font-size:11px" title="Change the box template (units per box, weight, size)" onclick="openAddTemplateModal('${esc(sku)}', true)">✏️</button>`
         : `<span class="cp-pill missing" style="cursor:pointer;text-decoration:underline" onclick="openAddTemplateModal('${esc(sku)}')" title="Click to add a case pack template for this SKU">No template — click to add</span><div class="bld-pcs" style="font-size:11px;font-weight:700;color:var(--green);margin-top:2px" title="${item.qty} units × ${bldPcs(sku,item.qty).pk} pcs each">= ${fn(bldPcs(sku,item.qty).pcs)} pcs</div>${bldShipFamLine(sku)}${bldStockLine(sku)}`}</td>
@@ -2893,7 +2921,7 @@ function awdActTxt(r) {
   switch (r.action) {
     case 'builder_add': return '➕ Added <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + (d.capped ? ', Rec ' + h(d.rec) + ' ⛔ lowered to what the shelf has' : d.rec != null ? ', Rec ' + h(d.rec) + ' ⬆ whole boxes' : '') + ')' + (d.manual ? ' by hand' : '');
     case 'builder_remove': return '✕ Removed <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + ')';
-    case 'builder_qty': return '✏️ Qty of <b>' + h(d.sku) + '</b>: ' + h(d.from) + ' → <b>' + h(d.to) + '</b>' + (d.even ? ' (⬆ whole boxes)' : '') + (d.lowered ? ' (↓ lowered to what the shelf has)' : '');
+    case 'builder_qty': return '✏️ Qty of <b>' + h(d.sku) + '</b>: ' + h(d.from) + ' → <b>' + h(d.to) + '</b>' + (d.even ? ' (⬆ whole boxes)' : '') + (d.lowered ? ' (↓ lowered to what the shelf has)' : '') + (d.snap ? ' (📦 whole boxes)' : '') + (d.merged ? ' (put back on the newest list)' : '');
     case 'builder_blocked': return '⛔ ' + (d.what === 'send' ? 'Send' : 'Export') + ' refused — not enough inventory: ' + h((d.fams || []).join(', '));
     case 'builder_clear': return '🧹 Cleared the builder (' + h(d.n) + ' SKUs: ' + L(d.skus) + ')';
     case 'builder_add_all': return '➕ Added all shown: ' + h(d.n) + ' SKUs (' + L(d.skus) + ')';
@@ -4509,10 +4537,16 @@ async function _shipSaveNow() {
       if (!cur || cur.error || !Array.isArray(cur.values)) { awdBldSaveState('⚠ Not saved — could not check the saved list (' + ((cur && cur.error) || 'no WiFi?') + '). Try again.', true); return; }
       const curVer = awdShipParse(cur.values).ver;
       if ((curVer || '') !== (S.shipVer || '')) {
-        awdBldSaveState('⚠ The Shipment Builder was changed on another screen — loaded the newest list; redo your last change if it is missing.', true);
-        awd_planner_toast('⚠ Changed on another screen — the newest Shipment Builder is loaded (your last change was NOT saved over it)', 'error');
+        // 🛟 Owner (2026-12-01): "I finished a lot of it last night, but today I still have a lot of the QTY to change" — a change made on this
+        // screen after another screen saved was dropped ("redo your last change"). Now this screen's changes since it last loaded / saved
+        // (each Send Qty, each SKU added or removed) are put back ON TOP of the newest list, then saved — the other screen's changes stay too.
+        const diff = awdShipDiff();
         S.shipLoaded = false; await loadShipmentFromSheet();
-        awdBldSaveState('⚠ The Shipment Builder was changed on another screen — the newest list is loaded here; redo your last change if it is missing.', true); return;
+        if (!S.shipLoaded) { awdBldSaveState('⚠ Not saved — the newest list could not be loaded. Refresh the page.', true); return; }
+        const n = awdShipApplyDiff(diff);
+        if (n && !S._mergeAgain) { S._mergeAgain = true; try { awdBldSaveState('🔀 Changed on another screen too — putting your ' + n + ' change' + (n === 1 ? '' : 's') + ' on top of it…'); updateBadges(); renderBuilder(); if (typeof renderRecs === 'function') renderRecs(); await _shipSaveNow(); } finally { S._mergeAgain = false; }
+          awd_planner_toast('🔀 The Shipment Builder was changed on another screen — your ' + n + ' change' + (n === 1 ? '' : 's') + ' were put on top of it and saved', 'success'); return; }
+        awdBldSaveState(n ? '⚠ Changed on another screen again — the newest list is loaded; check your last changes.' : '✅ The newest list is loaded (changed on another screen).', !!n); return;
       }
       const newVer = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
       const items = [];
@@ -4525,7 +4559,7 @@ async function _shipSaveNow() {
         body: JSON.stringify({values})
       }).then(r => r.json()).catch(e => ({ error: e.message }));
       if (!pr || pr.error) { awdBldSaveState('⚠ Not saved — ' + ((pr && pr.error) || 'no WiFi?') + '. Your list is still on this screen; change anything to try again.', true); return; }
-      S.shipVer = newVer;
+      S.shipVer = newVer; awdShipSnap();
       const cnt = {}; items.forEach(([sku, i, b]) => { cnt[b] = (cnt[b] || 0) + 1; });
       awdBldSaveState('✅ Saved ' + new Date().toLocaleTimeString() + ' — ' + Object.keys(cnt).map(b => 'Builder ' + b + ': ' + cnt[b]).join(' · '));
       wFetch('https://xfitting-lookup.alfixedinc88.workers.dev/awd/shipment-snap', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ values, b1: cnt[1] || 0, b2: cnt[2] || 0 }) }).catch(() => {});
@@ -4555,6 +4589,30 @@ function awdShipParse(values) { // sheet rows → { items: { b: { sku: {qty, add
   });
   return out;
 }
+// the list as last loaded / saved, to put this screen's own changes back on top of a newer list (see _shipSaveNow)
+function awdShipSnap() { const o = {}; for (let b = 1; b <= AWD_BUILDERS; b++) { o[b] = {}; Object.keys(S.builders[b] || {}).forEach(k => { o[b][k] = +S.builders[b][k].qty || 0; }); } S._snap = o; }
+function awdShipDiff() { // { b: { sku: { qty, item } | null } } — what this screen changed since its snapshot (null = removed)
+  const d = {}, o = S._snap || {}; let n = 0;
+  for (let b = 1; b <= AWD_BUILDERS; b++) { const cur = S.builders[b] || {}, was = o[b] || {}; d[b] = {};
+    Object.keys(cur).forEach(k => { if (!(k in was) || (+cur[k].qty || 0) !== was[k]) { d[b][k] = { qty: +cur[k].qty || 0, item: cur[k], added: !(k in was), from: was[k] }; n++; } });
+    Object.keys(was).forEach(k => { if (!(k in cur)) { d[b][k] = null; n++; } }); }
+  d.n = n; return d;
+}
+function awdShipApplyDiff(d) {
+  let n = 0; if (!d || !d.n) return 0;
+  for (let b = 1; b <= AWD_BUILDERS; b++) { const L = S.builders[b] = S.builders[b] || {}; Object.keys(d[b] || {}).forEach(k => { const x = d[b][k];
+    if (x === null) { if (L[k]) { delete L[k]; n++; } return; }
+    if (L[k]) { if ((+L[k].qty || 0) !== x.qty) { L[k].qty = x.qty; n++; } } else { L[k] = { row: x.item.row || findRow(k) || awdBldStubRow(k), qty: x.qty, addedAt: x.item.addedAt || new Date().toISOString() }; n++; } }); }
+  S.shipment = S.builders[S.bActive]; return n;
+}
+// 🔄 Refresh / closing the page while a change is still waiting to be saved: save it first (Refresh) or ask (closing)
+function awdShipPending() { return !!_shipmentSaveTimer; }
+async function awdRefreshSafe() {
+  if (awdShipPending()) { clearTimeout(_shipmentSaveTimer); _shipmentSaveTimer = null; awdBldSaveState('⏳ Saving before refresh…'); _shipSaveChain = _shipSaveChain.then(_shipSaveNow, _shipSaveNow); }
+  try { await _shipSaveChain; } catch (e) {}
+  if (typeof window !== 'undefined' && window.xfRefresh) xfRefresh(); else location.reload();
+}
+if (typeof window !== 'undefined') { window.awdRefreshSafe = awdRefreshSafe; window.addEventListener('beforeunload', function(e) { if (awdShipPending()) { e.preventDefault(); e.returnValue = 'The Shipment Builder is still saving your last change.'; return e.returnValue; } }); }
 function awdBldSaveState(t, bad) { const el = ge('awd-bld-savestate'); if (el) { el.textContent = t; if (el.style) el.style.color = bad ? '#DC2626' : 'var(--gray-500)'; } }
 async function loadShipmentFromSheet() {
   try {
@@ -4568,7 +4626,7 @@ async function loadShipmentFromSheet() {
       const keep = {}; Object.keys(P.items[b]).forEach(function(sku) { const it = P.items[b][sku]; keep[sku] = { row: findRow(sku) || awdBldStubRow(sku), qty: it.qty, addedAt: it.addedAt }; loaded++; });
       S.builders[b] = keep; if (P.meta[b]) S.bMeta[b] = P.meta[b];
     }
-    S.shipVer = P.ver; S.shipLoaded = true; awdBldSaveState('✅ Saved list loaded (' + loaded + ' SKUs in ' + AWD_BUILDERS + ' builders)');
+    S.shipVer = P.ver; S.shipLoaded = true; awdShipSnap(); awdBldSaveState('✅ Saved list loaded (' + loaded + ' SKUs in ' + AWD_BUILDERS + ' builders)');
     S.shipment = S.builders[S.bActive];
     const nm = ge('ship-name'); if (nm && !nm.value) nm.value = (S.bMeta[S.bActive] || {}).name || '';
     awdBldTabs();

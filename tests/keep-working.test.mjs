@@ -15597,5 +15597,57 @@ console.log('\n🩹 Stock Out Pull List: an item already sent (✓ Submitted) ne
       && /2026-12-01 \| \(photo\) "for his account, the 'stock out shelving' keep have that in there/.test(rfP(fileURLToPath(new URL('../docs/LOCKED-DESIGNS.md', import.meta.url)), 'utf8')), mine);
 }
 
+// Owner (2026-12-01): "every time I change the Send Qty it will auto save, right? so even when I click Refresh it will not restart — I finished a lot
+// of it last night, but today I still have a lot of the QTY to change; and make the Send Qty our case pack: 25/box and Rec 24 → 25; go up if we have
+// enough inventory, or go down, and average it out".
+console.log('\n🛟 AWD Shipment Builder: a Send Qty change is never lost (another screen saved first → put back on top); Send Qty → whole boxes');
+{
+  const { readFileSync: rfS } = await import('node:fs');
+  const ah = rfS(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const cut = (a, b) => ah.slice(ah.indexOf(a), ah.indexOf(b, ah.indexOf(a)));
+  const src = cut('const S={fba:', '\n', 0) + '\n' + cut('const AWD_BUILDERS = 2;', '\n') + '\n' + cut('S.builders = { 1: S.shipment', '\n') + '\n'
+    + cut('// ── 📦 BUILDER 1 / BUILDER 2', '// ── SHIPMENT BUILDER PERSISTENCE ──') + cut('var _shipmentSaveTimer', '\n// ── LOAD AWD PLANNER DB');
+  // the saved list: this screen loads it (version v1) …
+  let sheet = [['sku', 'qty', 'added'], ['24-4-5=5X', '24', ''], ['30-3-4=10X', '50', ''], ['#V', '', 'v1']];
+  const els = {}; let pend = null;
+  const run = new Function('ge', 'wFetch', 'findRow', 'updateBadges', 'renderBuilder', 'renderRecs', 'awd_planner_toast', 'awdAct', 'setTimeout', 'clearTimeout',
+    src + '; return { S, save: saveShipmentToSheet, load: loadShipmentFromSheet, chain: () => _shipSaveChain, pending: awdShipPending };')(
+    id => els[id] || (els[id] = { innerHTML: '', value: '', textContent: '', style: {} }),
+    async (u, o) => { if (o && o.method === 'PUT') { sheet = JSON.parse(o.body).values; return { ok: true, json: async () => ({ ok: true }) }; } return { json: async () => ({ values: sheet }) }; },
+    sku => ({ sku }), () => {}, () => {}, () => {}, () => {}, () => {}, f => { pend = f; return 1; }, () => { pend = null; });
+  const flush = async () => { const f = pend; pend = null; if (f) await f(); await run.chain(); };
+  await run.load(); const S = run.S;
+  // … another screen (a phone) saves in the meantime: adds 8-8-8=25 and changes 30-3-4=10X to 60
+  sheet = [['sku', 'qty', 'added'], ['24-4-5=5X', '24', ''], ['30-3-4=10X', '60', ''], ['8-8-8=25', '4', ''], ['#V', '', 'v2']];
+  // … then this screen changes 24-4-5=5X 24 → 25 and removes nothing
+  S.shipment['24-4-5=5X'].qty = 25; run.save(); check('…a change waits ~1 s to be saved (Refresh / closing the page now waits for it or asks first)', run.pending() === true && /onclick="window\.awdRefreshSafe \? awdRefreshSafe\(\)/.test(ah) && /addEventListener\('beforeunload'/.test(ah), null);
+  await flush();
+  const rows = Object.fromEntries(sheet.filter(r => !/^#|^sku$/.test(r[0])).map(r => [r[0], +r[1]]));
+  check('the other screen saved first (v2) → this screen loads the newest list AND puts its own change back on top, then saves: 24-4-5=5X 25 (mine), 30-3-4=10X 60 + 8-8-8=25 ×4 (the other screen\'s) — nothing lost (was: "redo your last change")',
+    rows['24-4-5=5X'] === 25 && rows['30-3-4=10X'] === 60 && rows['8-8-8=25'] === 4 && Object.keys(rows).length === 3 && (sheet.find(r => r[0] === '#V') || [])[2] !== 'v2', rows);
+  // a reload shows it
+  const run2 = new Function('ge', 'wFetch', 'findRow', 'updateBadges', 'renderBuilder', 'renderRecs', 'awd_planner_toast', 'awdAct', 'setTimeout', 'clearTimeout',
+    src + '; return { S, load: loadShipmentFromSheet };')(id => els[id] || { innerHTML: '', value: '', style: {} }, async () => ({ json: async () => ({ values: sheet }) }), sku => ({ sku }), () => {}, () => {}, () => {}, () => {}, () => {}, f => 1, () => {});
+  await run2.load();
+  check('…after 🔄 Refresh (a new load) the 25 is still there', run2.S.builders[1]['24-4-5=5X'].qty === 25, run2.S.builders[1]);
+  // whole boxes
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const mk = (shelf, other, keepDaily) => {
+    const S2 = { shipment: { '24-4-5=5X': { qty: 24 } }, cpackMap: { '24-4-5=5X': { unitsPerBox: 25 }, '24-4-5=10': { unitsPerBox: 10 } } };
+    if (other) S2.shipment['24-4-5=10'] = { qty: other };
+    const AWDSS = { loaded: true, rows: { '24-4-5=5X': { fam: '24-4-5', pack: 5, known: true }, '24-4-5=10': { fam: '24-4-5', pack: 10, known: true } }, fams: { '24-4-5': { shelfPcs: shelf, otherDailyPcs: keepDaily || 0, known: true } } };
+    return new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', [grab('awdFamUse'), grab('awdMaxQty'), grab('awdSnapQty'), (ah.match(/function bldPcs\(sku,qty\)\{[\s\S]*?return\{exp,pk,pcs:exp\*pk\};\}/) || [''])[0]].join('\n') + '\nreturn { awdSnapQty, S };')(
+      S2, AWDSS, () => ({ keepDays: 30 }), () => [], k => +String(k).split('=').pop().match(/\d+/)[0]);
+  };
+  check('Rec 24, 25 a box (=5X, 5 pcs a unit), 5,400 pcs on the shelf → Send Qty 25 (up: 125 pcs fits)', mk(5400).awdSnapQty('24-4-5=5X', 24) === 25, null);
+  check('…49 → 50, 26 → 50 (up when it fits); 50 stays 50; no case pack → unchanged', mk(5400).awdSnapQty('24-4-5=5X', 49) === 50 && mk(5400).awdSnapQty('24-4-5=5X', 26) === 50 && mk(5400).awdSnapQty('24-4-5=5X', 50) === 50 && mk(5400).awdSnapQty('24-4-5=X', 24) === 24, null);
+  // not enough to go up: shelf 1,000 pcs; =10 ×80 = 800 pcs already → 200 left = 40 units of =5X → 26 up = 50 units = 250 pcs ✗ → down to 25 (125 pcs) ✓
+  check('…not enough to go up (shelf 1,000, =10 ×80 already = 800 pcs → 200 pcs left): 26 → down to 25 (125 pcs), never more than the shelf', mk(1000, 80).awdSnapQty('24-4-5=5X', 26) === 25, mk(1000, 80).awdSnapQty('24-4-5=5X', 26));
+  check('…up also keeps what we keep for other channels (shelf 1,000, 10 pcs a day × 30 = 300 kept → 700): =10 ×50 (500) + 26 → 50 units (250) = 750 > 700 → down to 25', mk(1000, 50, 10).awdSnapQty('24-4-5=5X', 26) === 25, null);
+  check('…not even one box fits → left as typed (the row shows ⛔ + ↓ Lower to; never silently set to 0)', mk(100, 0).awdSnapQty('24-4-5=5X', 24) === 24, mk(100, 0).awdSnapQty('24-4-5=5X', 24));
+  check('…every row snaps once the case packs, stock and saved list are loaded, and again when you finish typing a Send Qty (Enter / leave the box); each change kept in 🕘 History "(📦 whole boxes)"',
+    /if\(typeof awdSnapAll==='function'\)awdSnapAll\(\);/.test(ah) && /onchange="bldQtyDone\('\$\{esc\(sku\)\}'\)"/.test(ah) && /\(d\.snap \? ' \(📦 whole boxes\)' : ''\)/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
