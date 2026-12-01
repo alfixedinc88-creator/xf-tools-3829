@@ -7480,10 +7480,13 @@ var ADD_TEMPLATE_SKU = null, TPL_TYPED = {};
 // (23-4-6 = 0.14 lb): 0.14 × 2 (=2X is 2 pieces) × 20 bags = 5.6 lb — and the box size too: under 5 lb 4×3×3, under 10 lb 6×6×3,
 // under 20 lb 7×6×5, under 25 lb 7×7×7, the rest 10×8×7". One piece's weight = Products column E for the part's base (what Item
 // Search shows); pieces in a bag = the number after "=". A box the person typed in this window is never overwritten.
-function tplPieceWeight(sku) { var p = (AWD_DB.products || []).find(function(x) { return x.sku === baseSKU_awd(sku); }); return p && p.weight > 0 ? p.weight : 0; }
+// 🔗 Owner (2026-12-01, "10-1/2F19 TEE — it's mapped, but typing 4 units per box, the box weight doesn't change"): a listing SKU mapped to its part #
+// (Reorder ✏️ / Listings → our SKU) reads the piece weight and the pieces a bag from THAT part # (its parent in Products), not from its own name.
+function tplPart(sku) { var o = (typeof AWDSS !== 'undefined' && AWDSS.rows) ? AWDSS.rows[String(sku || '').toUpperCase()] : null; return o && o.fam && o.known !== false ? o : null; }
+function tplPieceWeight(sku) { var o = tplPart(sku), key = o ? String(o.fam).toLowerCase() : baseSKU_awd(sku); var p = (AWD_DB.products || []).find(function(x) { return x.sku === key; }); return p && p.weight > 0 ? p.weight : 0; }
 function tplBoxFor(lb) { return lb < 5 ? [4, 3, 3] : lb < 10 ? [6, 6, 3] : lb < 20 ? [7, 6, 5] : lb < 25 ? [7, 7, 7] : [10, 8, 7]; }
 function tplCalc(sku, units) {
-  var pw = tplPieceWeight(sku), pk = awdPackOf(sku), u = parseFloat(units) || 0;
+  var o = tplPart(sku), pw = tplPieceWeight(sku), pk = (o && o.pack) || awdPackOf(sku), u = parseFloat(units) || 0;
   if (!(pw > 0) || !(u > 0)) return { pw: pw, pk: pk, units: u, lb: 0, box: null };
   var lb = Math.round(pw * pk * u * 100) / 100;
   return { pw: pw, pk: pk, units: u, lb: lb, box: tplBoxFor(lb) };
@@ -7492,9 +7495,11 @@ window.tplAutoFill = function() {
   var sku = ADD_TEMPLATE_SKU, c = tplCalc(sku, document.getElementById('add-template-units').value), hint = document.getElementById('add-template-auto');
   if (!sku) return;
   if (!(c.units > 0)) { hint.textContent = ''; return; }
-  if (!(c.pw > 0)) { hint.style.color = '#B45309'; hint.textContent = '⚠ No piece weight for ' + baseSKU_awd(sku).toUpperCase() + ' in Products (Item Search) — type the box weight'; return; }
+  var tp = tplPart(sku), via = tp && String(tp.part || '').toUpperCase() !== String(sku).toUpperCase() ? ' (' + sku + ' → ' + tp.part + ')' : '';
+  if (!(c.pw > 0)) { hint.style.color = '#B45309'; hint.textContent = '⚠ No piece weight for ' + (tp ? String(tp.fam).toUpperCase() : baseSKU_awd(sku).toUpperCase()) + via + ' in Products (Item Search) — type the box weight'
+    + (!tp && !/=/.test(sku) ? ' · or link this SKU to its part # (Reorder → 🔗 Listings → our SKU) and open this again' : ''); return; }
   hint.style.color = '#1A56DB';
-  hint.textContent = '⚖ ' + c.pw + ' lb a piece × ' + c.pk + ' pc' + (c.pk === 1 ? '' : 's') + ' a bag × ' + c.units + ' bags = ' + c.lb + ' lb → box ' + c.box.join('×') + ' (filled in — change it if needed)';
+  hint.textContent = (via ? '🔗' + via + ' · ' : '') + '⚖ ' + c.pw + ' lb a piece × ' + c.pk + ' pc' + (c.pk === 1 ? '' : 's') + ' a bag × ' + c.units + ' bags = ' + c.lb + ' lb → box ' + c.box.join('×') + ' (filled in — change it if needed)';
   if (!TPL_TYPED.weight) document.getElementById('add-template-weight').value = c.lb;
   ['length', 'width', 'height'].forEach(function(k, i) { if (!TPL_TYPED[k]) document.getElementById('add-template-' + k).value = c.box[i]; });
 };

@@ -8828,13 +8828,13 @@ console.log('\n⚖ AWD box template: units per box → box weight (piece weight 
   const ah = rfW(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
   const fnOf = n => { const i = ah.indexOf('function ' + n + '('); const j = ah.indexOf('\n}\n', i); return ah.slice(i, j + 2); };
   const lineOf = n => (ah.match(new RegExp('function ' + n + '\\([^)]*\\) \\{[^\\n]*\\}')) || [''])[0];
-  const lib = new Function('AWD_DB', fnOf('baseSKU_awd') + fnOf('awdPackOf') + lineOf('tplPieceWeight') + lineOf('tplBoxFor') + fnOf('tplCalc') + '\nreturn { tplCalc, tplBoxFor };')(
+  const lib = new Function('AWD_DB', fnOf('baseSKU_awd') + fnOf('awdPackOf') + lineOf('tplPart') + lineOf('tplPieceWeight') + lineOf('tplBoxFor') + fnOf('tplCalc') + '\nreturn { tplCalc, tplBoxFor };')(
     { products: [{ sku: '23-4-6', weight: 0.14 }, { sku: '9-9-9', weight: 0 }] });
   const c = lib.tplCalc('23-4-6=2X-', '20');
   check('23-4-6=2X- × 20 bags: 0.14 lb × 2 pcs × 20 = 5.6 lb → box 6×6×3', c.pw === 0.14 && c.pk === 2 && c.lb === 5.6 && c.box.join('x') === '6x6x3', c);
   check('box sizes: 4.99 lb → 4×3×3 · 5 → 6×6×3 · 19.9 → 7×6×5 · 24 → 7×7×7 · 25 / 40 → 10×8×7',
     [[4.99, '4x3x3'], [5, '6x6x3'], [9.99, '6x6x3'], [10, '7x6x5'], [19.9, '7x6x5'], [24, '7x7x7'], [25, '10x8x7'], [40, '10x8x7']].every(([w, b]) => lib.tplBoxFor(w).join('x') === b), null);
-  check('…no piece weight in Products → nothing made up (lb 0, no box) and the window says to type it', lib.tplCalc('9-9-9=10', '5').lb === 0 && lib.tplCalc('9-9-9=10', '5').box === null && /No piece weight for ' \+ baseSKU_awd\(sku\)\.toUpperCase\(\) \+ ' in Products/.test(ah), null);
+  check('…no piece weight in Products → nothing made up (lb 0, no box) and the window says to type it', lib.tplCalc('9-9-9=10', '5').lb === 0 && lib.tplCalc('9-9-9=10', '5').box === null && /No piece weight for ' \+ \(tp \? String\(tp\.fam\)\.toUpperCase\(\) : baseSKU_awd\(sku\)\.toUpperCase\(\)\) \+ via \+ ' in Products/.test(ah) /* owner 2026-12-01: a mapped SKU names its part # */, null);
   check('…the piece weight is read from Products column E (what Item Search shows); a box the person typed is never overwritten; the window\'s Save button has its colors (was white on white)',
     /weight: parseFloat\(String\(r\[4\]\|\|''\)\.trim\(\)\) \|\| 0/.test(ah) && /if \(!TPL_TYPED\.weight\)/.test(ah) && /oninput="TPL_TYPED\['weight'\]=1"/.test(ah) && /oninput="tplAutoFill\(\)"/.test(ah) && /#add-template-modal \{ --blue:#2563EB;--white:#fff;/.test(ah), null);
 }
@@ -15537,6 +15537,25 @@ console.log('\n🔗 AWD Shipment Builder: a listing SKU mapped to its part # (Re
     n === 1 && !S.cpackMap['77-1-2=25'] /* another bag size never borrows it */ && cp.unitsPerBox === 20 && cp.weightLb === 18 && cp.lengthIn === 16 && cp.from === '77-1-2=10X' && !S.cpackMap['77-1-2=10X'].from && /📐 from \$\{awdH\(cp\.from\)\} \(same part #\)/.test(ah) && /if\(typeof awdCpackFromPart==='function'\)awdCpackFromPart\(\);/.test(ah), cp);
   check('…30 units of 10-1/2F19 TEE (300 pcs of 500) fits; the not-linked SKU (999) is not read as "0 in stock" → no ⛔ block; its row says to map it in Reorder → ✏️; the mapped one shows "🔗 → 77-1-2=10 · parent 77-1-2 (✏️ mapped)"',
     F.awdShortFams().length === 0 && F.awdShortBlock('export') === false && /not linked to a part # in SKU Mgr — map it in Reorder → ✏️/.test(F.bldStockLine('10-3/4F19 ELL')) && /🔗 → 77-1-2=10 · parent 77-1-2 \(✏️ mapped\)/.test(F.bldStockLine('10-1/2F19 TEE')), F.bldStockLine('10-1/2F19 TEE'));
+}
+
+// Owner (2026-12-01): "10-1/2F19 TEE is already mapped, but in the Shipment Builder when I type 4 in Units per box, the box weight doesn't change".
+console.log('\n⚖ AWD case pack template: a listing SKU mapped to its part # gets the box weight from that part # (piece weight × pcs a bag × units)');
+{
+  const { readFileSync: rfT } = await import('node:fs');
+  const ah = rfT(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const fnOf = n => { const i = ah.indexOf('function ' + n + '('); const j = ah.indexOf('\n}\n', i); return ah.slice(i, j + 2); };
+  const lineOf = n => (ah.match(new RegExp('function ' + n + '\\([^)]*\\) \\{[^\\n]*\\}')) || [''])[0];
+  const mk = rows => new Function('AWD_DB', 'AWDSS', fnOf('baseSKU_awd') + fnOf('awdPackOf') + lineOf('tplPart') + lineOf('tplPieceWeight') + lineOf('tplBoxFor') + fnOf('tplCalc') + '\nreturn { tplCalc };')(
+    { products: [{ sku: '77-1-2', weight: 0.12 }] }, { rows });
+  const L = mk({ '10-1/2F19 TEE': { part: '77-1-2=10', fam: '77-1-2', pack: 10, known: true, mapped: true } });
+  const c = L.tplCalc('10-1/2F19 TEE', '4');
+  check('"10-1/2F19 TEE" (✏️ → 77-1-2=10), 4 units a box → 0.12 lb a piece (77-1-2 in Products) × 10 pcs × 4 = 4.8 lb → box 4×3×3, filled in (was: no weight found for "10-1/2F19 TEE")',
+    c.pw === 0.12 && c.pk === 10 && c.lb === 4.8 && c.box.join('x') === '4x3x3', c);
+  const n = mk({}).tplCalc('10-1/2F19 TEE', '4');
+  check('…not mapped (or stock not loaded yet) → nothing made up (0 lb, no box); the window says to type it or to link the SKU in Reorder → 🔗 Listings → our SKU',
+    n.lb === 0 && n.box === null && /or link this SKU to its part # \(Reorder → 🔗 Listings → our SKU\) and open this again/.test(ah), n);
+  check('…a part # SKU (77-1-2=10X, 2 a box) still reads its own parent as before: 0.12 × 10 × 2 = 2.4 lb', mk({}).tplCalc('77-1-2=10X', '2').lb === 2.4, mk({}).tplCalc('77-1-2=10X', '2'));
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
