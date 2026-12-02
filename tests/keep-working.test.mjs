@@ -15794,5 +15794,21 @@ console.log('\n🧮 AWD Shipment Builder: the orange "keep for other channels" p
   check('…every orange parent is tappable + "🔍 fix" (the same pop-up as the red ones); Builder 2 rows have a Send Qty box there', ah.includes("var E2 = encodeURIComponent(u.fam)") && ah.includes(">🔍 fix</button>: '") && ah.includes('awdShortPop(decodeURIComponent(\\\'\' + E2') && /oninput="awdShortQtyOther\(this\)"/.test(ah), null);
 }
 
+// Owner (2026-12-02): "I want it to have what the item name is too" (the not-enough / keep lists and the fix pop-up in the AWD Shipment Builder).
+console.log('\n🏷 AWD Shipment Builder: the item name next to each parent / SKU in the short lists and the fix pop-up');
+{
+  const { readFileSync: rfN } = await import('node:fs');
+  const ah = rfN(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const S = { shipment: { '23-4-2=2X': { qty: 150, row: { name: 'Amazon: 1/2 PEX tee 2 pack' } }, '9-9-9=5': { qty: 1, row: { name: 'Amazon listing 9' } } } };
+  const AWDSS = { rows: { '23-4-2=2X': { fam: '23-4-2', name: '1/2" PEX brass tee' }, '23-4-2=10X': { fam: '23-4-2' }, '9-9-9=5': { fam: '9-9-9' } } };
+  const F = new Function('S', 'AWDSS', 'findRow', grab('awdItemName') + '\n' + grab('awdFamName') + '\nreturn { awdItemName, awdFamName };')(S, AWDSS, () => null);
+  check('23-4-2=2X → SKU Mgr\'s name "1/2" PEX brass tee" (before the Amazon listing name); parent 23-4-2 → the same; 9-9-9=5 (no SKU Mgr name) → its listing name; an unknown SKU → ""',
+    F.awdItemName('23-4-2=2X') === '1/2" PEX brass tee' && F.awdFamName('23-4-2') === '1/2" PEX brass tee' && F.awdItemName('9-9-9=5') === 'Amazon listing 9' && F.awdFamName('9-9-9') === 'Amazon listing 9' && F.awdItemName('X-1') === '', null);
+  check('…shown in the pop-up title, under each SKU (both builders), and next to each parent in the red ⛔ and orange ⚠ lists',
+    (ah.match(/typeof awdFamName === 'function' && awdFamName\(u\.fam\) \?/g) || []).length === 2 && /typeof awdFamName === 'function' && awdFamName\(fam\) \? '<div class="awd-short-name"/.test(ah)
+      && /typeof awdItemName === 'function' && awdItemName\(k\) \?/.test(ah) && /typeof awdItemName === 'function' && awdItemName\(x\[0\]\) \?/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
