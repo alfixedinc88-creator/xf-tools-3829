@@ -15933,6 +15933,26 @@ console.log('\n✏️ Shipment Builder: edit the Amazon SKU of a row (saved for 
   sq.exec('DELETE FROM awd_sku_override; DELETE FROM awd_sku_override_log');
 }
 
+// Owner (2026-12-02): "some listings Amazon doesn't allow us to ship in any more — we need brand approval (the listing got hacked, the brand name
+// changed); a button to mark that ASIN as needs brand approval, so we don't keep facing the same issue (added in our app, then removed on Amazon)".
+console.log('\n🚫 AWD: mark an ASIN "needs brand approval" — flagged, asked before adding, left out of every export; ↩ approved now');
+{
+  const m1 = await post('/awd/brand-block', { code: 'B0B997WNKY', sku: '24-1-1=1', why: 'brand changed (hacked)' }), L1 = await get('/awd/brand-block');
+  const c1 = await post('/awd/brand-block', { code: 'B0B997WNKY', sku: '24-1-1=1', clear: true }), L2 = await get('/awd/brand-block');
+  const log = sq.prepare('SELECT code, action, by_user FROM awd_brand_block_log ORDER BY id').all().map(r => r.code + ':' + r.action + ':' + r.by_user);
+  check('marked on the server (who / why / when), ↩ approved = off the list; every mark / approve kept',
+    m1.ok && (L1.list || []).some(x => x.code === 'B0B997WNKY' && x.sku === '24-1-1=1' && /hacked/.test(x.why) && x.by === 'TS') && c1.ok && !(L2.list || []).length && log.join() === 'B0B997WNKY:marked:TS,B0B997WNKY:approved:TS', log);
+  const { readFileSync: rfB2 } = await import('node:fs');
+  const ah = rfB2(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { shipment: { '24-1-1=1': { qty: 10, row: { sku: '24-1-1=1', asin: 'B0B997WNKY' } } } }, AWD_BRAND = { B0B997WNKY: { code: 'B0B997WNKY', why: 'hacked', by: 'TS' } };
+  const F = new Function('S', 'AWD_BRAND', 'findRow', 'awdH', 'esc', [grab('awdBrandCode'), grab('awdBrandOf'), grab('awdBrandTag')].join('\n') + '\nreturn { awdBrandOf, awdBrandTag };')(S, AWD_BRAND, k => S.shipment[k] && S.shipment[k].row, v => String(v), v => String(v));
+  check('…by its ASIN: the row of 24-1-1=1 (B0B997WNKY) shows "🚫 NEEDS BRAND APPROVAL — not exported · ↩ Approved now"; the export leaves it out; + Add asks first; 🚫 button on Recommendations and the builder',
+    !!F.awdBrandOf('24-1-1=1') && /🚫 NEEDS BRAND APPROVAL — not exported/.test(F.awdBrandTag('24-1-1=1')) && /↩ Approved now/.test(F.awdBrandTag('24-1-1=1'))
+      && /items = items\.filter\(\(\[k\]\) => brandOut\.indexOf\(k\) < 0\);/.test(ah) && /needs BRAND APPROVAL \(/.test(ah) && /class="awd-brand-btn" onclick="awdBrandMark\(/.test(ah) && /class="awd-brand-mark"/.test(ah));
+  sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
+}
+
 // Owner (2026-12-02, screenshot of 🖨 Not printed?): "I want a Fix without print button right next to it — when we cancel the label in Veeqo our app
 // doesn't pick it up; we have the Fix button so we can clear it out instead of it staying there".
 console.log('\n🖨 Not printed?: ✓ Fix — no print on each label (cancelled in Veeqo → off the list, on record)');

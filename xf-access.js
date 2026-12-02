@@ -87,6 +87,7 @@ document.addEventListener('input', function (e) {
         { key: 'summary', label: 'Shipment Summary', sel: '.sum-card > .card:has(#sum-items)' },
         { key: 'export', label: 'Export (.txt / .xlsx)', sel: '.sum-card > .card:has(#ship-name)' },
         { key: 'uploadlink', label: '⬆ Open Amazon to upload the file (after Export)', sel: '#awd-upload-go' },
+        { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '.awd-brand-btn, .awd-brand-mark' },
         { key: 'prepfix', label: '🧰 Fix "Prep category is missing" on Amazon', sel: '#awd-prep-card' } ] },
       { key: 'settings', label: 'Settings', sel: '#tab-settings', parts: [
         { key: 'planner', label: 'Planner Settings', sel: '#page-settings > div > .card > :not(.card)' },
