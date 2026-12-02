@@ -15983,5 +15983,23 @@ console.log('\n🖨 Not printed?: ✓ Fix — no print on each label (cancelled 
   check('…every row has the button; in 🧩 Pages & Tabs', /class="ps-np-fix" onclick="event\.preventDefault\(\);event\.stopPropagation\(\);psNpFix\(' \+ l\.id \+ '\)"/.test(ph) && /key: 'npfix'[^\n]*sel: '\.ps-np-fix'/.test(xa), null);
 }
 
+// Owner (2026-12-02): "for Stock Out Big Company, Print PALLET labels — when we say how many, I want each pallet to print 4 labels"
+console.log('\n🖨 Stock Out Big Company → Print PALLET labels: 4 labels for every pallet');
+{
+  const { readFileSync: rfPL } = await import('node:fs');
+  const ih = rfPL(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('var INV_PALLET_COPIES'), ih.indexOf('window.invBoxCheckDay = function'));
+  let html = ''; const flash = [];
+  const doc = { createElementNS: () => ({ outerHTML: '<svg></svg>' }) };
+  const WIN = { open: () => ({ document: { write: h => { html += h; }, close() {} } }) };
+  // the page code calls window.open → give it our stub window; invPalletLabels lands on the same object
+  new Function('window', 'document', 'prompt', 'JsBarcode', 'invFlash', src)(WIN, doc, () => '1-3', () => {}, (m, k) => flash.push([m, k]));
+  WIN.invPalletLabels();
+  const nums = [...html.matchAll(/<div class="n">(\d+)<\/div>/g)].map(x => x[1]).join(',');
+  check('"1-3" → 12 labels: PALLET 1 ×4, then 2 ×4, then 3 ×4 (each its own 4 × 6 page with the PALLET-n barcode); the screen says "4 labels each = 12 labels"; the button and the question say 4 of each',
+    nums === '1,1,1,1,2,2,2,2,3,3,3,3' && (html.match(/PALLET-2<\/div>/g) || []).length === 4 && flash.some(f => /4 labels each = 12 labels/.test(f[0]))
+      && /Print PALLET labels \(PALLET 1, 2, 3… — 4 of each\)/.test(ih) && /labels print for each pallet/.test(src), { nums, flash });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
