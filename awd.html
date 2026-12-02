@@ -1535,9 +1535,12 @@ async function processData(skipSave){
     // 🛒 FBA_Live first, then any SKU only in FBA_Inventory (owner 2026-11-17: sold-out listings were missing) — each SKU once
     const source=S.live.length?S.live.concat(S.fba||[]):S.fba;
     const seen=new Set();
+    // 🏷 Owner (2026-12-02, Amazon: "MSKU not found — 24-1-1=1"): a SKU only in FBA_Inventory (not in FBA_Live) is an old / closed listing —
+    // marked notLive, so the export sends the live listing of the same item (24-1-1=1-) instead
+    const liveSet=new Set((S.live||[]).map(r=>skuOf(r).toUpperCase()).filter(Boolean));
     S.joined=source
       .filter(r=>{const s=skuOf(r);if(!s||seen.has(s))return false;seen.add(s);return true;})
-      .map(r=>buildRow(r,invMap,awdMap,resMap,fcTransMap,inbMap));
+      .map(r=>{const row=buildRow(r,invMap,awdMap,resMap,fcTransMap,inbMap);if(liveSet.size&&!liveSet.has(String(row.sku||'').trim().toUpperCase()))row.notLive=true;return row;});
     S.loaded=true;
     if (AWDSS.loaded) { awdApplyOwnSales(); awdApplyPlan(); }
     renderDashboard();renderInv();renderRecs();updateBadges();if(typeof renderFbaLow==='function')renderFbaLow();
@@ -5155,8 +5158,13 @@ window.bldCheckFixAll = function (dir) {
 // trailing "-" (never X: =10X is another listing); null = no Amazon listing with it in our inventory reports.
 function awdAmzSkuOf(sku) {
   const L = S.joined || [], k = String(sku || '').trim(), K = k.toUpperCase(), base = K.replace(/-+$/, '');
-  const ex = L.find(r => String(r.sku || '').trim() === k) || L.find(r => String(r.sku || '').trim().toUpperCase() === K); if (ex) return String(ex.sku).trim();
-  const near = L.filter(r => String(r.sku || '').trim().toUpperCase().replace(/-+$/, '') === base);
+  const ex = L.find(r => String(r.sku || '').trim() === k) || L.find(r => String(r.sku || '').trim().toUpperCase() === K);
+  const near = L.filter(r => r !== ex && String(r.sku || '').trim().toUpperCase().replace(/-+$/, '') === base), live = near.filter(r => !r.notLive);
+  // a live listing wins: the same SKU when it is live; else the one live listing that differs only by trailing "-" (owner 2026-12-02: 24-1-1=1
+  // is only in the old FBA inventory report — Amazon said "MSKU not found"; 24-1-1=1- is the live one)
+  if (ex && !ex.notLive) return String(ex.sku).trim();
+  if (live.length === 1) return String(live[0].sku).trim();
+  if (ex) return null; // only an old / closed listing → Amazon refuses it
   return near.length === 1 ? String(near[0].sku).trim() : null;
 }
 // Listings that look like it (the same with X / spaces) — to say "did you mean …"
@@ -5168,7 +5176,8 @@ function bldAmzSkuNote(sku) {
   if (a && a === String(sku).trim()) return '';
   if (a) return '<div class="bld-amz-sku" style="font-size:10px;color:#1D4ED8;font-weight:700">→ goes out as Amazon SKU <span style="font-family:monospace">' + awdH(a) + '</span></div>';
   const l = awdAmzSkuLike(sku);
-  return '<div class="bld-not-amz" style="font-size:11px;color:#fff;background:#B91C1C;border-radius:6px;padding:2px 7px;margin-top:3px;display:inline-block;font-weight:800">⚠ Not an Amazon SKU — Amazon will refuse the file' + (l.length ? ' · did you mean ' + l.map(awdH).join(' / ') + '?' : '') + '</div>';
+  const old = (S.joined || []).some(r => String(r.sku || '').trim().toUpperCase() === String(sku).trim().toUpperCase() && r.notLive);
+  return '<div class="bld-not-amz" style="font-size:11px;color:#fff;background:#B91C1C;border-radius:6px;padding:2px 7px;margin-top:3px;display:inline-block;font-weight:800">⚠ ' + (old ? 'Not a LIVE Amazon listing (only in the old FBA inventory report)' : 'Not an Amazon SKU') + ' — Amazon will refuse the file' + (l.length ? ' · did you mean ' + l.map(awdH).join(' / ') + '?' : '') + '</div>';
 }
 function exportShipment(format) {
   let items = Object.entries(S.shipment).filter(([,i]) => i.qty > 0);

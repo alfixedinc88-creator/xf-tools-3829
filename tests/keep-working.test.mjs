@@ -15874,5 +15874,20 @@ console.log('\n🏷 Shipment Builder export: the exact Amazon SKU (Merchant SKU)
     /return \[amzOf\[sku\] \|\| sku, exportQty,/.test(ah) && /notAmz\.push\(k\)/.test(ah) && /if \(confirm\(msg\)\) items = items\.filter\(\(\[k\]\) => amzOf\[k\]\);/.test(ah) && /\$\{sku\}\$\{typeof bldAmzSkuNote === 'function' \? bldAmzSkuNote\(sku\) : ''\}/.test(ah));
 }
 
+// Owner (2026-12-02, after the fix, photo: the row still "24-1-1=1" — "📐 from 24-1-1=1- (same part #)"): "already refreshed and even closed Chrome
+// and re-entered, still showing 24-1-1=1 without the -". 24-1-1=1 is only in FBA_Inventory (an old / closed listing, OOS); 24-1-1=1- is the live one.
+console.log('\n🏷 Export: a listing only in the old FBA inventory report (not live) goes out as the live listing of the same item');
+{
+  const { readFileSync: rfL } = await import('node:fs');
+  const ah = rfL(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { joined: [{ sku: '24-1-1=1', notLive: true }, { sku: '24-1-1=1-' }, { sku: '9-9-9=5', notLive: true }, { sku: '23-5-4=100-' }, { sku: '30-3-4=10' }] };
+  const F = new Function('S', 'awdH', [grab('awdAmzSkuOf'), grab('awdAmzSkuLike'), grab('bldAmzSkuNote')].join('\n') + '\nreturn { awdAmzSkuOf, bldAmzSkuNote };')(S, v => String(v));
+  check('24-1-1=1 (old, not live) → goes out as 24-1-1=1- (the live one) and the row says so; 9-9-9=5 only old, no live one → "⚠ Not a LIVE Amazon listing … Amazon will refuse the file"; live SKUs unchanged; the join marks notLive from FBA_Live',
+    F.awdAmzSkuOf('24-1-1=1') === '24-1-1=1-' && /goes out as Amazon SKU .*24-1-1=1-/.test(F.bldAmzSkuNote('24-1-1=1')) && F.awdAmzSkuOf('9-9-9=5') === null && /Not a LIVE Amazon listing/.test(F.bldAmzSkuNote('9-9-9=5'))
+      && F.awdAmzSkuOf('30-3-4=10') === '30-3-4=10' && F.awdAmzSkuOf('23-5-4=100') === '23-5-4=100-' && /if\(liveSet\.size&&!liveSet\.has\(String\(row\.sku\|\|''\)\.trim\(\)\.toUpperCase\(\)\)\)row\.notLive=true;/.test(ah),
+    [F.awdAmzSkuOf('24-1-1=1'), F.awdAmzSkuOf('9-9-9=5')]);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
