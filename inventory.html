@@ -705,7 +705,7 @@ window.invCredLogin = async function() {
     <!-- 📦 Owner (2026-10-27): every Amazon box checked → which pallet it is on (PALLET 1, 2, 3…), how many boxes a pallet has, by who / when -->
     <div id="inv-bc-pallets" style="margin-top:8px;font-size:12px"></div>
     <button type="button" id="inv-bc-done" class="inv-bc-done" onclick="invBcShipDone()" style="margin-top:6px;margin-right:6px;padding:6px 10px;border-radius:8px;border:1.5px solid var(--green);background:var(--bg);color:var(--green);font-weight:700;cursor:pointer;font-size:12px">✅ This shipment is finished — move it to History (Admin)</button>
-    <button type="button" id="inv-bc-plabels" onclick="invPalletLabels()" style="margin-top:6px;padding:6px 10px;border-radius:8px;border:1.5px solid #7c3aed;background:var(--bg);color:#7c3aed;font-weight:700;cursor:pointer;font-size:12px">🖨 Print PALLET labels (PALLET 1, 2, 3…)</button>
+    <button type="button" id="inv-bc-plabels" onclick="invPalletLabels()" style="margin-top:6px;padding:6px 10px;border-radius:8px;border:1.5px solid #7c3aed;background:var(--bg);color:#7c3aed;font-weight:700;cursor:pointer;font-size:12px">🖨 Print PALLET labels (PALLET 1, 2, 3… — 4 of each)</button>
     </details>
   </div>
   <!-- 📜 Owner (2026-11-05): "give me the history under the 'Stock out big company', I want to see all the detail like who, when, where, how
@@ -2857,18 +2857,20 @@ window.invCredLogin = async function() {
       invFlash('🖨 ' + (L.length - miss.length) + ' Amazon label' + (L.length - miss.length === 1 ? '' : 's') + ' sent to print' + (miss.length ? ' · ⚠ ' + miss.length + ' not saved on this device (' + miss.slice(0, 6).map(function(b) { return b.part + ' ' + b.seq; }).join(', ') + ') — print those on the office computer' : ''), miss.length ? 'warn' : 'success');
     });
   };
-  // 🖨 PALLET labels: big "PALLET 1" + its barcode, one per 4 × 6 label
+  // 🖨 PALLET labels: big "PALLET 1" + its barcode, one per 4 × 6 label — 4 of each pallet (owner 2026-12-02: one for every side)
+  var INV_PALLET_COPIES = 4;
   window.invPalletLabels = function() {
-    var a = prompt('Print PALLET labels — from which number to which? (e.g. 1-10)', '1-10'); if (!a) return;
+    var a = prompt('Print PALLET labels — from which number to which? (e.g. 1-10)\n' + INV_PALLET_COPIES + ' labels print for each pallet.', '1-10'); if (!a) return;
     var m = /^\s*(\d{1,3})\s*(?:-\s*(\d{1,3}))?\s*$/.exec(a); if (!m) { invFlash('Type like 1-10', 'error'); return; }
-    var from = parseInt(m[1], 10), to = m[2] ? parseInt(m[2], 10) : from; if (to < from || to - from > 99) { invFlash('Up to 100 labels at once', 'error'); return; }
+    var from = parseInt(m[1], 10), to = m[2] ? parseInt(m[2], 10) : from; if (to < from || to - from > 99) { invFlash('Up to 100 pallets at once', 'error'); return; }
     var go = function() { var svgs = [];
       for (var n = from; n <= to; n++) { var sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); try { JsBarcode(sv, 'PALLET-' + n, { format: 'CODE128', displayValue: false, height: 120, width: 4, margin: 0 }); } catch (e) {} svgs.push([n, sv.outerHTML]); }
       var w = window.open('', '_blank'); if (!w) { invFlash('Allow pop-ups to print', 'error'); return; }
       w.document.write('<!doctype html><html><head><title>PALLET labels</title><style>@page{size:4in 6in;margin:0}body{margin:0;font-family:Arial}.p{width:4in;height:6in;display:flex;flex-direction:column;align-items:center;justify-content:center;page-break-after:always}'
         + '.n{font-size:150px;font-weight:900;line-height:1}.t{font-size:48px;font-weight:900}svg{width:3.6in;height:1.3in;margin-top:.25in}</style></head><body>'
-        + svgs.map(function(x) { return '<div class="p"><div class="t">PALLET</div><div class="n">' + x[0] + '</div>' + x[1] + '<div style="font-size:18px;margin-top:6px">PALLET-' + x[0] + '</div></div>'; }).join('')
-        + '<script>window.onload=function(){setTimeout(function(){window.print();},300);};<\/script></body></html>'); w.document.close(); };
+        + svgs.map(function(x) { var one = '<div class="p"><div class="t">PALLET</div><div class="n">' + x[0] + '</div>' + x[1] + '<div style="font-size:18px;margin-top:6px">PALLET-' + x[0] + '</div></div>'; return new Array(INV_PALLET_COPIES + 1).join(one); }).join('') // PALLET 1 ×4, then PALLET 2 ×4…
+        + '<script>window.onload=function(){setTimeout(function(){window.print();},300);};<\/script></body></html>'); w.document.close();
+      invFlash('🖨 PALLET ' + from + (to > from ? '–' + to : '') + ' · ' + INV_PALLET_COPIES + ' labels each = ' + (svgs.length * INV_PALLET_COPIES) + ' labels', 'success'); };
     if (typeof JsBarcode !== 'undefined') go(); else if (typeof bdLoadLib === 'function') bdLoadLib(go); else invFlash('Could not load the barcode maker', 'error');
   };
   window.invBoxCheckDay = function() {
