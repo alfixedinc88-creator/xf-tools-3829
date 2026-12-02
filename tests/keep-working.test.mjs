@@ -15953,5 +15953,30 @@ console.log('\n🚫 AWD: mark an ASIN "needs brand approval" — flagged, asked 
   sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
 }
 
+// Owner (2026-12-02, screenshot of 🖨 Not printed?): "I want a Fix without print button right next to it — when we cancel the label in Veeqo our app
+// doesn't pick it up; we have the Fix button so we can clear it out instead of it staying there".
+console.log('\n🖨 Not printed?: ✓ Fix — no print on each label (cancelled in Veeqo → off the list, on record)');
+{
+  // the Worker: a checked label leaves the list, who / when / why kept
+  sq.exec("DELETE FROM label_print_queue WHERE order_number = 'NP-FIX-1'");
+  await call('/veeqo/autolabel/print-watch', { method: 'GET' });
+  const { readFileSync: rfF } = await import('node:fs');
+  const ph = rfF(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), xa = rfF(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('window.psNpFix = async function(id) {'), ph.indexOf('window.psNpAll = function(on) {'));
+  const calls = [], toasts = []; let renders = 0;
+  const win = { _psAlWatch: { missing: [{ id: 7, order_number: '22-15475-11078' }, { id: 8, order_number: '113-1502330' }] } };
+  const PSNP = { sel: { 7: true } };
+  const run = (ans, reply) => new Function('window', 'prompt', '_psAlFetch', 'PSNP', 'psNpRender', '_psToast', src + '; return window.psNpFix;')(win, () => ans, async (p, o) => { calls.push([p, o]); return reply; }, PSNP, () => renders++, (m, k) => toasts.push([m, k]));
+  await run(null, { ok: true })(7);
+  check('Cancel at the "why?" question → nothing sent, still on the list', calls.length === 0 && win._psAlWatch.missing.length === 2, null);
+  await run('label cancelled in Veeqo', { ok: false, error: 'no WiFi?' })(7);
+  check('…the server didn\'t take it → still on the list, "Not cleared" said', win._psAlWatch.missing.length === 2 && /Not cleared/.test(toasts[0][0]), toasts);
+  calls.length = 0; await run('label cancelled in Veeqo', { ok: true })(7);
+  check('…OK → POST print-watch { action: "checked", ids: [7], note: "label cancelled in Veeqo" } (the same ✓ checked as the 🩺 Printing check: off the list, who / when / why kept); gone from the list, its tick cleared, nothing printed',
+    calls.length === 1 && calls[0][0] === '/veeqo/autolabel/print-watch' && calls[0][1].method === 'POST' && calls[0][1].body.action === 'checked' && JSON.stringify(calls[0][1].body.ids) === '[7]' && calls[0][1].body.note === 'label cancelled in Veeqo'
+      && win._psAlWatch.missing.length === 1 && win._psAlWatch.missing[0].id === 8 && !PSNP.sel[7] && renders >= 1 && !/Reprint|_psAlWatchReprintIds/.test(src), calls);
+  check('…every row has the button; in 🧩 Pages & Tabs', /class="ps-np-fix" onclick="event\.preventDefault\(\);event\.stopPropagation\(\);psNpFix\(' \+ l\.id \+ '\)"/.test(ph) && /key: 'npfix'[^\n]*sel: '\.ps-np-fix'/.test(xa), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
