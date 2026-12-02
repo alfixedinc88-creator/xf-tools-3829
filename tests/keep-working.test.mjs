@@ -15950,6 +15950,11 @@ console.log('\n🚫 AWD: mark an ASIN "needs brand approval" — flagged, asked 
   check('…by its ASIN: the row of 24-1-1=1 (B0B997WNKY) shows "🚫 NEEDS BRAND APPROVAL — not exported · ↩ Approved now"; the export leaves it out; + Add asks first; 🚫 button on Recommendations and the builder',
     !!F.awdBrandOf('24-1-1=1') && /🚫 NEEDS BRAND APPROVAL — not exported/.test(F.awdBrandTag('24-1-1=1')) && /↩ Approved now/.test(F.awdBrandTag('24-1-1=1'))
       && /items = items\.filter\(\(\[k\]\) => brandOut\.indexOf\(k\) < 0\);/.test(ah) && /needs BRAND APPROVAL \(/.test(ah) && /class="awd-brand-btn" onclick="awdBrandMark\(/.test(ah) && /class="awd-brand-mark"/.test(ah));
+  // Owner (2026-12-02): "add the brand approve button on AWD shipment planner → Inventory also"
+  const inv = grab('renderInv'), ia = grab('invAddToBuilder'), xaB = rfB2(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('…on 📦 Inventory too: each row has the 🚫 button (or the red "NEEDS BRAND APPROVAL · ↩ Approved now" tag when marked); + Add asks first; marking re-draws Inventory; its own Pages & Tabs check mark',
+    /class="awd-brand-btn" onclick="awdBrandMark\(/.test(inv) && /awdBrandTag\(r\.sku,r\)/.test(inv) && /\$\{brandTag\}\$\{r\.sku\}/.test(inv) && /\$\{actionBtn\}\$\{brandBtn\}/.test(inv)
+      && /needs BRAND APPROVAL \(/.test(ia) && /confirm\(/.test(ia) && /renderInv\(\)/.test(grab('awdBrandMark')) && /sel: '#page-inventory \.awd-brand-btn'/.test(xaB));
   sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
 }
 
