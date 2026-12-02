@@ -15857,5 +15857,22 @@ console.log('\n✅ AWD Shipment Builder: "Builder N shipment done" → ✅ Done 
     F.awdOtherBuilders().length === 0 && S.builders[1]['23-4-2=2X'].qty === 100 && /key: 'blddone'[^\n]*sel: '\.awd-bld-done'/.test(xa) && /case 'builder_done':/.test(ah), F.awdOtherBuilders());
 }
 
+// Owner (2026-12-02, Amazon upload: "MSKU not found for one or more SKUs in the destination marketplace — 23-5-4=100, 24-1-1=1"): "we try to upload
+// our Shipment Builder .xlsx to AWD, that's what it shows — why?" The file must carry the EXACT Amazon SKU, and a SKU Amazon doesn't have is said first.
+console.log('\n🏷 Shipment Builder export: the exact Amazon SKU (Merchant SKU); a SKU Amazon has no listing for is caught before export');
+{
+  const { readFileSync: rfK } = await import('node:fs');
+  const ah = rfK(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { joined: [{ sku: '23-5-4=100-' }, { sku: '30-3-4=10X' }, { sku: '30-3-4=10' }, { sku: '24-1-1=1X' }] };
+  const F = new Function('S', 'awdH', [grab('awdAmzSkuOf'), grab('awdAmzSkuLike'), grab('bldAmzSkuNote')].join('\n') + '\nreturn { awdAmzSkuOf, awdAmzSkuLike, bldAmzSkuNote };')(S, v => String(v));
+  check('"23-5-4=100" → goes out as the Amazon SKU "23-5-4=100-" (only a trailing "-" differs); "30-3-4=10X" stays itself (never mixed with =10); "24-1-1=1" has no Amazon listing → null + "did you mean 24-1-1=1X?"',
+    F.awdAmzSkuOf('23-5-4=100') === '23-5-4=100-' && F.awdAmzSkuOf('30-3-4=10X') === '30-3-4=10X' && F.awdAmzSkuOf('30-3-4=10') === '30-3-4=10' && F.awdAmzSkuOf('24-1-1=1') === null
+      && F.awdAmzSkuLike('24-1-1=1').join() === '24-1-1=1X' && /Not an Amazon SKU — Amazon will refuse the file · did you mean 24-1-1=1X\?/.test(F.bldAmzSkuNote('24-1-1=1')) && /goes out as Amazon SKU .*23-5-4=100-/.test(F.bldAmzSkuNote('23-5-4=100')) && F.bldAmzSkuNote('30-3-4=10X') === '',
+    [F.awdAmzSkuOf('23-5-4=100'), F.awdAmzSkuOf('24-1-1=1'), F.awdAmzSkuLike('24-1-1=1')]);
+  check('…the export writes amzOf[sku] as the Merchant SKU (AWD and FBA layouts), asks before exporting a SKU Amazon doesn\'t have (OK = without it · or anyway · or stop), and the row shows the warning',
+    /return \[amzOf\[sku\] \|\| sku, exportQty,/.test(ah) && /notAmz\.push\(k\)/.test(ah) && /if \(confirm\(msg\)\) items = items\.filter\(\(\[k\]\) => amzOf\[k\]\);/.test(ah) && /\$\{sku\}\$\{typeof bldAmzSkuNote === 'function' \? bldAmzSkuNote\(sku\) : ''\}/.test(ah));
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

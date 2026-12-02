@@ -2469,7 +2469,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();if(typeo
 
     const shortU = bldShortOf(sku); // ⛔ not enough on our shelves for this parent (owner 2026-12-01: a BIG warning)
     return`<tr${shortU ? ' class="bld-short-row" style="background:#FEE2E2;box-shadow:inset 5px 0 0 #DC2626"' : ''}>
-      <td class="sku">${shortU ? bldShortTag(shortU) : ''}${sku}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
+      <td class="sku">${shortU ? bldShortTag(shortU) : ''}${sku}${typeof bldAmzSkuNote === 'function' ? bldAmzSkuNote(sku) : ''}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
       <td class="bld-asin" style="font-family:monospace;font-size:12px;white-space:nowrap">${bldAsin(sku,item)?`<a href="https://www.amazon.com/dp/${encodeURIComponent(bldAsin(sku,item))}" target="_blank" rel="noopener" style="color:var(--blue,#2563eb)" title="Open on Amazon">${bldAsin(sku,item).replace(/[<>&"]/g,'')}</a>`:'<span style="color:var(--gray-400)">—</span>'}</td>
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
@@ -5149,10 +5149,43 @@ window.bldCheckFixAll = function (dir) {
 };
 
 // ── EXPORT SHIPMENT (.txt or .xlsx) ──
+// 🏷 Owner (2026-12-02, Amazon: "MSKU not found for one or more SKUs in the destination marketplace — 23-5-4=100, 24-1-1=1"): the file must carry
+// the EXACT Amazon SKU (Merchant SKU), not our part #. A builder row typed by hand (+ Add SKU) or saved before may hold "23-5-4=100" while the
+// Amazon listing is "23-5-4=100-". → the Amazon SKU of a builder row: the same SKU in our Amazon inventory, else one that differs only by
+// trailing "-" (never X: =10X is another listing); null = no Amazon listing with it in our inventory reports.
+function awdAmzSkuOf(sku) {
+  const L = S.joined || [], k = String(sku || '').trim(), K = k.toUpperCase(), base = K.replace(/-+$/, '');
+  const ex = L.find(r => String(r.sku || '').trim() === k) || L.find(r => String(r.sku || '').trim().toUpperCase() === K); if (ex) return String(ex.sku).trim();
+  const near = L.filter(r => String(r.sku || '').trim().toUpperCase().replace(/-+$/, '') === base);
+  return near.length === 1 ? String(near[0].sku).trim() : null;
+}
+// Listings that look like it (the same with X / spaces) — to say "did you mean …"
+function awdAmzSkuLike(sku) { const n = x => String(x || '').trim().toUpperCase().replace(/[\sX-]+$/i, ''), b = n(sku); return (S.joined || []).filter(r => n(r.sku) === b).map(r => String(r.sku).trim()).slice(0, 4); }
+// under the SKU in the builder: ⚠ not an Amazon SKU (Amazon would refuse the file), or → the Amazon SKU it goes out as
+function bldAmzSkuNote(sku) {
+  if (!(S.joined || []).length) return '';
+  const a = awdAmzSkuOf(sku);
+  if (a && a === String(sku).trim()) return '';
+  if (a) return '<div class="bld-amz-sku" style="font-size:10px;color:#1D4ED8;font-weight:700">→ goes out as Amazon SKU <span style="font-family:monospace">' + awdH(a) + '</span></div>';
+  const l = awdAmzSkuLike(sku);
+  return '<div class="bld-not-amz" style="font-size:11px;color:#fff;background:#B91C1C;border-radius:6px;padding:2px 7px;margin-top:3px;display:inline-block;font-weight:800">⚠ Not an Amazon SKU — Amazon will refuse the file' + (l.length ? ' · did you mean ' + l.map(awdH).join(' / ') + '?' : '') + '</div>';
+}
 function exportShipment(format) {
-  const items = Object.entries(S.shipment).filter(([,i]) => i.qty > 0);
+  let items = Object.entries(S.shipment).filter(([,i]) => i.qty > 0);
   if (!items.length) { awd_planner_toast('No units staged', 'error'); return; }
   if (typeof awdShortBlock === 'function' && awdShortBlock('export')) return; // ⛔ not enough inventory → not exported (owner 2026-11-30)
+  // 🏷 every row goes out under its Amazon SKU; a SKU Amazon doesn't have would make Amazon refuse the WHOLE file → said first
+  const amzOf = {}, notAmz = []; items.forEach(([k]) => { const a = typeof awdAmzSkuOf === 'function' ? awdAmzSkuOf(k) : k; if (a) amzOf[k] = a; else notAmz.push(k); });
+  if (notAmz.length && (S.joined || []).length) {
+    const msg = '⚠ Amazon has no listing with ' + (notAmz.length === 1 ? 'this SKU' : 'these SKUs') + ' (not in our Amazon inventory):\n\n'
+      + notAmz.map(k => { const l = awdAmzSkuLike(k); return '• ' + k + (l.length ? '   — did you mean ' + l.join(' / ') + '?' : ''); }).join('\n')
+      + '\n\nAmazon refuses the whole file for it ("MSKU not found"). Fix it in the builder: take it off and add the real Amazon SKU.'
+      + '\n\nOK = export WITHOUT ' + (notAmz.length === 1 ? 'it' : 'them') + '    Cancel = more choices';
+    if (typeof awdAct === 'function') awdAct('builder_not_amz', { skus: notAmz.slice(0, 40) });
+    if (confirm(msg)) items = items.filter(([k]) => amzOf[k]);
+    else if (!confirm('Export ' + (notAmz.length === 1 ? 'it' : 'them') + ' anyway (a new listing our reports don\'t have yet)?\n\nOK = export everything    Cancel = don\'t export')) return;
+    if (!items.length) { awd_planner_toast('Nothing left to export', 'error'); return; }
+  }
 
   const cols = ['Merchant SKU','Quantity','Expiration date (MM/DD/YYYY)','Units per box ','Number of boxes','Box length (in)','Box width (in)','Box height (in)','Box weight (lb)','Palletized?','Boxes Per Pallet','Number of pallets\xa0'];
   const mandatory = ['Mandatory','','Optional','Mandatory','','','','','','','Mandatory if palletized',''];
@@ -5179,7 +5212,7 @@ function exportShipment(format) {
     const hasCP = cp && cp.unitsPerBox > 0;
     const boxes = hasCP ? Math.ceil(i.qty / cp.unitsPerBox) : '';
     const exportQty = hasCP ? boxes * cp.unitsPerBox : i.qty;
-    return [sku, exportQty, '', hasCP?cp.unitsPerBox:'', boxes,
+    return [amzOf[sku] || sku, exportQty, '', hasCP?cp.unitsPerBox:'', boxes, // 🏷 the exact Amazon SKU (owner 2026-12-02)
             hasCP?cp.lengthIn:'', hasCP?cp.widthIn:'', hasCP?cp.heightIn:'',
             hasCP?cp.weightLb:'', '','',''];
   });
