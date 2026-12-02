@@ -15746,7 +15746,10 @@ console.log('\n🏆 Put on Shelf: Top 3 (most boxes in any 60 minutes) + ⏱ eac
   for (let i = 0; i < 12; i++) ins.run(new Date(T0 + i * 4 * 60000).toISOString(), new Date(T0 + i * 4 * 60000 - 45000).toISOString(), 'PZ', 'B' + i, 'C1=1-1-1', 1, 'Put on shelf — 1-1-1=10 → C1=1-1-1');
   ins.run(new Date(T0 + 5 * 60000).toISOString(), null, 'PZ', 'BX', 'C9=9-9-9', 0, 'Put on shelf — wrong shelf'); // ❌ not a box put away
   for (let i = 0; i < 5; i++) ins.run(new Date(T0 + i * 10 * 60000 + 30000).toISOString(), null, 'QY', 'Q' + i, 'C2=1-1-1', 1, 'Put on shelf — x');
-  const nowT = Date.now() - 3 * 3600000;
+  // today's boxes must fall on TODAY in New York: "3 hours ago" was yesterday between midnight and 3 am NY (the check failed every night then)
+  const nyToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), nyOff = ((new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'shortOffset' }).formatToParts(new Date()).find(p => p.type === 'timeZoneName') || {}).value || 'GMT-5').match(/GMT([+-]\d+)/);
+  const nyMidnight = Date.parse(nyToday + 'T00:00:00' + (nyOff && +nyOff[1] >= 0 ? '+' : '-') + String(Math.abs(nyOff ? +nyOff[1] : -5)).padStart(2, '0') + ':00');
+  const nowT = Math.max(Date.now() - 3 * 3600000, nyMidnight + 60000);
   for (let i = 0; i < 7; i++) ins.run(new Date(nowT + i * 2 * 60000).toISOString(), new Date(nowT + i * 2 * 60000 - 40000).toISOString(), 'PZ', 'T' + i, 'C1=1-1-1', 1, 'Put on shelf — today');
   const top = await get('/ship/speed-top'), P = (top.putshelf && top.putshelf.top) || [], pz = P.find(x => x.who === 'PZ'), qy = P.find(x => x.who === 'QY');
   check('Top 3 board for Put on Shelf: PZ 12 boxes in 60 minutes (Nov 20, one every 4 min; today\'s 7 don\'t beat it), ⏱ 45 sec a box; QY 5; a ❌ wrong shelf never counts; PZ first',
@@ -15791,7 +15794,7 @@ console.log('\n🧮 AWD Shipment Builder: the orange "keep for other channels" p
   F.awdShortQtyOther(inp);
   check('…Builder 2\'s 23-4-2=10X changed in the pop-up 25 → 10: saved with Builder 2, kept in 🕘 History, its row says 100 pcs, and the math: 150×2 + 10×10 = 400 pcs → 3,000 left',
     S.builders[2]['23-4-2=10X'].qty === 10 && saves === 1 && logs[0][0] === '23-4-2=10X (Builder 2)' && pcsCell.textContent === '100' && /Shipping <b>400 pcs<\/b>/.test(els['awd-short-pop-sum'].innerHTML) && /<b>3,000 pcs left<\/b>/.test(els['awd-short-pop-sum'].innerHTML), els['awd-short-pop-sum'].innerHTML);
-  check('…every orange parent is tappable + "🔍 fix" (the same pop-up as the red ones); Builder 2 rows have a Send Qty box there', ah.includes("var E2 = encodeURIComponent(u.fam)") && ah.includes(">🔍 fix</button>: '") && ah.includes('awdShortPop(decodeURIComponent(\\\'\' + E2') && /oninput="awdShortQtyOther\(this\)"/.test(ah), null);
+  check('…every orange parent is tappable + "🔍 fix" (the same pop-up as the red ones); the other builder is one line "Builder 2 also takes N pcs" (owner 2026-12-02: Builder 1 shows only Builder 1)', ah.includes("var E2 = encodeURIComponent(u.fam)") && ah.includes(">🔍 fix</button>: '") && ah.includes('awdShortPop(decodeURIComponent(\\\'\' + E2') && ah.includes("' also takes <b>' + fn(others.reduce") && !ah.includes('oninput="awdShortQtyOther(this)"'), null);
 }
 
 // Owner (2026-12-02): "I want it to have what the item name is too" (the not-enough / keep lists and the fix pop-up in the AWD Shipment Builder).
@@ -15805,9 +15808,28 @@ console.log('\n🏷 AWD Shipment Builder: the item name next to each parent / SK
   const F = new Function('S', 'AWDSS', 'findRow', grab('awdItemName') + '\n' + grab('awdFamName') + '\nreturn { awdItemName, awdFamName };')(S, AWDSS, () => null);
   check('23-4-2=2X → SKU Mgr\'s name "1/2" PEX brass tee" (before the Amazon listing name); parent 23-4-2 → the same; 9-9-9=5 (no SKU Mgr name) → its listing name; an unknown SKU → ""',
     F.awdItemName('23-4-2=2X') === '1/2" PEX brass tee' && F.awdFamName('23-4-2') === '1/2" PEX brass tee' && F.awdItemName('9-9-9=5') === 'Amazon listing 9' && F.awdFamName('9-9-9') === 'Amazon listing 9' && F.awdItemName('X-1') === '', null);
-  check('…shown in the pop-up title, under each SKU (both builders), and next to each parent in the red ⛔ and orange ⚠ lists',
+  check('…shown in the pop-up title, under each SKU of this builder, and next to each parent in the red ⛔ and orange ⚠ lists',
     (ah.match(/typeof awdFamName === 'function' && awdFamName\(u\.fam\) \?/g) || []).length === 2 && /typeof awdFamName === 'function' && awdFamName\(fam\) \? '<div class="awd-short-name"/.test(ah)
-      && /typeof awdItemName === 'function' && awdItemName\(k\) \?/.test(ah) && /typeof awdItemName === 'function' && awdItemName\(x\[0\]\) \?/.test(ah), null);
+      && /typeof awdItemName === 'function' && awdItemName\(k\) \?/.test(ah), null);
+}
+
+// Owner (2026-12-02, screenshot: 201-3-12 "(Builder 2)" in the pop-up while in Builder 1): "I was in Builder 1, why is Builder 2 here? make sure Builder 1
+// is only showing Builder 1, not Builder 2".
+console.log('\n🧭 AWD Shipment Builder: each builder lists only its own short parents (both builders still counted in the pieces)');
+{
+  const { readFileSync: rfB } = await import('node:fs');
+  const ah = rfB(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const S = { shipment: { '23-4-2=2X': { qty: 1100 }, '28-2-2=1XX': { qty: 50 } }, cpackMap: {} }; // 23-4-2: 2,200 pcs > 3,400 − 1,324 kept = 2,076
+  const AWDSS = { loaded: true, rows: { '23-4-2=2X': { fam: '23-4-2', pack: 2 }, '28-2-2=1XX': { fam: '28-2-2', pack: 1 }, '201-3-12=1': { fam: '201-3-12', pack: 1 }, '26-4-8=5XX': { fam: '26-4-8', pack: 5 } },
+    fams: { '23-4-2': { shelfPcs: 3400, otherDailyPcs: 44.13 }, '28-2-2': { shelfPcs: 0 }, '201-3-12': { shelfPcs: 0 }, '26-4-8': { shelfPcs: 250, otherDailyPcs: 7.4 } } };
+  const other = [['201-3-12=1', { qty: 50 }, 2], ['26-4-8=5XX', { qty: 20 }, 2], ['28-2-2=1XX', { qty: 25 }, 2]];
+  const F = new Function('S', 'AWDSS', 'awdPlanCfg', 'awdOtherBuilders', 'awdPackOf', 'fn', 'awdH', [grab('awdFamUse'), grab('awdFamWarnHtml')].join('\n') + '\nreturn { awdFamWarnHtml };')(
+    S, AWDSS, () => ({ keepDays: 30 }), () => other, k => +String(k).split('=').pop().match(/\d+/)[0], n => Number(n).toLocaleString('en-US'), v => String(v));
+  const h = F.awdFamWarnHtml();
+  check('Builder 1 (23-4-2 ×1,100 = 2,200 pcs, 28-2-2 ×50) → its lists name 28-2-2 (⛔, 75 pcs with Builder 2\'s 25) and 23-4-2 (⚠); NOT 201-3-12 or 26-4-8 (only in Builder 2)',
+    /28-2-2/.test(h) && /23-4-2/.test(h) && !/201-3-12/.test(h) && !/26-4-8/.test(h) && /shipping <b>75 pcs<\/b>/.test(h), h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 400));
+  check('…the fix pop-up has no Builder 2 rows: one grey line "Builder 2 also takes N pcs of this (counted in the math above)"', ah.includes("' also takes <b>' + fn(others.reduce((a, x) => a + bldPcs(x[0], x[1].qty).pcs, 0)) + ' pcs</b> of this (counted in the math above"), null);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
