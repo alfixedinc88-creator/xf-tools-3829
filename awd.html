@@ -5171,6 +5171,10 @@ function awdAmzSkuOf(sku) {
 function awdAmzSkuLike(sku) { const n = x => String(x || '').trim().toUpperCase().replace(/[\sX-]+$/i, ''), b = n(sku); return (S.joined || []).filter(r => n(r.sku) === b).map(r => String(r.sku).trim()).slice(0, 4); }
 // under the SKU in the builder: ⚠ not an Amazon SKU (Amazon would refuse the file), or → the Amazon SKU it goes out as
 function bldAmzSkuNote(sku) {
+  const c = typeof AWD_AMZ_CHK !== 'undefined' ? AWD_AMZ_CHK[String(sku).toUpperCase()] : null; // Amazon's own answer (after an export)
+  if (c && c.exists) return '';
+  if (c && c.use) return '<div class="bld-amz-sku" style="font-size:10px;color:#1D4ED8;font-weight:700">→ goes out as Amazon SKU <span style="font-family:monospace">' + awdH(c.use) + '</span> (Amazon has it)</div>';
+  if (c) return '<div class="bld-not-amz" style="font-size:11px;color:#fff;background:#B91C1C;border-radius:6px;padding:2px 7px;margin-top:3px;display:inline-block;font-weight:800">⚠ Amazon has no listing with this SKU (or with -, --) — Amazon will refuse the file</div>';
   if (!(S.joined || []).length) return '';
   const a = awdAmzSkuOf(sku);
   if (a && a === String(sku).trim()) return '';
@@ -5179,12 +5183,31 @@ function bldAmzSkuNote(sku) {
   const old = (S.joined || []).some(r => String(r.sku || '').trim().toUpperCase() === String(sku).trim().toUpperCase() && r.notLive);
   return '<div class="bld-not-amz" style="font-size:11px;color:#fff;background:#B91C1C;border-radius:6px;padding:2px 7px;margin-top:3px;display:inline-block;font-weight:800">⚠ ' + (old ? 'Not a LIVE Amazon listing (only in the old FBA inventory report)' : 'Not an Amazon SKU') + ' — Amazon will refuse the file' + (l.length ? ' · did you mean ' + l.map(awdH).join(' / ') + '?' : '') + '</div>';
 }
+// 🏷 Owner (2026-12-02, the same Amazon error after the report-based fix): ask AMAZON which SKUs it really has (/awd/amz-sku-check, SP-API) →
+// { sku: { exists, use } }, kept for the builder notes; null = Amazon not reachable (then our reports decide, as before)
+const AWD_AMZ_CHK = {};
+async function awdAmzCheckSkus(skus) {
+  try {
+    const r = await wFetch(W + '/awd/amz-sku-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ skus }) });
+    const d = await r.json(); if (!d || !d.ok) return null;
+    (d.results || []).forEach(x => { if (x.exists != null) AWD_AMZ_CHK[String(x.sku).toUpperCase()] = x; }); return AWD_AMZ_CHK;
+  } catch (e) { return null; }
+}
 function exportShipment(format) {
   let items = Object.entries(S.shipment).filter(([,i]) => i.qty > 0);
   if (!items.length) { awd_planner_toast('No units staged', 'error'); return; }
   if (typeof awdShortBlock === 'function' && awdShortBlock('export')) return; // ⛔ not enough inventory → not exported (owner 2026-11-30)
-  // 🏷 every row goes out under its Amazon SKU; a SKU Amazon doesn't have would make Amazon refuse the WHOLE file → said first
-  const amzOf = {}, notAmz = []; items.forEach(([k]) => { const a = typeof awdAmzSkuOf === 'function' ? awdAmzSkuOf(k) : k; if (a) amzOf[k] = a; else notAmz.push(k); });
+  // 🏷 every row goes out under the SKU AMAZON has (asked first); a SKU Amazon doesn't have would make Amazon refuse the WHOLE file → said first
+  if (typeof awdAmzCheckSkus === 'function' && !exportShipment._asked) { // ask Amazon first, then export with its answer
+    awd_planner_toast('🔍 Checking ' + items.length + ' SKUs with Amazon…', 'info');
+    awdAmzCheckSkus(items.map(([k]) => k)).then(() => { exportShipment._asked = true; try { exportShipment(format); } finally { exportShipment._asked = false; } });
+    return;
+  }
+  const amzOf = {}, notAmz = [], fixed = [];
+  items.forEach(([k]) => { const c = typeof AWD_AMZ_CHK !== 'undefined' ? AWD_AMZ_CHK[String(k).toUpperCase()] : null;
+    const a = c ? (c.exists ? k : c.use) : (typeof awdAmzSkuOf === 'function' ? awdAmzSkuOf(k) : k);
+    if (a) { amzOf[k] = a; if (a !== k) fixed.push(k + ' → ' + a); } else notAmz.push(k); });
+  if (fixed.length) awd_planner_toast('🏷 Sent as Amazon has them: ' + fixed.slice(0, 6).join(' · ') + (fixed.length > 6 ? ' …' : ''), 'success');
   if (notAmz.length && (S.joined || []).length) {
     const msg = '⚠ Amazon has no listing with ' + (notAmz.length === 1 ? 'this SKU' : 'these SKUs') + ' (not in our Amazon inventory):\n\n'
       + notAmz.map(k => { const l = awdAmzSkuLike(k); return '• ' + k + (l.length ? '   — did you mean ' + l.join(' / ') + '?' : ''); }).join('\n')
