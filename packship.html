@@ -12502,12 +12502,26 @@ window.psNpRender = function() {
       + '<span style="font-family:var(--mono);font-weight:700">' + e(l.order_number) + '</span><span>' + e(l.channel || '') + '</span><span>' + e([l.carrier, l.service].filter(Boolean).join(' ')) + '</span>'
       + '<span style="font-family:var(--mono);color:var(--text3)">' + e(l.tracking || '') + '</span>'
       + '<span style="color:var(--text3)">printed ' + e(t(l.printedAt)) + (l.source ? ' · ' + e(l.source) : '') + (l.printedBy ? ' · ' + e(l.printedBy) : '') + '</span>'
-      + (l.problem ? '<span style="color:var(--red);font-weight:700">❗ ship day over</span>' : '') + '</label>'; }).join('');
+      + (l.problem ? '<span style="color:var(--red);font-weight:700">❗ ship day over</span>' : '')
+      + '<button type="button" class="ps-np-fix" onclick="event.preventDefault();event.stopPropagation();psNpFix(' + l.id + ')" title="Not printing it: the label was cancelled in Veeqo / shipped another way — take it off this list (who / when / why kept)" style="margin-left:auto;padding:4px 10px;border-radius:7px;border:1.5px solid #15803D;background:#fff;color:#15803D;font-weight:800;font-size:12px;cursor:pointer">✓ Fix — no print</button></label>'; }).join('');
   psNpCount();
 };
 function psNpCount() { var ids = psNpRows().filter(function(l) { return PSNP.sel[l.id]; }), btn = document.getElementById('ps-np-print'), all = document.getElementById('ps-np-all');
   if (btn) { btn.textContent = '🖨 Print selected' + (ids.length ? ' (' + ids.length + ')' : ''); btn.disabled = !ids.length; }
   if (all) all.checked = ids.length > 0 && ids.length === psNpRows().length; }
+// ✓ Owner (2026-12-02): "I want a Fix without print button right next to it — when we cancel the label in Veeqo our app doesn't pick it up; a Fix
+// button so we can clear it out instead of it staying there". One label → ✓ checked (the same as the 🩺 Printing check's "I fixed it"): off this
+// list, nothing printed; who / when / why kept (label_watch_checked + the Auto Label log).
+window.psNpFix = async function(id) {
+  var l = ((window._psAlWatch && window._psAlWatch.missing) || []).find(function(x) { return x.id === id; }); if (!l) return;
+  var why = prompt('✓ Take ' + (l.order_number || 'this label') + ' off the "Not printed?" list without printing it?\n\nWhy (kept on record):', 'label cancelled in Veeqo');
+  if (why == null) return;
+  var d = await _psAlFetch('/veeqo/autolabel/print-watch', { method: 'POST', body: { action: 'checked', ids: [id], note: String(why || 'fixed — no print').slice(0, 200) } }).catch(function(e) { return { ok: false, error: e.message }; });
+  if (!d || d.ok === false) { _psToast('✗ Not cleared — ' + ((d && d.error) || 'try again'), 'err'); return; }
+  delete PSNP.sel[id];
+  if (window._psAlWatch && window._psAlWatch.missing) window._psAlWatch.missing = window._psAlWatch.missing.filter(function(x) { return x.id !== id; });
+  psNpRender(); _psToast('✓ ' + (l.order_number || 'Label') + ' cleared — not printed (on record)', '');
+};
 window.psNpAll = function(on) { psNpRows().forEach(function(l) { PSNP.sel[l.id] = on; }); psNpRender(); };
 window.psNpPrint = async function(btn) {
   var ids = psNpRows().filter(function(l) { return PSNP.sel[l.id]; }).map(function(l) { return l.id; });
