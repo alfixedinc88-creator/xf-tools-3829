@@ -15832,5 +15832,30 @@ console.log('\n🧭 AWD Shipment Builder: each builder lists only its own short 
   check('…the fix pop-up has no Builder 2 rows: one grey line "Builder 2 also takes N pcs of this (counted in the math above)"', ah.includes("' also takes <b>' + fn(others.reduce((a, x) => a + bldPcs(x[0], x[1].qty).pcs, 0)) + ' pcs</b> of this (counted in the math above"), null);
 }
 
+// Owner (2026-12-02): "it still counts Builder 2 — when Builder 2 is done with the shipment, all the items should already be picked and done, and whatever
+// got locked in the inventory, just release it if it never got picked up".
+console.log('\n✅ AWD Shipment Builder: "Builder N shipment done" → ✅ Done on the server (locks released), the builder emptied, no longer counted');
+{
+  const { readFileSync: rfD } = await import('node:fs');
+  const ah = rfD(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rfD(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, k = ah.indexOf('{', a); for (; k < ah.length; k++) { if (ah[k] === '{') d++; else if (ah[k] === '}' && !--d) break; } return ah.slice(a, k + 1); };
+  const S = { bActive: 2, builders: { 1: { '23-4-2=2X': { qty: 100 } }, 2: { '201-3-12=1': { qty: 50 }, '28-2-2=1XX': { qty: 25 } } }, bMeta: { 2: { name: 'FBA Dec 1', dest: 'FBA' } } }; S.shipment = S.builders[2];
+  const posts = [], acts = []; let saves = 0; const els = { 'ship-name': { value: 'FBA Dec 1' } };
+  const run = (ans, reply) => new Function('S', 'W', 'wFetch', 'confirm', 'awdAct', 'saveShipmentToSheet', 'awdBldTabs', 'updateBadges', 'renderRecs', 'renderBuilder', 'awd_planner_toast', 'ge', 'awdBldDefaultName', 'AWD_BUILDERS',
+    'async ' + grab('awdBldDone') + '\n' + grab('awdOtherBuilders') + '\nreturn { awdBldDone, awdOtherBuilders };')(S, 'W', async (u, o) => { posts.push([u, JSON.parse(o.body)]); return { json: async () => reply }; }, () => ans,
+      (a, d) => acts.push([a, d]), () => saves++, () => {}, () => {}, () => {}, () => {}, () => {}, id => els[id], b => 'AWD shipment ' + b, 2);
+  let F = run(false, { ok: true }); await F.awdBldDone();
+  check('Cancel → nothing sent, Builder 2 keeps its 2 SKUs', posts.length === 0 && Object.keys(S.builders[2]).length === 2, null);
+  F = run(true, { ok: false, error: 'Admin only — ask an admin to mark it ✅ Done' }); await F.awdBldDone();
+  check('…not Admin (the server says no) → nothing changed, Builder 2 still has its 2 SKUs', Object.keys(S.builders[2]).length === 2 && saves === 0, null);
+  posts.length = 0; F = run(true, { ok: true }); await F.awdBldDone();
+  check('…OK → "FBA Dec 1" sent as ✅ Done (the server then releases what it locked and nobody grabbed); Builder 2 empty + saved; its name cleared; kept in 🕘 History',
+    posts.length === 1 && /\/awd\/ship-send$/.test(posts[0][0]) && posts[0][1].done === 'FBA Dec 1' && /^bld-done-2-/.test(posts[0][1]._requestId) && !Object.keys(S.builders[2]).length && S.shipment === S.builders[2]
+      && saves === 1 && S.bMeta[2].name === '' && S.bMeta[2].dest === 'FBA' && els['ship-name'].value === '' && acts.some(a => a[0] === 'builder_done' && a[1].n === 2 && a[1].shipment === 'FBA Dec 1'), { posts, acts });
+  S.bActive = 1; S.shipment = S.builders[1];
+  check('…back in Builder 1: Builder 2 adds nothing to the shared-shelf count any more; Builder 1 untouched; the button is in 🧩 Pages & Tabs',
+    F.awdOtherBuilders().length === 0 && S.builders[1]['23-4-2=2X'].qty === 100 && /key: 'blddone'[^\n]*sel: '\.awd-bld-done'/.test(xa) && /case 'builder_done':/.test(ah), F.awdOtherBuilders());
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

@@ -69,6 +69,7 @@ document.addEventListener('input', function (e) {
         { key: 'bldrebuild', label: '♻ Bring back from the record', sel: '#awd-bld-rebuild' },
         { key: 'bldcheck', label: '✔ Check quantities (case pack)', sel: '#bld-check-btn, #bld-check-out' },
         { key: 'bldeven', label: '⬆ Whole boxes (Send Qty up to the case pack when the parent has enough)', sel: '#bld-even-btn' },
+        { key: 'blddone', label: '✅ Builder N shipment done (mark ✅ Done, release its locks, empty the builder)', sel: '.awd-bld-done' },
         { key: 'bldsnaps', label: '🕘 Saved versions', sel: '#awd-bld-snaps-btn, #awd-bld-snaps' },
         { key: 'clearall', label: 'Clear All', sel: '#page-builder button[onclick="clearBuilder()"]' },
         { key: 'sendso', label: '📤 Send this shipment to Stock Out Big Company', sel: '#awd-send-so' },

@@ -3039,6 +3039,7 @@ function awdActTxt(r) {
     case 'builder_add': return '➕ Added <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + (d.capped ? ', Rec ' + h(d.rec) + ' ⛔ lowered to what the shelf has' : d.rec != null ? ', Rec ' + h(d.rec) + ' ⬆ whole boxes' : '') + ')' + (d.manual ? ' by hand' : '');
     case 'builder_remove': return '✕ Removed <b>' + h(d.sku) + '</b> (qty ' + h(d.qty) + ')';
     case 'builder_qty': return '✏️ Qty of <b>' + h(d.sku) + '</b>: ' + h(d.from) + ' → <b>' + h(d.to) + '</b>' + (d.even ? ' (⬆ whole boxes)' : '') + (d.lowered ? ' (↓ lowered to what the shelf has)' : '') + (d.snap ? ' (📦 whole boxes)' : '') + (d.merged ? ' (put back on the newest list)' : '');
+    case 'builder_done': return '✅ Builder ' + h(d.builder) + ' shipment <b>' + h(d.shipment) + '</b> done — ' + h(d.n) + ' SKUs moved off the builder, its locks released';
     case 'builder_blocked': return '⛔ ' + (d.what === 'send' ? 'Send' : 'Export') + ' refused — not enough inventory: ' + h((d.fams || []).join(', '));
     case 'builder_clear': return '🧹 Cleared the builder (' + h(d.n) + ' SKUs: ' + L(d.skus) + ')';
     case 'builder_add_all': return '➕ Added all shown: ' + h(d.n) + ' SKUs (' + L(d.skus) + ')';
@@ -4575,9 +4576,28 @@ function awdBldTabs() {
   const m = S.bMeta[S.bActive] || {};
   html += '<span style="font-size:12px;color:var(--gray-500)">Builder ' + S.bActive + ' ships to:</span><select class="cfg-inp awd-bld-dest" style="width:auto;padding:4px 8px" onchange="awdBldDest(this.value)">'
     + '<option value="AWD"' + (m.dest !== 'FBA' ? ' selected' : '') + '>🏭 AWD</option><option value="FBA"' + (m.dest === 'FBA' ? ' selected' : '') + '>🚚 FBA direct</option></select>'
+    + (Object.keys(S.builders[S.bActive] || {}).length ? '<button type="button" class="btn btn-sm awd-bld-done" onclick="awdBldDone()" style="background:#15803D;color:#fff;border:none;font-weight:700" title="This shipment is shipped: mark it ✅ Done (what it locked and was never grabbed is released), empty this builder so it stops counting, keep the list in 🗂 Saved versions / 🕘 History">✅ Builder ' + S.bActive + ' shipment done</button>' : '')
     + '<span style="font-size:11px;color:var(--gray-500)">Recommendations "+ Add" goes into the builder on screen. Each builder exports / sends on its own — give each its own Shipment Name.</span>';
   box.innerHTML = html;
   const ef = ge('awd-exp-fmt'); if (ef) ef.textContent = m.dest === 'FBA' ? '🚚 Amazon FBA (Send to Amazon) upload format — straight to FBA' : 'Amazon AWD shipment upload format';
+}
+// ✅ Owner (2026-12-02): "it still counts Builder 2 — when Builder 2 is done with the shipment, all the items should already be picked and done, and
+// whatever got locked in the inventory, just release it if it never got picked up". One tap on the builder of that shipment:
+//   1. the shipment (its Shipment Name, the name it was sent to Stock Out Big Company with) → ✅ Done on the server: every spot it locked and nobody
+//      grabbed is released (the same ✅ Done as 🔍 Box check; Admin / Owner — the server checks);
+//   2. this builder is emptied → it no longer counts against the shelf in the other builder; the list stays in 🗂 Saved versions + 🕘 History;
+//   3. its Shipment Name is cleared for the next shipment (ships-to stays).
+async function awdBldDone() {
+  const b = S.bActive, L = S.builders[b] || {}, skus = Object.keys(L); if (!skus.length) return;
+  const name = (S.bMeta[b] || {}).name || awdBldDefaultName(b);
+  if (!confirm('✅ Builder ' + b + ' — "' + name + '" is shipped?\n\n• Marks "' + name + '" ✅ Done: what it locked in the inventory and was never grabbed is released\n• Empties Builder ' + b + ' (' + skus.length + ' SKUs) so it stops counting — the list stays in 🗂 Saved versions / 🕘 History\n\nOK = done · Cancel = keep it')) return;
+  let d; try { d = await (await wFetch(W + '/awd/ship-send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done: name, _requestId: 'bld-done-' + b + '-' + Date.now().toString(36) }) })).json(); } catch (e) { d = { ok: false, error: 'no WiFi?' }; }
+  if (!d || !d.ok) { awd_planner_toast('⚠ Not done — ' + ((d && d.error) || 'try again') + ' (nothing changed)', 'error'); return; }
+  if (typeof awdAct === 'function') awdAct('builder_done', { builder: b, shipment: name, n: skus.length, skus: skus.slice(0, 60) });
+  S.builders[b] = {}; if (b === S.bActive) S.shipment = S.builders[b];
+  S.bMeta[b] = Object.assign({}, S.bMeta[b], { name: '' }); const nm = ge('ship-name'); if (nm) nm.value = '';
+  saveShipmentToSheet(); awdBldTabs(); updateBadges(); renderRecs(); renderBuilder();
+  awd_planner_toast('✅ "' + name + '" done — what it locked is released; Builder ' + b + ' is empty for the next shipment', 'success');
 }
 function awdBldSwitch(b) {
   if (b === S.bActive || b < 1 || b > AWD_BUILDERS) return;
