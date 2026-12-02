@@ -15912,7 +15912,25 @@ console.log('\n🏷 Export asks Amazon which SKUs it has: 24-1-1=1 → 24-1-1=1-
   const { readFileSync: rfQ } = await import('node:fs');
   const ah = rfQ(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
   check('…the export asks Amazon first and uses its answer (Amazon not reachable → our reports, as before); the rows show Amazon\'s answer',
-    /awdAmzCheckSkus\(items\.map\(\(\[k\]\) => k\)\)\.then\(\(\) => \{ exportShipment\._asked = true; try \{ exportShipment\(format\); \}/.test(ah) && /const a = c \? \(c\.exists \? k : c\.use\) : \(typeof awdAmzSkuOf === 'function' \? awdAmzSkuOf\(k\) : k\);/.test(ah) && /\(Amazon has it\)/.test(ah));
+    /awdAmzCheckSkus\(items\.map\(\(\[k\]\) => k\)\)/.test(ah) && /\.then\(\(\) => \{ exportShipment\._asked = true; try \{ exportShipment\(format\); \}/.test(ah) && /c \? \(c\.exists \? k : c\.use\) : \(typeof awdAmzSkuOf === 'function' \? awdAmzSkuOf\(k\) : k\);/.test(ah) /* 2026-12-02: a ✏️ typed Amazon SKU comes before it */ && /\(Amazon has it\)/.test(ah));
+}
+
+// Owner (2026-12-02): "Amazon both have '-' after it, but ours don't — in the Shipment Builder let me edit our SKU there, search for the ASIN to find
+// which SKU they use, and keep the one we edited as what we use in the future".
+console.log('\n✏️ Shipment Builder: edit the Amazon SKU of a row (saved for every export) + 🔎 find it by ASIN on Amazon');
+{
+  const s0 = await post('/awd/sku-override', { sku: '24-1-1=1', amzSku: '24-1-1=1-' }), s1 = await post('/awd/sku-override', { sku: '23-5-4=100', amzSku: '23-5-4=100-' });
+  const L1 = await get('/awd/sku-override'), m = k => (L1.list || []).find(x => x.sku === k) || {};
+  const c = await post('/awd/sku-override', { sku: '23-5-4=100', amzSku: '' }), L2 = await get('/awd/sku-override');
+  const log = sq.prepare("SELECT sku, before, after FROM awd_sku_override_log ORDER BY id").all().map(r => r.sku + ':' + r.before + '→' + r.after);
+  check('saved on the server: 24-1-1=1 → 24-1-1=1-, 23-5-4=100 → 23-5-4=100- (who / when); cleared = itself again; every change kept (before → after)',
+    s0.ok && s1.ok && m('24-1-1=1').amzSku === '24-1-1=1-' && m('24-1-1=1').by === 'TS' && m('23-5-4=100').amzSku === '23-5-4=100-' && c.ok && !(L2.list || []).some(x => x.sku === '23-5-4=100')
+      && log.join(' | ') === '24-1-1=1:→24-1-1=1- | 23-5-4=100:→23-5-4=100- | 23-5-4=100:23-5-4=100-→', log);
+  const { readFileSync: rfO } = await import('node:fs');
+  const ah = rfO(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('…the export puts the typed Amazon SKU first (before Amazon\'s check and our reports); each row: "✏️ Amazon SKU" + "🔎 <ASIN> on Amazon ↗" (Seller Central search); the row says "→ goes out as … (✏️ who)"',
+    /const a = o \? o\.amzSku : c \?/.test(ah) && /function bldSkuTools\(sku, row\)/.test(ah) && /myinventory\/inventory\?fulfilledBy=all&page=1&pageSize=25&searchField=all&searchTerm=/.test(ah) && /bldSkuTools\(sku, r\)/.test(ah) && /\(✏️ ' \+ awdH\(o\.by/.test(ah));
+  sq.exec('DELETE FROM awd_sku_override; DELETE FROM awd_sku_override_log');
 }
 
 // Owner (2026-12-02, screenshot of 🖨 Not printed?): "I want a Fix without print button right next to it — when we cancel the label in Veeqo our app
