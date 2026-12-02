@@ -11537,7 +11537,8 @@ const _app = {
     if (url.pathname === '/todo' && (method === 'GET' || method === 'POST')) return await todoRoute(request, url, env, session); // ✅ main page To-Do list
     if (url.pathname === '/awd/box-pallet' && (method === 'GET' || method === 'POST')) return await awdBoxPallet(request, url, env, session);
     if (url.pathname === '/awd/activity' && (method === 'GET' || method === 'POST')) return await awdActivity(request, url, env, session); // 🕘 Shipment Builder history
-    if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env); // 🏷 which Merchant SKUs Amazon really has
+    if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env);
+    if (url.pathname === '/awd/sku-override' && (method === 'GET' || method === 'POST')) return await awdSkuOverride(request, env, session); // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
     if (url.pathname === '/awd/box-upc' && method === 'GET') return await awdBoxUpc(url, env); // 🏷 the outside box UPC written on the box labels
     if (url.pathname === '/inventory/amazon-barcode/live' && method === 'POST') {
@@ -22973,6 +22974,24 @@ async function apxGetItem(env, sku) {
 // our reports can't say which SKU Amazon really has, so Amazon is asked (SP-API Listings Items: getListingsItem). POST { skus } → each:
 // { sku, exists, asin, status, use } — use = the SKU to put in the file: itself when Amazon has it, else the same with 1–3 trailing "-" / without
 // them that Amazon has (the same item; our part # never ends in "-"), else null. Kept 3 days (amz_sku_exists), so the next export is quick.
+// ✏️ Owner (2026-12-02): "Amazon both have '-' after it but ours don't — in the Shipment Builder let me edit our SKU there, search the ASIN to
+// find which SKU they use, and keep the one we edited as what we use in the future". One row per our SKU → the Amazon SKU to put in the file;
+// every set / change / clear kept (awd_sku_override_log: who, when, before → after). GET = the list; POST { sku, amzSku } (amzSku '' = clear).
+async function awdSkuOverride(request, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_sku_override (sku TEXT PRIMARY KEY, amz_sku TEXT NOT NULL, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_sku_override_log (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT, before TEXT, after TEXT, by_user TEXT, at TEXT)').run();
+  if (request.method === 'GET') return J({ ok: true, list: (await d1All(env, 'SELECT sku, amz_sku AS amzSku, by_user AS by, at FROM awd_sku_override ORDER BY sku', []).catch(() => [])) });
+  const b = await request.json().catch(() => ({})), sku = String(b.sku || '').trim().toUpperCase().slice(0, 80), amz = String(b.amzSku || '').trim().slice(0, 80);
+  if (!sku) return J({ ok: false, error: 'Which SKU?' }, 400);
+  if (amz && !/^[\x21-\x7E ]+$/.test(amz)) return J({ ok: false, error: 'That is not a SKU' }, 400);
+  const who = String((session && (session.displayName || session.username)) || '?').slice(0, 40), now = new Date().toISOString();
+  const was = await env.DB.prepare('SELECT amz_sku FROM awd_sku_override WHERE sku = ?').bind(sku).first().catch(() => null);
+  if (amz && amz.toUpperCase() !== sku) await env.DB.prepare('INSERT OR REPLACE INTO awd_sku_override (sku, amz_sku, by_user, at) VALUES (?,?,?,?)').bind(sku, amz, who, now).run();
+  else await env.DB.prepare('DELETE FROM awd_sku_override WHERE sku = ?').bind(sku).run();
+  await env.DB.prepare('INSERT INTO awd_sku_override_log (sku, before, after, by_user, at) VALUES (?,?,?,?,?)').bind(sku, was ? was.amz_sku : '', amz && amz.toUpperCase() !== sku ? amz : '', who, now).run();
+  return J({ ok: true, sku, amzSku: amz && amz.toUpperCase() !== sku ? amz : '', by: who, at: now });
+}
 async function awdAmzSkuCheck(request, env) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   if (!env.AMAZON_SELLER_ID || !env.AMAZON_REFRESH_TOKEN) return J({ ok: false, error: 'Amazon is not connected' });

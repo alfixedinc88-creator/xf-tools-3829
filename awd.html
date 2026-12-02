@@ -2400,7 +2400,7 @@ async function bldAmzSaveAll() {
   if (await bldAmzSave(rows)) awd_planner_toast('💾 Saved ' + rows.length + ' listings');
   renderBuilder();
 }
-function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();if(typeof awdSnapAll==='function')awdSnapAll();
+function renderBuilder(){if(typeof awdSkuOvrLoad==='function'&&typeof _awdSkuOvrP!=='undefined'&&!_awdSkuOvrP)awdSkuOvrLoad();/* ✏️ the saved Amazon SKUs, once */if(typeof awdBldTabs==='function')awdBldTabs();if(typeof awdSnapAll==='function')awdSnapAll();
   const items=Object.entries(S.shipment);
   const manualOpen=ge('bld-manual-panel')&&ge('bld-manual-panel').style.display!=='none';
   ge('bld-empty').style.display=(items.length||manualOpen)?'none':'';
@@ -2472,7 +2472,7 @@ function renderBuilder(){if(typeof awdBldTabs==='function')awdBldTabs();if(typeo
 
     const shortU = bldShortOf(sku); // ⛔ not enough on our shelves for this parent (owner 2026-12-01: a BIG warning)
     return`<tr${shortU ? ' class="bld-short-row" style="background:#FEE2E2;box-shadow:inset 5px 0 0 #DC2626"' : ''}>
-      <td class="sku">${shortU ? bldShortTag(shortU) : ''}${sku}${typeof bldAmzSkuNote === 'function' ? bldAmzSkuNote(sku) : ''}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
+      <td class="sku">${shortU ? bldShortTag(shortU) : ''}${sku}${typeof bldAmzSkuNote === 'function' ? bldAmzSkuNote(sku) : ''}${typeof bldSkuTools === 'function' ? bldSkuTools(sku, r) : ''}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
       <td class="bld-asin" style="font-family:monospace;font-size:12px;white-space:nowrap">${bldAsin(sku,item)?`<a href="https://www.amazon.com/dp/${encodeURIComponent(bldAsin(sku,item))}" target="_blank" rel="noopener" style="color:var(--blue,#2563eb)" title="Open on Amazon">${bldAsin(sku,item).replace(/[<>&"]/g,'')}</a>`:'<span style="color:var(--gray-400)">—</span>'}</td>
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
@@ -5171,6 +5171,8 @@ function awdAmzSkuOf(sku) {
 function awdAmzSkuLike(sku) { const n = x => String(x || '').trim().toUpperCase().replace(/[\sX-]+$/i, ''), b = n(sku); return (S.joined || []).filter(r => n(r.sku) === b).map(r => String(r.sku).trim()).slice(0, 4); }
 // under the SKU in the builder: ⚠ not an Amazon SKU (Amazon would refuse the file), or → the Amazon SKU it goes out as
 function bldAmzSkuNote(sku) {
+  const o = typeof AWD_SKU_OVR !== 'undefined' ? AWD_SKU_OVR[String(sku).toUpperCase()] : null;
+  if (o) return '<div class="bld-amz-sku" style="font-size:10px;color:#1D4ED8;font-weight:700">→ goes out as Amazon SKU <span style="font-family:monospace">' + awdH(o.amzSku) + '</span> (✏️ ' + awdH(o.by || '') + ')</div>';
   const c = typeof AWD_AMZ_CHK !== 'undefined' ? AWD_AMZ_CHK[String(sku).toUpperCase()] : null; // Amazon's own answer (after an export)
   if (c && c.exists) return '';
   if (c && c.use) return '<div class="bld-amz-sku" style="font-size:10px;color:#1D4ED8;font-weight:700">→ goes out as Amazon SKU <span style="font-family:monospace">' + awdH(c.use) + '</span> (Amazon has it)</div>';
@@ -5186,6 +5188,31 @@ function bldAmzSkuNote(sku) {
 // 🏷 Owner (2026-12-02, the same Amazon error after the report-based fix): ask AMAZON which SKUs it really has (/awd/amz-sku-check, SP-API) →
 // { sku: { exists, use } }, kept for the builder notes; null = Amazon not reachable (then our reports decide, as before)
 const AWD_AMZ_CHK = {};
+// ✏️ Owner (2026-12-02): our SKU → the Amazon SKU typed in the builder, saved on the server for every export from now on (who / when kept)
+const AWD_SKU_OVR = {}; let _awdSkuOvrP = null;
+function awdSkuOvrLoad(force) {
+  if (!_awdSkuOvrP || force) _awdSkuOvrP = wFetch(W + '/awd/sku-override').then(r => r.json()).then(d => {
+    Object.keys(AWD_SKU_OVR).forEach(k => delete AWD_SKU_OVR[k]); ((d && d.list) || []).forEach(x => { AWD_SKU_OVR[String(x.sku).toUpperCase()] = x; });
+    if (typeof renderBuilder === 'function' && S.loaded) renderBuilder(); return AWD_SKU_OVR;
+  }).catch(() => { _awdSkuOvrP = null; return AWD_SKU_OVR; });
+  return _awdSkuOvrP;
+}
+function awdSkuEdit(sku) {
+  const K = String(sku).toUpperCase(), cur = (AWD_SKU_OVR[K] && AWD_SKU_OVR[K].amzSku) || (typeof awdAmzSkuOf === 'function' && awdAmzSkuOf(sku)) || sku;
+  const v = prompt('✏️ The SKU Amazon uses for ' + sku + ' (exactly as in Seller Central → Manage All Inventory, e.g. with the "-" at the end).\n\nIt is used in every export from now on. Empty = use ' + sku + ' again.', cur);
+  if (v == null) return;
+  wFetch(W + '/awd/sku-override', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sku, amzSku: v.trim() }) }).then(r => r.json()).then(d => {
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
+    if (d.amzSku) AWD_SKU_OVR[K] = { sku: K, amzSku: d.amzSku, by: d.by, at: d.at }; else delete AWD_SKU_OVR[K];
+    awd_planner_toast(d.amzSku ? '✅ ' + sku + ' goes out as ' + d.amzSku + ' from now on' : '↩ ' + sku + ' goes out as itself again', 'success'); renderBuilder();
+  }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
+}
+// ✏️ + 🔎 under each SKU: change the Amazon SKU; find the listing by its ASIN in Seller Central (which SKU Amazon uses)
+function bldSkuTools(sku, row) {
+  const asin = row && row.asin ? String(row.asin) : '';
+  return '<div style="margin-top:2px;font-size:10.5px;white-space:nowrap"><a href="#" onclick="awdSkuEdit(\'' + esc(sku) + '\');return false" style="color:#1D4ED8">✏️ Amazon SKU</a>'
+    + ' · <a href="https://sellercentral.amazon.com/myinventory/inventory?fulfilledBy=all&page=1&pageSize=25&searchField=all&searchTerm=' + encodeURIComponent(asin || String(sku).replace(/-+$/, '')) + '" target="_blank" rel="noopener" style="color:#1D4ED8">🔎 ' + awdH(asin || 'find it') + ' on Amazon ↗</a></div>'; // no ASIN → search by our SKU
+}
 async function awdAmzCheckSkus(skus) {
   try {
     const r = await wFetch(W + '/awd/amz-sku-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ skus }) });
@@ -5200,12 +5227,13 @@ function exportShipment(format) {
   // 🏷 every row goes out under the SKU AMAZON has (asked first); a SKU Amazon doesn't have would make Amazon refuse the WHOLE file → said first
   if (typeof awdAmzCheckSkus === 'function' && !exportShipment._asked) { // ask Amazon first, then export with its answer
     awd_planner_toast('🔍 Checking ' + items.length + ' SKUs with Amazon…', 'info');
-    awdAmzCheckSkus(items.map(([k]) => k)).then(() => { exportShipment._asked = true; try { exportShipment(format); } finally { exportShipment._asked = false; } });
+    Promise.all([awdAmzCheckSkus(items.map(([k]) => k)), typeof awdSkuOvrLoad === 'function' ? awdSkuOvrLoad(true) : null]).then(() => { exportShipment._asked = true; try { exportShipment(format); } finally { exportShipment._asked = false; } });
     return;
   }
   const amzOf = {}, notAmz = [], fixed = [];
   items.forEach(([k]) => { const c = typeof AWD_AMZ_CHK !== 'undefined' ? AWD_AMZ_CHK[String(k).toUpperCase()] : null;
-    const a = c ? (c.exists ? k : c.use) : (typeof awdAmzSkuOf === 'function' ? awdAmzSkuOf(k) : k);
+    const o = typeof AWD_SKU_OVR !== 'undefined' ? AWD_SKU_OVR[String(k).toUpperCase()] : null; // ✏️ typed in the builder — always first
+    const a = o ? o.amzSku : c ? (c.exists ? k : c.use) : (typeof awdAmzSkuOf === 'function' ? awdAmzSkuOf(k) : k);
     if (a) { amzOf[k] = a; if (a !== k) fixed.push(k + ' → ' + a); } else notAmz.push(k); });
   if (fixed.length) awd_planner_toast('🏷 Sent as Amazon has them: ' + fixed.slice(0, 6).join(' · ') + (fixed.length > 6 ? ' …' : ''), 'success');
   if (notAmz.length && (S.joined || []).length) {
