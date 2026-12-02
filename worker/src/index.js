@@ -11538,7 +11538,8 @@ const _app = {
     if (url.pathname === '/awd/box-pallet' && (method === 'GET' || method === 'POST')) return await awdBoxPallet(request, url, env, session);
     if (url.pathname === '/awd/activity' && (method === 'GET' || method === 'POST')) return await awdActivity(request, url, env, session); // 🕘 Shipment Builder history
     if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env);
-    if (url.pathname === '/awd/sku-override' && (method === 'GET' || method === 'POST')) return await awdSkuOverride(request, env, session); // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
+    if (url.pathname === '/awd/sku-override' && (method === 'GET' || method === 'POST')) return await awdSkuOverride(request, env, session);
+    if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
     if (url.pathname === '/awd/box-upc' && method === 'GET') return await awdBoxUpc(url, env); // 🏷 the outside box UPC written on the box labels
     if (url.pathname === '/inventory/amazon-barcode/live' && method === 'POST') {
@@ -22977,6 +22978,22 @@ async function apxGetItem(env, sku) {
 // ✏️ Owner (2026-12-02): "Amazon both have '-' after it but ours don't — in the Shipment Builder let me edit our SKU there, search the ASIN to
 // find which SKU they use, and keep the one we edited as what we use in the future". One row per our SKU → the Amazon SKU to put in the file;
 // every set / change / clear kept (awd_sku_override_log: who, when, before → after). GET = the list; POST { sku, amzSku } (amzSku '' = clear).
+// 🚫 Owner (2026-12-02): "some listings Amazon doesn't allow us to ship in any more — we need brand approval (the listing got hacked, someone
+// changed the brand name). A button to mark that ASIN as needs brand approval, so we don't keep facing the same issue (added in our app, then
+// removed on Amazon)". One row per ASIN (or SKU when no ASIN): who / when / why; ↩ approved = cleared; every mark / clear kept.
+async function awdBrandBlock(request, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_brand_block (code TEXT PRIMARY KEY, sku TEXT, why TEXT, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_brand_block_log (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, sku TEXT, action TEXT, why TEXT, by_user TEXT, at TEXT)').run();
+  if (request.method === 'GET') return J({ ok: true, list: await d1All(env, 'SELECT code, sku, why, by_user AS by, at FROM awd_brand_block ORDER BY at DESC', []).catch(() => []) });
+  const b = await request.json().catch(() => ({})), code = String(b.code || '').trim().toUpperCase().slice(0, 40), sku = String(b.sku || '').trim().slice(0, 80);
+  if (!code) return J({ ok: false, error: 'Which ASIN?' }, 400);
+  const who = String((session && (session.displayName || session.username)) || '?').slice(0, 40), now = new Date().toISOString(), why = String(b.why || 'needs brand approval').trim().slice(0, 200);
+  if (b.clear) await env.DB.prepare('DELETE FROM awd_brand_block WHERE code = ?').bind(code).run();
+  else await env.DB.prepare('INSERT OR REPLACE INTO awd_brand_block (code, sku, why, by_user, at) VALUES (?,?,?,?,?)').bind(code, sku, why, who, now).run();
+  await env.DB.prepare('INSERT INTO awd_brand_block_log (code, sku, action, why, by_user, at) VALUES (?,?,?,?,?,?)').bind(code, sku, b.clear ? 'approved' : 'marked', b.clear ? '' : why, who, now).run();
+  return J({ ok: true, code, cleared: !!b.clear, by: who, at: now });
+}
 async function awdSkuOverride(request, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_sku_override (sku TEXT PRIMARY KEY, amz_sku TEXT NOT NULL, by_user TEXT, at TEXT)').run();
