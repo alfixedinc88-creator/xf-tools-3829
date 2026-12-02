@@ -2218,7 +2218,9 @@ function awdShortPop(fam) {
     + mine.map(k => { const it = S.shipment[k], mx = typeof awdMaxQty === 'function' ? awdMaxQty(k) : null;
         return '<tr><td ' + td + '><b style="font-family:monospace">' + awdH(k) + '</b>' + (typeof awdItemName === 'function' && awdItemName(k) ? '<div style="font-size:11px;color:var(--gray-500);max-width:300px">' + awdH(awdItemName(k)) + '</div>' : '') + '</td><td ' + td + '><input type="number" min="0" value="' + (+it.qty || 0) + '" data-sku="' + awdH(k) + '" class="awd-short-qty" oninput="awdShortQty(this)" style="width:90px;padding:5px 7px;border:1.5px solid var(--gray-300);border-radius:7px;font-size:14px"></td>'
           + '<td ' + td + ' class="awd-short-pcs">' + fn(bldPcs(k, it.qty).pcs) + '</td><td ' + td + '>' + (mx && mx.max < (+it.qty || 0) ? '<button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;padding:3px 8px;font-size:11px" onclick="var i=this.closest(\'tr\').querySelector(\'input\');i.value=' + mx.max + ';awdShortQty(i)">↓ Lower to ' + mx.max + '</button>' : '') + '</td></tr>'; }).join('')
-    + others.map(x => '<tr><td ' + td + '><b style="font-family:monospace">' + awdH(x[0]) + '</b> <span style="font-size:11px;color:#7C3AED;font-weight:700">(Builder ' + x[2] + ')</span>' + (typeof awdItemName === 'function' && awdItemName(x[0]) ? '<div style="font-size:11px;color:var(--gray-500);max-width:300px">' + awdH(awdItemName(x[0])) + '</div>' : '') + '</td><td ' + td + '><input type="number" min="0" value="' + (+x[1].qty || 0) + '" data-sku="' + awdH(x[0]) + '" data-b="' + x[2] + '" class="awd-short-qty" oninput="awdShortQtyOther(this)" style="width:90px;padding:5px 7px;border:1.5px solid #C4B5FD;border-radius:7px;font-size:14px;font-weight:700"></td><td ' + td + ' class="awd-short-pcs">' + fn(bldPcs(x[0], x[1].qty).pcs) + '</td><td ' + td + '><span style="font-size:11px;color:var(--gray-500)">saved with Builder ' + x[2] + '</span></td></tr>').join('')
+    // 🧭 Owner (2026-12-02): "I was in Builder 1, why is Builder 2 here? Builder 1 shows only Builder 1" — the other builder's sizes are not rows here;
+    // one grey line says how many pieces it takes too (both builders come off the same shelf, so the math still counts it)
+    + (others.length ? '<tr><td colspan="4" style="padding:6px;font-size:12px;color:var(--gray-500)">Builder ' + others[0][2] + ' also takes <b>' + fn(others.reduce((a, x) => a + bldPcs(x[0], x[1].qty).pcs, 0)) + ' pcs</b> of this (counted in the math above — change it in Builder ' + others[0][2] + ')</td></tr>' : '')
     + '</tbody></table>'
     + '<div style="font-weight:800;margin-top:12px">🏬 Every spot we have it (SKU Mgr)</div><div id="awd-short-pop-inv" style="font-size:13px;color:var(--gray-500);margin-top:4px">⏳ Reading SKU Mgr…</div>'
     + (sh ? '<div style="margin-top:12px;text-align:right">' + (c ? '<button type="button" class="btn btn-sm btn-secondary" onclick="awdShortCheck(ge(\'awd-short-pop\').getAttribute(\'data-fam\'), false)">↩ Undo the check</button>'
@@ -2282,7 +2284,10 @@ function bldShortRefresh() {
 function awdFamWarnHtml() {
   var awdShortChecked = typeof window !== 'undefined' && typeof window.awdShortChecked === 'function' ? window.awdShortChecked : (typeof globalThis.awdShortChecked === 'function' ? globalThis.awdShortChecked : function() { return null; });
   if (!AWDSS.loaded) return '';
-  var hard = awdFamUse().filter(function(u) { return u.pcs > u.shelf; }), hardF = {}; hard.forEach(function(u) { hardF[u.fam] = 1; }); // the same as awdShortFams()
+  // 🧭 Owner (2026-12-02): "make sure Builder 1 is only showing Builder 1, not Builder 2" — only the parents THIS builder ships are listed
+  // (the pieces still count both builders: they come off the same shelf)
+  var mineF = {}; Object.keys(S.shipment || {}).forEach(function(k) { var o = (AWDSS.rows || {})[String(k).toUpperCase()]; if (o && o.fam && (+S.shipment[k].qty || 0) > 0) mineF[o.fam] = 1; });
+  var hard = awdFamUse().filter(function(u) { return u.pcs > u.shelf && mineF[u.fam]; }), hardF = {}; hard.forEach(function(u) { hardF[u.fam] = 1; }); // the same as awdShortFams(), this builder's
   var unchk = hard.filter(function(u) { return !awdShortChecked(u); }), chk = hard.filter(function(u) { return awdShortChecked(u); });
   var E = function(f) { return encodeURIComponent(f).replace(/'/g, '%27'); };
   var btn = 'padding:5px 10px;border-radius:7px;font-size:12px;font-weight:800;cursor:pointer;margin-left:6px';
@@ -2300,7 +2305,7 @@ function awdFamWarnHtml() {
     + '<div style="font-size:12px;margin-top:6px">Export and 📤 Send stay blocked until each one is fixed or ✓ checked. The rows are red below.</div></div>' : '')
     + (chk.length ? '<div class="awd-short-ok" style="border:2px solid #F59E0B;background:#FFFBEB;border-radius:12px;padding:10px 14px;margin-bottom:12px;color:#78350F">'
       + '<div style="font-size:14px;font-weight:900">✓ Checked — short on record, but we have them (' + chk.length + ')</div>' + chk.map(function(u) { return line(u, true); }).join('') + '</div>' : '');
-  var bad = awdFamUse().filter(function(u) { return u.pcs > u.spare && !hardF[u.fam]; });
+  var bad = awdFamUse().filter(function(u) { return u.pcs > u.spare && !hardF[u.fam] && mineF[u.fam]; });
   if (!bad.length) return big;
   return big + (function() {
   return '<div class="awd-fam-warn" style="border:1.5px solid var(--red);background:#FEF2F2;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#7F1D1D">'
