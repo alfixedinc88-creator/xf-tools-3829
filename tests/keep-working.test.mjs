@@ -15889,5 +15889,31 @@ console.log('\n🏷 Export: a listing only in the old FBA inventory report (not 
     [F.awdAmzSkuOf('24-1-1=1'), F.awdAmzSkuOf('9-9-9=5')]);
 }
 
+// Owner (2026-12-02, the same Amazon error again after the report-based fix: "MSKU not found … 23-5-4=100, 24-1-1=1"): Amazon is asked which
+// SKUs it really has (SP-API getListingsItem) and the file carries those.
+console.log('\n🏷 Export asks Amazon which SKUs it has: 24-1-1=1 → 24-1-1=1- (Amazon has it), 9-9-9=5 → none (said before export)');
+{
+  const realFetch = globalThis.fetch, has = new Set(['24-1-1=1-', '23-5-4=100-', '30-3-4=10X']); let asks = 0;
+  globalThis.fetch = async (u, o) => { u = String(u); const J = (x, st) => new Response(JSON.stringify(x), { status: st || 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('api.amazon.com/auth/o2/token')) return J({ access_token: 'amz', expires_in: 3600 });
+    let m; if ((m = u.match(/listings\/2021-08-01\/items\/SELLER1\/([^?]+)\?/))) { asks++; const k = decodeURIComponent(m[1]);
+      return has.has(k) ? J({ sku: k, summaries: [{ asin: 'B0' + k.length, marketplaceId: 'ATVPDKIKX0DER', status: ['BUYABLE'] }] }) : J({ errors: [{ code: 'NOT_FOUND' }] }, 404); }
+    return realFetch(u, o); };
+  const e0 = { s: env.AMAZON_SELLER_ID, r: env.AMAZON_REFRESH_TOKEN, c: env.AMAZON_CLIENT_ID, x: env.AMAZON_CLIENT_SECRET };
+  env.AMAZON_SELLER_ID = 'SELLER1'; env.AMAZON_REFRESH_TOKEN = env.AMAZON_REFRESH_TOKEN || 'r'; env.AMAZON_CLIENT_ID = env.AMAZON_CLIENT_ID || 'c'; env.AMAZON_CLIENT_SECRET = env.AMAZON_CLIENT_SECRET || 'x';
+  const d = await post('/awd/amz-sku-check', { skus: ['24-1-1=1', '23-5-4=100', '30-3-4=10X', '9-9-9=5'] }), a1 = asks;
+  const R = k => (d.results || []).find(x => x.sku === k) || {};
+  const d2 = await post('/awd/amz-sku-check', { skus: ['24-1-1=1', '30-3-4=10X'] }), a2 = asks - a1;
+  check('Amazon has 24-1-1=1- / 23-5-4=100- / 30-3-4=10X: 24-1-1=1 → use 24-1-1=1-, 23-5-4=100 → 23-5-4=100-, 30-3-4=10X itself, 9-9-9=5 → none (never an X swap); asked again → from the saved answers (no new Amazon calls)',
+    d.ok && R('24-1-1=1').exists === false && R('24-1-1=1').use === '24-1-1=1-' && R('23-5-4=100').use === '23-5-4=100-' && R('30-3-4=10X').exists === true && R('30-3-4=10X').use === '30-3-4=10X'
+      && R('9-9-9=5').exists === false && R('9-9-9=5').use === null && d2.ok && a2 === 0, { r: d.results, a1, a2 });
+  globalThis.fetch = realFetch; for (const [k, v] of [['AMAZON_SELLER_ID', e0.s], ['AMAZON_REFRESH_TOKEN', e0.r], ['AMAZON_CLIENT_ID', e0.c], ['AMAZON_CLIENT_SECRET', e0.x]]) { if (v === undefined) delete env[k]; else env[k] = v; }
+  sq.exec('DELETE FROM amz_sku_exists');
+  const { readFileSync: rfQ } = await import('node:fs');
+  const ah = rfQ(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('…the export asks Amazon first and uses its answer (Amazon not reachable → our reports, as before); the rows show Amazon\'s answer',
+    /awdAmzCheckSkus\(items\.map\(\(\[k\]\) => k\)\)\.then\(\(\) => \{ exportShipment\._asked = true; try \{ exportShipment\(format\); \}/.test(ah) && /const a = c \? \(c\.exists \? k : c\.use\) : \(typeof awdAmzSkuOf === 'function' \? awdAmzSkuOf\(k\) : k\);/.test(ah) && /\(Amazon has it\)/.test(ah));
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

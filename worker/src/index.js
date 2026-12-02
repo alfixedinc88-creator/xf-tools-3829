@@ -11537,6 +11537,7 @@ const _app = {
     if (url.pathname === '/todo' && (method === 'GET' || method === 'POST')) return await todoRoute(request, url, env, session); // ✅ main page To-Do list
     if (url.pathname === '/awd/box-pallet' && (method === 'GET' || method === 'POST')) return await awdBoxPallet(request, url, env, session);
     if (url.pathname === '/awd/activity' && (method === 'GET' || method === 'POST')) return await awdActivity(request, url, env, session); // 🕘 Shipment Builder history
+    if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env); // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
     if (url.pathname === '/awd/box-upc' && method === 'GET') return await awdBoxUpc(url, env); // 🏷 the outside box UPC written on the box labels
     if (url.pathname === '/inventory/amazon-barcode/live' && method === 'POST') {
@@ -22967,6 +22968,43 @@ async function apxGetItem(env, sku) {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error('Amazon: ' + JSON.stringify(d.errors || d).slice(0, 240));
   return d;
+}
+// 🏷 Owner (2026-12-02, Amazon AWD upload, again: "MSKU not found for one or more SKUs in the destination marketplace — 23-5-4=100,24-1-1=1"):
+// our reports can't say which SKU Amazon really has, so Amazon is asked (SP-API Listings Items: getListingsItem). POST { skus } → each:
+// { sku, exists, asin, status, use } — use = the SKU to put in the file: itself when Amazon has it, else the same with 1–3 trailing "-" / without
+// them that Amazon has (the same item; our part # never ends in "-"), else null. Kept 3 days (amz_sku_exists), so the next export is quick.
+async function awdAmzSkuCheck(request, env) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  if (!env.AMAZON_SELLER_ID || !env.AMAZON_REFRESH_TOKEN) return J({ ok: false, error: 'Amazon is not connected' });
+  const b = await request.json().catch(() => ({}));
+  const skus = [...new Set((Array.isArray(b.skus) ? b.skus : []).map(x => String(x || '').trim()).filter(Boolean))].slice(0, 250);
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_sku_exists (sku TEXT PRIMARY KEY, found INTEGER, asin TEXT, status TEXT, at TEXT)').run();
+  const fresh = Date.now() - 3 * 86400000, known = {};
+  for (let i = 0; i < skus.length; i += 50) { const c = skus.slice(i, i + 50).flatMap(k => { const base = k.replace(/-+$/, ''); return [base, base + '-', base + '--', base + '---']; });
+    (await d1All(env, `SELECT * FROM amz_sku_exists WHERE sku IN (${c.map(() => '?').join(',')})`, c).catch(() => [])).forEach(r => { if (Date.parse(r.at) > fresh) known[r.sku] = r; }); }
+  let calls = 0, failed = 0;
+  const ask = async sku => {
+    if (known[sku]) return known[sku];
+    if (calls >= 400) return null; calls++;
+    try {
+      const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(sku)}?marketplaceIds=${apxMid(env)}&includedData=summaries`, { headers: await apxHd(env) });
+      if (r.status === 429) { failed++; return null; }
+      const d = await r.json().catch(() => ({})), s0 = (d.summaries || [])[0] || {};
+      const row = { sku, found: r.ok && (d.summaries || []).length ? 1 : r.status === 404 ? 0 : null, asin: s0.asin || '', status: (s0.status || []).join(', '), at: new Date().toISOString() };
+      if (row.found == null) { failed++; return null; }
+      await env.DB.prepare('INSERT OR REPLACE INTO amz_sku_exists (sku, found, asin, status, at) VALUES (?,?,?,?,?)').bind(row.sku, row.found, row.asin, row.status, row.at).run().catch(() => {});
+      return (known[sku] = row);
+    } catch (_) { failed++; return null; }
+  };
+  const out = [];
+  for (let i = 0; i < skus.length; i += 4) out.push(...await Promise.all(skus.slice(i, i + 4).map(async k => {
+    const me = await ask(k); if (me && me.found) return { sku: k, exists: true, asin: me.asin, status: me.status, use: k };
+    if (!me) return { sku: k, exists: null, use: null }; // Amazon didn't answer — not known
+    const base = k.replace(/-+$/, '');
+    for (const v of [base, base + '-', base + '--', base + '---']) { if (v === k) continue; const x = await ask(v); if (x && x.found) return { sku: k, exists: false, use: v, asin: x.asin, status: x.status }; }
+    return { sku: k, exists: false, use: null };
+  })));
+  return J({ ok: true, results: out, asked: calls, failed });
 }
 function apxInfoOf(d, mid) {
   const s = (d.summaries || []).find(x => x.marketplaceId === mid) || (d.summaries || [])[0] || {};
