@@ -16054,6 +16054,18 @@ console.log('\n🖨 Printer station: one-click "Labels not printing? Tap — pri
     /🖨 Print again \(one click\) by .*: waiting 3 → 0 · 1 cut-off label\(s\) printed again · a stuck print was freed · 🛑 hold ended/.test(lg.reason || ''), lg);
 }
 
+// Owner (2026-12-03): "on the Pack & Ship take off the Label Check, Progress"
+console.log('\nPack & Ship: 🏷️ Label Check and 📊 Progress tabs taken off (hidden, code kept)');
+{
+  const { readFileSync: rfT } = await import('node:fs');
+  const ph = rfT(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  const tab = id => (ph.match(new RegExp('<div class="ps-tabitem[^"]*"[^>]*id="ps-tab-' + id + '"[^>]*>')) || [''])[0];
+  check('🏷️ Label Check and 📊 Progress tabs are hidden; their panels / code stay; anything that opens them lands on 📦 Packing; every other tab still shows',
+    /style="display:none"/.test(tab('labelcheck')) && /style="display:none"/.test(tab('progress')) && /id="ps-panel-labelcheck"/.test(ph) && /id="ps-panel-progress"/.test(ph)
+      && /if \(name === 'labelcheck' \|\| name === 'progress'\) name = 'scan';/.test(ph)
+      && ['picking', 'pickscan', 'scan', 'closebatch', 'cancellation', 'orderlookup', 'gaps', 'undelivered', 'vsync', 'autolabel', 'valerts', 'notprinted'].every(t => tab(t) && !/display:none/.test(tab(t))), null);
+}
+
 // Owner (2026-12-02): "for Stock Out Big Company, Print PALLET labels — when we say how many, I want each pallet to print 4 labels"
 console.log('\n🖨 Stock Out Big Company → Print PALLET labels: 4 labels for every pallet');
 {
