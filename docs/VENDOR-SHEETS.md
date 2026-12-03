@@ -46,6 +46,17 @@ The vendor's own CIPL / detailed packing list can also be imported as it is (the
    `CTN` / `CTNS` / `Boxes`; pieces = `QTY` / `PCS` / `Quantity`; pieces per carton = `PCS/CTN` / `per carton` /
    `Master Carton`. If a column's meaning is unclear (bags or pieces? per carton or total?), ask the owner — don't guess.
    (No EFF or JQ sample file is kept in this repo yet; when the owner sends one, note its exact column names here.)
+   - **EFF #2 CIPL** (`CIPL_ZZ026114-ALFIXED.xls`, 2026-12-03), two tabs:
+     - `INVOICE`: header on row 8 — `PO · ITEM ID · NAME/DESCRIPTION · Part Number · QUANTIT IN(PCS) · UNIT PRICE ·
+       TOTAL AMOUNT`. `Part Number` lists every pack size in one cell, split by `/` (one price for all). PO written on
+       the first row of each PO only. A `BANK FEE` row (not goods).
+     - `PACKING LIST`: 2-row header on rows 11–12 — `Pallet NO: · ITEM NO · NAME/DESCRIPTION · Part Number · QTY
+       (= pcs per carton) · N.W. · G.W. (kg per carton) · Total: CTN · QTY (total pcs) · N.W. · G.W. · 长 宽 高 · CBM ·
+       PO/NO.`. Pallet # and PO only on a pallet's first row; description only on a product's first row; a part # can
+       be on two pallets (5-3-1=10 on pallets 3 and 5). A `PALLET WEIGHT` row (no part #) and a `TOTAL: · 9PKGS ·
+       CTN · QTY` row at the end.
+     - Template made from it: Boxes = `CTN`, Pieces = total `QTY`, Pcs per box = first `QTY`, Price per piece from
+       the INVOICE by part #, Weight each (lb) = N.W. per carton (kg) ÷ pcs per carton × 2.20462.
 3. Write the template file (.xlsx, the tab name from the table above, UPC columns as text).
 4. Check before handing it back, and show the owner a table: lines, part #s, cartons, pieces (and pallets for a
    container) in the vendor's file vs in ours — each ✅ match. Anything left out is listed with why.
