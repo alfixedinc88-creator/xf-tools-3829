@@ -16330,5 +16330,65 @@ console.log('\n🏢 Stock Out Big Company: its own front-page box → its own sc
       && /var off = css\.indexOf\('#' \+ CARD\[k\] \+ '\{'\) >= 0;/.test(inv), null);
 }
 
+// Owner (2026-12-03): "one more tab, Scan for relabeling: scan the Amazon label and scan the box they are going to relabel; if it matches the parent
+// SKU they click Save to print; on the PC (UPC Barcodes, the printer there — we normally use it for the Amazon labels) they open it and print".
+console.log('\n♻ Stock Out Big Company → ♻ Scan for relabeling → 💾 Save to print → 🏷️ UPC Barcodes PC prints it');
+{
+  sq.exec('DROP TABLE IF EXISTS awd_relabel');
+  const L0 = await get('/awd/relabel');
+  const bad = await post('/awd/relabel', { sscc: '301952611628550001', part: '30-3-4=5XX', boxPart: '31-1-1=5X', qty: 5 });
+  const rid = 'rl-test-1', body = { sscc: '301952611628550001', shipment: 'STAR-RL', seq: '2-1', part: '30-3-4=5XX', sku: '30-3-4=5XX-', name: 'elbow', boxCode: '30-3-4=5X', boxPart: '30-3-4=5X', qty: 5, _requestId: rid };
+  const s1 = await post('/awd/relabel', body), s2 = await post('/awd/relabel', body);
+  const L1 = await get('/awd/relabel');
+  check('a box of another item (31-1-1 for a 30-3-4 label) is refused; the same item (30-3-4=5X box for the 30-3-4=5XX label) saved once (sent twice from the phone = kept once), who / when kept',
+    L0.ok && !(L0.waiting || []).length && bad.ok === false && /not the same item/.test(bad.error) && s1.ok && s2.ok && (L1.waiting || []).length === 1
+      && L1.waiting[0].part === '30-3-4=5XX' && L1.waiting[0].boxPart === '30-3-4=5X' && L1.waiting[0].qty === 5 && L1.waiting[0].by === 'TS' && L1.waiting[0].seq === '2-1', L1);
+  const p1 = await post('/awd/relabel', { id: L1.waiting[0].id, action: 'printed' }), L2 = await get('/awd/relabel');
+  check('…🖨 printed on the PC → off the waiting list, in "printed" (who / when)', p1.ok && !(L2.waiting || []).length && L2.printed[0].status === 'printed' && L2.printed[0].doneBy === 'TS', L2);
+  // the phone: Amazon label → box → same parent → 💾 Save
+  const { readFileSync: rfRL } = await import('node:fs');
+  const inv = rfRL(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), uh = rfRL(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8'), xa = rfRL(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8'), wk = rfRL(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const a = inv.indexOf('  // ♻ Scan for relabeling (owner 2026-12-03)'), z = inv.indexOf('\n  };\n', inv.indexOf('  window.invRelabelSave = function(btn) {')) + 5;
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {} });
+  const sent = [], flash = [];
+  const parts = { '301952611628550001': { part: '30-3-4=5XX', name: 'elbow', box: { shipment: 'STAR-RL', seq: '2-1', units: 6, sku: '30-3-4=5XX-' } }, '30-3-4=5X': { part: '30-3-4=5X', name: 'elbow 5' }, '31-1-1=5X': { part: '31-1-1=5X', name: 'tee' } };
+  const W = {};
+  new Function('window', 'g', 'ckE', 'invBcSscc', 'invBcPart', 'invDashFix', 'invPost', 'invFlash', 'W', 'navigator', inv.slice(a, z))(W, el, v => String(v), c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(parts[c] || null),
+    p => String(p || '').toUpperCase().replace(/-+$/, ''), (u, o) => { sent.push([u, JSON.parse(o.body)]); return Promise.resolve({ json: () => ({ ok: true }) }); }, (m, k) => flash.push([m, k]), 'https://w', {});
+  await W.invRelabelScan('30-3-4=5X');
+  const r0 = el('inv-rl-res').innerHTML;
+  await W.invRelabelScan('301952611628550001'); await W.invRelabelScan('31-1-1=5X');
+  const r1 = el('inv-rl-res').innerHTML;
+  await W.invRelabelScan('30-3-4=5X');
+  const r2 = el('inv-rl-res').innerHTML; el('inv-rl-qty').value = '6';
+  W.invRelabelSave(null); await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0));
+  check('phone: a box first → "Scan the AMAZON box label first"; Amazon label then 31-1-1=5X → ❌ NOT A MATCH (no Save); then 30-3-4=5X → ✅ SAME ITEM — 30-3-4, 6 labels (the bags in that Amazon box) → 💾 Save to print → sent to /awd/relabel (the phone outbox, offline-safe)',
+    /Scan the AMAZON box label first/.test(r0) && /NOT A MATCH/.test(r1) && !/inv-rl-save/.test(r1) && /✅ SAME ITEM — 30-3-4/.test(r2) && /value="6"/.test(r2) && /💾 Save to print/.test(r2)
+      && sent.length === 1 && sent[0][0] === 'https://w/awd/relabel' && sent[0][1].part === '30-3-4=5XX' && sent[0][1].boxPart === '30-3-4=5X' && sent[0][1].qty === 6 && sent[0][1].seq === '2-1'
+      && /inv-rl-saved/.test(el('inv-rl-res').innerHTML), { r0: r0.slice(0, 80), sent });
+  // the UPC PC: the list → 🖨 Print = the box's bag labels (Amazon FNSKU when ✅ Amazon label), one print, marked printed
+  const ua = uh.indexOf('// ♻ Relabel to print (owner 2026-12-03)'), uz = uh.indexOf('</script>', ua);
+  const uels = {}, uel = id => uels[id] || (uels[id] = { id, innerHTML: '', textContent: '', style: {}, disabled: false });
+  const posts = [], printedL = [];
+  const J = { id: 7, sscc: '301952611628550001', part: '30-3-4=5XX', name: 'elbow', shipment: 'STAR-RL', seq: '2-1', boxPart: '30-3-4=5X', qty: 3, by: 'TS', at: '2026-12-03T15:00:00Z' };
+  const U = new Function('wFetch', 'document', 'window', 'loadJsBarcode', 'upcPrintLabels', 'upcLabelSvg', 'upcFnskuSvg', 'upcEsc', 'UPC_W', 'setInterval', 'setTimeout', 'alert',
+    'var _upcAwd = null; function upcAwdBox(c) { _upcAwd = { sscc: c, shipment: "STAR-RL", seq: "2-1", part: "30-3-4=5XX", units: 6, upc: "840000000017", fnsku: "X00RELABEL1", name: "elbow", amz: true }; return Promise.resolve(); }\n'
+    + uh.slice(ua, uz) + '; return window;')(
+    (u, o) => { if (o && o.method === 'POST') { posts.push([u, JSON.parse(o.body)]); return Promise.resolve({ json: () => ({ ok: true }) }); } return Promise.resolve({ json: () => ({ ok: true, waiting: posts.some(p => p[1].id) ? [] : [J], printed: [] }) }); },
+    { getElementById: uel, visibilityState: 'visible' }, {}, cb => cb(), L => printedL.push(L), u => 'UPC:' + u, (f, n) => 'AMZ:' + f, v => String(v), 'https://w', () => {}, () => {}, () => {});
+  await U.upcRlLoad();
+  const l0 = uel('upc-rl-list').innerHTML, c0 = uel('upc-rl-count').textContent;
+  U.upcRlPrint(7, null); for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0));
+  check('UPC Barcodes PC (📦 Big Company Shipment): "♻ Relabel to print — 1 waiting": 30-3-4=5XX · Box 2-1 · box scanned 30-3-4=5X · TS, 3 labels, 🖨 Print / ✕; 🖨 → 3 Amazon labels (✅ Amazon label → FNSKU X00RELABEL1) in one print, marked printed, kept in the AWD record',
+    /30-3-4=5XX/.test(l0) && /Box 2-1/.test(l0) && /box scanned 30-3-4=5X/.test(l0) && /3 labels/.test(l0) && /upcRlPrint\(7, this\)/.test(l0) && c0 === '— 1 waiting' && uel('upc-rl-count').textContent === ''
+      && printedL.length === 1 && printedL[0].join() === 'AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1'
+      && posts.some(p => /\/awd\/relabel$/.test(p[0]) && p[1].id === 7 && p[1].action === 'printed') && posts.some(p => /\/awd\/activity$/.test(p[0]) && /♻ relabel/.test(p[1].detail.what)), { l0: l0.slice(0, 300), printedL, posts });
+  check('…the ♻ Scan for relabeling tab on the Big Company screen; the card on the UPC page loads when 📦 Big Company Shipment opens (and every 30 s); both have 🧩 check marks; /awd/relabel is an outbox path (offline: sent once)',
+    /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Scan for relabeling/.test(inv) && /body\.inv-bco\[data-bco="relabel"\] #inv-relabel-card \{ display:block !important; \}/.test(inv)
+      && /if \(t === 'awd' && typeof upcRlLoad === 'function'\) upcRlLoad\(\);/.test(uh) && /key: 'relabel'[^\n]*sel: '#upc-rl-card'/.test(xa) && /key: 'relabel'[^\n]*sel: '#inv-relabel-card'/.test(xa)
+      && /'\/inventory\/stockin-list\/put', '\/awd\/relabel'\]\)/.test(wk), null);
+  sq.exec('DELETE FROM awd_relabel');
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
