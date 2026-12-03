@@ -4295,11 +4295,14 @@ window.invCredLogin = async function() {
       // Nothing free to take: say exactly why (on the shelves, waiting for
       // approval, already on a Pull List). The list below stays for
       // "found it on the shelf / somewhere else".
-      var shelf = 0, pend = 0, listed = 0;
-      (d.locations || []).forEach(function(l) { if (l.isPlaceholder) return; shelf += parseFloat(l.cases) || 0; pend += parseFloat(l.pendingCases) || 0; });
+      var shelf = 0, pend = 0, listed = 0, held = 0, heldFor = [];
+      (d.locations || []).forEach(function(l) { if (l.isPlaceholder) return; shelf += parseFloat(l.cases) || 0; pend += parseFloat(l.pendingCases) || 0;
+        held += parseFloat(l.heldCases) || 0; (l.heldFor || []).forEach(function(x) { if (heldFor.indexOf(x) < 0) heldFor.push(x); }); });
+      held = Math.round(held * 1000) / 1000;
       invPullList.forEach(function(x) { if (!x.grabbed && !x.noneFound && !x.submitted && invParent(x.partNum) === invParent(d.baseSku || d.partNum)) listed += parseFloat(x.cases) || 0; });
       invFlash('Nothing free to grab for ' + (d.baseSku || d.partNum) + ': ' + shelf + ' case(s) on the shelves'
         + (pend ? ', ' + pend + ' already taken (waiting for approval)' : '') + (listed ? ', ' + listed + ' already on your Pull List' : '')
+        + (held ? ', 🔒 ' + held + ' held for Big Company (locked shipment' + (heldFor.length ? ' ' + heldFor.join(', ') : '') + ' — kept for its Amazon labels; ✅ Done or unlock it in the AWD Planner to free it)' : '')
         + (company && plan.noSize.length ? '. Case size (Each/Case) not on file for ' + plan.noSize.join(', ') + ' — set it in SKU Mgr' : '')
         + (caseTo ? '. 📦 ' + target + ' = a whole case of ' + caseTo + ' with ' + plan.want + ' pcs' + invCaseOffTxt(plan) : '')
         + '. Found some anyway? Use "found it" below.', 'error');
@@ -4979,6 +4982,9 @@ window.invCredLogin = async function() {
       var pendingBadge = (invMode === "out" && loc.pendingCases > 0)
         ? " <span style='font-size:11px;font-weight:600;color:var(--orange);background:var(--orange-bg);border:1px solid var(--orange);border-radius:4px;padding:1px 6px'>" + loc.pendingCases + " pending</span>"
         : "";
+      // 🔒 Owner (2026-12-03, photo: "it says no more to grab, but Warehouse Lookup shows one case — locked for our Big Company?"): cases a
+      // 🔒 locked Big Company (AWD) shipment still needs here are held — say so on the spot, with the shipment.
+      if (invMode === "out" && loc.heldCases > 0) pendingBadge += " <span class='inv-held-badge' style='font-size:11px;font-weight:600;color:#7C3AED;background:#F5F3FF;border:1px solid #7C3AED;border-radius:4px;padding:1px 6px'>🔒 " + loc.heldCases + " held for Big Company" + ((loc.heldFor || []).length ? " (" + invEsc((loc.heldFor || []).join(', ')) + ")" : "") + "</span>";
       var casesLabel = invMode === 'in' ? (displayCases + ' cases on hand — tap to add more') : (displayCases + ' available' + pendingBadge);
 
       if (invMode === "out") {

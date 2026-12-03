@@ -16066,6 +16066,28 @@ console.log('\nPack & Ship: 🏷️ Label Check and 📊 Progress tabs taken off
       && ['picking', 'pickscan', 'scan', 'closebatch', 'cancellation', 'orderlookup', 'gaps', 'undelivered', 'vsync', 'autolabel', 'valerts', 'notprinted'].every(t => tab(t) && !/display:none/.test(tab(t))), null);
 }
 
+// Owner (2026-12-03, photo of a Stock Out Report 30-3-6 "Need 1 cs"): "we click it, it says no more to grab, but Warehouse Lookup shows we
+// still have one case — maybe it was locked for our Big Company?" → yes: a 🔒 locked AWD shipment holds it. Now the screen says so.
+console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held for a locked Big Company shipment');
+{
+  const { readFileSync: rfH2 } = await import('node:fs');
+  const ih = rfH2(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const at = ih.indexOf('  function invMaybeAutoPick(d, fromReport) {'); let i = ih.indexOf('{', at), dep = 0, end = i;
+  for (; end < ih.length; end++) { if (ih[end] === '{') dep++; else if (ih[end] === '}' && --dep === 0) break; }
+  const src = ih.slice(at, end + 1);
+  const flash = [], sold = [];
+  const run = locs => new Function('g', 'invMode', 'invStockOutDest', 'invFlash', 'invPullList', 'invParent', 'invSoldOutOpen', 'invPlanShelvingPull', 'invSearchedExactVariant', 'invAmzBcWarn',
+    src + '; return invMaybeAutoPick;')(() => null, 'out', 'shelving', (m, k) => flash.push([m, k]), [], p => String(p).split('=')[0], d => sold.push(d), () => ({ takes: [], short: 1 }), null, () => {})
+    ({ partNum: '30-3-6=25', baseSku: '30-3-6', locations: locs }, { id: 5, cases: 1 });
+  run([{ partNum: '30-3-6=25', location: 'C2=1-1-1', cases: 1, pendingCases: 0, adjustedCases: 0, heldCases: 1, heldFor: ['FBA19XYZ'] }]);
+  check('1 case on the shelf, held by 🔒 locked shipment FBA19XYZ → "Nothing free to grab for 30-3-6: 1 case(s) on the shelves, 🔒 1 held for Big Company (locked shipment FBA19XYZ …)"; no Sold Out label offered',
+    /Nothing free to grab for 30-3-6: 1 case\(s\) on the shelves, 🔒 1 held for Big Company \(locked shipment FBA19XYZ — kept for its Amazon labels; ✅ Done or unlock it in the AWD Planner to free it\)/.test((flash[0] || [])[0] || '') && sold.length === 0, flash);
+  flash.length = 0; run([{ partNum: '30-3-6=25', location: 'C2=1-1-1', cases: 0, pendingCases: 0, adjustedCases: 0 }]);
+  check('…nothing held → the message has no 🔒 line and the Sold Out label is offered as before', !/held for Big Company/.test((flash[0] || [])[0] || '') && sold.length === 1, flash);
+  check('…the spot in the list shows "🔒 1 held for Big Company (shipment)" next to "available"',
+    /if \(invMode === "out" && loc\.heldCases > 0\) pendingBadge \+= " <span class='inv-held-badge'[^\n]*🔒 " \+ loc\.heldCases \+ " held for Big Company"/.test(ih), null);
+}
+
 // Owner (2026-12-02): "for Stock Out Big Company, Print PALLET labels — when we say how many, I want each pallet to print 4 labels"
 console.log('\n🖨 Stock Out Big Company → Print PALLET labels: 4 labels for every pallet');
 {
