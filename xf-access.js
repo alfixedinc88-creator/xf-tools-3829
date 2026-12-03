@@ -127,6 +127,7 @@ document.addEventListener('input', function (e) {
         { key: 'awdclaims', label: '…👤 Being grabbed now (who has which spots, ↩ Give back)', sel: '.inv-awd-claims' },
         { key: 'amlscan', label: '🏷 Scan a Big Company label → Pull List (labels not grabbed yet / extra labels)', sel: '#inv-amlscan-card' },
         { key: 'amlinfo', label: '…🏷 label popup: 📜 who grabbed it, when, where (+ each box\'s pallet)', sel: '.inv-aml-info' },
+        { key: 'notenough', label: '…⚠ Not enough here (Pull List: how many ARE here → the rest from the closest spot)', sel: '.inv-short-btn' },
         { key: 'bcitem', label: '🔎 Look up an item — what we have, labels, who grabbed it', sel: '#inv-bcitem-card' },
         { key: 'bcohist', label: '📜 Big Company history (bottom of the page) — who, when, where, ⏱ how long each grab / shipment took, spot before → after vs SKU Mgr (Admin only)', sel: '#inv-bcohist-card' },
         { key: 'boxcheck', label: '🔍 Box check (scan the box label, then the product)', sel: '#inv-boxcheck-card' },
