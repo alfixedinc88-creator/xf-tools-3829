@@ -16001,5 +16001,48 @@ console.log('\n🖨 Stock Out Big Company → Print PALLET labels: 4 labels for 
       && /Print PALLET labels \(PALLET 1, 2, 3… — 4 of each\)/.test(ih) && /labels print for each pallet/.test(src), { nums, flash });
 }
 
+// Owner (2026-12-03): "customer complains — the label got scanned, but our system shows 9300120787713692547926 (11/27) was never picked or packed;
+// if it wasn't picked and packed, why is it not on 🖨 Not printed? That is not the only one." → the Print Log READ it (it printed), so it was
+// never "not printed"; nobody picked / packed it → now its own list on the same tab: 📦 Printed but never picked or packed (ship day over).
+console.log('\n📦 Not printed? tab: labels printed (Print Log read) but never picked or packed, ship day over → listed');
+{
+  await get('/veeqo/autolabel/labels?status=new&limit=1');
+  ['label_print_queue', 'label_print_batch', 'ship_print_log', 'label_watch_checked'].forEach(t => sq.prepare('DELETE FROM ' + t).run());
+  const ago = h => new Date(Date.now() - h * 3600000).toISOString();
+  sq.prepare("INSERT OR REPLACE INTO app_config (key, value) VALUES ('label_print_watch_start', ?)").run(ago(24 * 6));
+  const lab = (n, tr) => Number(sq.prepare("INSERT INTO label_print_queue (order_id, alloc_id, order_number, channel, tracking, carrier, service, source, created_at, printed_at, printed_by, print_count, items) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,'[]')")
+    .run(n, n, n, 'eBay', tr, 'USPS', 'Ground', '{}', ago(73), ago(72), 'ST').lastInsertRowid);
+  const T = k => '93001207877136925479' + String(k).padStart(2, '0');
+  const ids = ['LP-1', 'LP-2', 'LP-3', 'LP-4'].map((n, i) => lab(n, T(i + 1)));
+  sq.prepare('INSERT INTO label_print_batch (ts, day, by_user, source, count, label_ids) VALUES (?,?,?,?,?,?)').run(ago(72), ago(72).slice(0, 10), 'ST', 'printer station', 4, JSON.stringify(ids));
+  for (let k = 1; k <= 4; k++) await post('/ship/print-log', { tracking: T(k) }); // all 4 printed: the Print Log read every one
+  await post('/ship/pick', { tracking: T(2), initials: 'PK' });                 // LP-2 picked
+  await post('/ship/scan', { tracking: T(3), initials: 'PA' });                 // LP-3 packed
+  // the Print Log scans above are "now"; put them back at print time (3 days ago), as on the day
+  sq.prepare('UPDATE ship_print_log SET timestamp = ?').run(new Date(Date.parse(ago(72)) + 60000).toISOString());
+  let w = await get('/veeqo/autolabel/print-watch');
+  const lost = (w.lost || []).map(l => l.order_number).join();
+  check('printed 3 days ago, all 4 read by the Print Log: LP-2 picked, LP-3 packed → fine; LP-1 and LP-4 never picked or packed → 📦 listed (not on "not printed")',
+    w.ok && (lost === 'LP-1,LP-4' || lost === 'LP-4,LP-1') && !w.missing.some(l => /^LP-/.test(l.order_number)) && w.lost.every(l => l.lost && l.scannedAt), { lost, missing: w.missing.map(l => l.order_number) });
+  await post('/veeqo/autolabel/print-watch', { action: 'checked', ids: [ids[3]], note: 'found it — shipped' });
+  w = await get('/veeqo/autolabel/print-watch');
+  check('…✓ Fix on LP-4 → off the list (who / why in the Auto Label log); LP-1 stays',
+    (w.lost || []).map(l => l.order_number).join() === 'LP-1' && sq.prepare("SELECT COUNT(*) n FROM autolabel_log WHERE action='print_watch_checked' AND order_number='LP-4' AND reason LIKE '%found it — shipped%'").get().n === 1, (w.lost || []).map(l => l.order_number));
+  // printed today (ship day not over) and never picked → not listed yet
+  const t5 = lab('LP-5', T(5)); sq.prepare('INSERT INTO label_print_batch (ts, day, by_user, source, count, label_ids) VALUES (?,?,?,?,?,?)').run(new Date(Date.now() - 20 * 60000).toISOString(), 'x', 'ST', 'printer station', 1, JSON.stringify([t5]));
+  await post('/ship/print-log', { tracking: T(5) });
+  w = await get('/veeqo/autolabel/print-watch');
+  check('…a label printed today, not picked yet → not listed (its ship day is not over)', !(w.lost || []).some(l => l.order_number === 'LP-5'), (w.lost || []).map(l => l.order_number));
+  const { readFileSync: rfLP } = await import('node:fs');
+  const ph = rfLP(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), xa = rfLP(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('function psNpLostRender(lost)'), ph.indexOf('window.psNpAll = function(on)'));
+  const el = { innerHTML: '' };
+  new Function('document', '_psAlEsc', src + '; psNpLostRender([{ id: 9, order_number: "08-1234-5678", channel: "eBay", carrier: "USPS", tracking: "9300120787713692547926", printedAt: "2026-11-27T15:00:00Z", scannedAt: "2026-11-27T15:01:00Z", printedBy: "ST", lost: true }]);')({ getElementById: () => el }, v => String(v));
+  check('…the tab shows "📦 Printed but never picked or packed (1)": order, tracking, printed / Print Log read, "❗ not picked · not packed", ✓ Fix; the tab badge counts them; in 🧩 Pages & Tabs',
+    /📦 Printed but never picked or packed \(1\)/.test(el.innerHTML) && /9300120787713692547926/.test(el.innerHTML) && /❗ not picked · not packed/.test(el.innerHTML) && /psNpFix\(9\)/.test(el.innerHTML)
+      && /b\.textContent = all\.length \+ lost\.length/.test(ph) && /id="ps-np-lost"/.test(ph) && /key: 'nplost'[^\n]*sel: '#ps-np-lost'/.test(xa), el.innerHTML.slice(0, 200));
+  ['label_print_queue', 'label_print_batch', 'ship_print_log', 'label_watch_checked'].forEach(t => sq.prepare('DELETE FROM ' + t).run());
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

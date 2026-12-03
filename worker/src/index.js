@@ -32385,7 +32385,11 @@ async function labelWatchCheck(env, nowMs) {
   }
   // missing = every label not picked up (as before); problems = its ship day is over and it was never picked / packed
   const missing = list.filter(l => l.state === 'missing' || l.state === 'problem').map(l => ({ ...l, problem: l.state === 'problem' }));
-  return { settings, hold, inRow, missing, problems: missing.filter(l => l.problem), awaiting: missing.filter(l => !l.problem), waiting: list.filter(l => l.state === 'waiting').length, picked: list.filter(l => l.state === 'picked').length, watched: list.length,
+  // 📦 Owner (2026-12-03, customer: "never got it" — 9300120787713692547926 printed 11/27, never picked or packed, and not on 🖨 Not printed?):
+  // the Print Log scanner READ the label (so it printed), but nobody scanned it at Picking or Packing, and its ship day is over → it went
+  // missing between the printer and the box. Listed apart (not "not printed"); ✓ Fix takes it off the same way (who / when / why kept).
+  const lost = list.filter(l => l.state === 'picked' && !l.pickAt && !l.packAt && nyKey(now) > l.shipDay && !checked.has(l.id)).map(l => ({ ...l, lost: true }));
+  return { settings, hold, inRow, missing, lost, problems: missing.filter(l => l.problem), awaiting: missing.filter(l => !l.problem), waiting: list.filter(l => l.state === 'waiting').length, picked: list.filter(l => l.state === 'picked').length, watched: list.length,
     later: list.filter(l => l.state === 'later') }; // 📜 Print Log missed it, but Picking / Packing scanned it — history only, no reminder
 }
 // 🖨 Labels bought but not printed: how many wait, since when, when the last one printed, and when the printer

@@ -2513,6 +2513,9 @@ body {
         <span id="ps-np-msg" style="font-size:12px;color:var(--text3)"></span>
       </div>
       <div id="ps-np-list" style="font-size:12.5px">Loading…</div>
+      <!-- 📦 Owner (2026-12-03): "customer says the label was scanned … our system shows it was never picked or packed (11/27) — why is it not on
+           Not printed?" → it DID print (the Print Log read it), then nobody picked / packed it: listed here, apart from "not printed". -->
+      <div id="ps-np-lost" style="font-size:12.5px;margin-top:14px"></div>
     </div>
   </div>
   <div class="ps-panel" id="ps-panel-printlog">
@@ -12493,7 +12496,9 @@ function psNpRows() { var age = parseInt((document.getElementById('ps-np-age') |
 window.psNpRender = function() {
   var box = document.getElementById('ps-np-list'), e = _psAlEsc; if (!box) return;
   var all = (window._psAlWatch && window._psAlWatch.missing) || [], L = psNpRows(), b = document.getElementById('ps-np-badge');
-  if (b) { b.textContent = all.length; b.style.display = all.length ? '' : 'none'; }
+  var lost = (window._psAlWatch && window._psAlWatch.lost) || [];
+  if (b) { b.textContent = all.length + lost.length; b.style.display = (all.length + lost.length) ? '' : 'none'; }
+  if (typeof psNpLostRender === 'function') psNpLostRender(lost);
   var t = function(x) { return x ? new Date(x).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
   if (!L.length) { box.innerHTML = '<div style="color:var(--green);font-weight:700">✅ Nothing here — every label printed ' + (all.length ? 'that long ago ' : '') + 'was scanned.' + (all.length ? ' <span style="color:var(--text3);font-weight:400">(' + all.length + ' newer ones — change "printed … ago")</span>' : '') + '</div>'; psNpCount(); return; }
   box.innerHTML = L.map(function(l) { var on = !!PSNP.sel[l.id];
@@ -12513,15 +12518,32 @@ function psNpCount() { var ids = psNpRows().filter(function(l) { return PSNP.sel
 // button so we can clear it out instead of it staying there". One label → ✓ checked (the same as the 🩺 Printing check's "I fixed it"): off this
 // list, nothing printed; who / when / why kept (label_watch_checked + the Auto Label log).
 window.psNpFix = async function(id) {
-  var l = ((window._psAlWatch && window._psAlWatch.missing) || []).find(function(x) { return x.id === id; }); if (!l) return;
-  var why = prompt('✓ Take ' + (l.order_number || 'this label') + ' off the "Not printed?" list without printing it?\n\nWhy (kept on record):', 'label cancelled in Veeqo');
+  var W0 = window._psAlWatch || {}, l = (W0.missing || []).find(function(x) { return x.id === id; }) || (W0.lost || []).find(function(x) { return x.id === id; }); if (!l) return;
+  var why = prompt('✓ Take ' + (l.order_number || 'this label') + ' off the "Not printed?" list without printing it?\n\nWhy (kept on record):', l.lost ? 'found it — shipped' : 'label cancelled in Veeqo');
   if (why == null) return;
   var d = await _psAlFetch('/veeqo/autolabel/print-watch', { method: 'POST', body: { action: 'checked', ids: [id], note: String(why || 'fixed — no print').slice(0, 200) } }).catch(function(e) { return { ok: false, error: e.message }; });
   if (!d || d.ok === false) { _psToast('✗ Not cleared — ' + ((d && d.error) || 'try again'), 'err'); return; }
   delete PSNP.sel[id];
   if (window._psAlWatch && window._psAlWatch.missing) window._psAlWatch.missing = window._psAlWatch.missing.filter(function(x) { return x.id !== id; });
+  if (window._psAlWatch && window._psAlWatch.lost) window._psAlWatch.lost = window._psAlWatch.lost.filter(function(x) { return x.id !== id; });
   psNpRender(); _psToast('✓ ' + (l.order_number || 'Label') + ' cleared — not printed (on record)', '');
 };
+// 📦 Printed (the Print Log read it) but never scanned at Picking or Packing, ship day over (owner 2026-12-03) — find the package
+function psNpLostRender(lost) {
+  var box = document.getElementById('ps-np-lost'), e = _psAlEsc; if (!box) return;
+  var t = function(x) { return x ? new Date(x).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  box.innerHTML = '<div style="font-size:15px;font-weight:800;color:#B45309;margin-bottom:4px">📦 Printed but never picked or packed' + (lost.length ? ' (' + lost.length + ')' : '') + '</div>'
+    + '<div style="color:var(--text3);margin-bottom:6px;line-height:1.5">The label <b>did print</b> (the Print Log scanner read it), but nobody scanned it at <b>Picking</b> or <b>Packing</b>, and its ship day is over. '
+    + 'The customer may never get it — find the package (or the label), or tap ✓ Fix to say what happened (kept on record). Last 7 days.</div>'
+    + (!lost.length ? '<div style="color:var(--green);font-weight:700">✅ None — every printed label was picked or packed.</div>'
+      : lost.map(function(l) {
+        return '<div class="ps-np-lost-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 4px;border-bottom:1px solid var(--border);background:#FFFBEB">'
+          + '<span style="font-family:var(--mono);font-weight:700">' + e(l.order_number) + '</span><span>' + e(l.channel || '') + '</span><span>' + e([l.carrier, l.service].filter(Boolean).join(' ')) + '</span>'
+          + '<span style="font-family:var(--mono);color:var(--text3)">' + e(l.tracking || '') + '</span>'
+          + '<span style="color:var(--text3)">printed ' + e(t(l.printedAt)) + (l.printedBy ? ' · ' + e(l.printedBy) : '') + ' · ✓ Print Log read ' + e(t(l.scannedAt)) + '</span>'
+          + '<span style="color:#B45309;font-weight:700">❗ not picked · not packed</span>'
+          + '<button type="button" class="ps-np-fix" onclick="psNpFix(' + l.id + ')" title="Found it / shipped another way — take it off this list (who / when / why kept)" style="margin-left:auto;padding:4px 10px;border-radius:7px;border:1.5px solid #15803D;background:#fff;color:#15803D;font-weight:800;font-size:12px;cursor:pointer">✓ Fix</button></div>'; }).join(''));
+}
 window.psNpAll = function(on) { psNpRows().forEach(function(l) { PSNP.sel[l.id] = on; }); psNpRender(); };
 window.psNpPrint = async function(btn) {
   var ids = psNpRows().filter(function(l) { return PSNP.sel[l.id]; }).map(function(l) { return l.id; });
@@ -12585,5 +12607,5 @@ window.psAlSlipAdd = async function() {
 };
 </script>
 <script src="shelf-map.js?v=20261107a"></script>
-<script src="xf-access.js?v=20261202c"></script>
+<script src="xf-access.js?v=20261203a"></script>
 </html>
