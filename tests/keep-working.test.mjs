@@ -16127,5 +16127,25 @@ console.log('\n📦 Not printed? tab: labels printed (Print Log read) but never 
   ['label_print_queue', 'label_print_batch', 'ship_print_log', 'label_watch_checked'].forEach(t => sq.prepare('DELETE FROM ' + t).run());
 }
 
+// ➕ Owner (2026-12-03, Reorder → Import check: read from lines 4,499 boxes · 335,428 pcs · 61,317 units, saved 4,498 · 335,128 · 61,257 — "why the read
+// from lines and saved is not match?"): the same part # twice on one pallet replaced the 1st line. Every line counted once, added together.
+{
+  console.log('\n➕ Packing list: the same part # twice on one pallet is ADDED, not replaced (read from lines = saved)');
+  const T = 'KW ADD 12-03', lines = [
+    { pallet: '7', part: '45-5-5=5', raw: '45-5-5=5', po: 'PO-1', cases: 3, pcs: 900, units: 180, pcsPerCtn: 300, row: '10' },
+    { pallet: '7', part: '45-5-5=5', raw: '45-5-5=5 ', po: 'PO-2', cases: 1, pcs: 300, units: 60, pcsPerCtn: 300, row: '11' },   // same pallet + part again (the lost carton)
+    { pallet: '7', part: '45-5-5=10', raw: '45-5-5=10', cases: 2, pcs: 400, units: 40, pcsPerCtn: 200, row: '12' },             // other pack size, same pallet
+    { pallet: '8', part: '45-5-5=5', raw: '45-5-5=5', cases: 2, pcs: 600, units: 120, pcsPerCtn: 300, row: '13' } ];            // same part, other pallet
+  const read = lines.reduce((a, l) => ({ c: a.c + l.cases, p: a.p + l.pcs, u: a.u + l.units }), { c: 0, p: 0, u: 0 });
+  const sv = await post('/reorder/fix/pallets', { title: T, vendor: 'KW', file: 'add.xlsx', lines });
+  const r7 = sq.prepare("SELECT cases, pcs, units, pcs_per_ctn ppc, po FROM reorder_pallet WHERE title = ? AND pallet = '7' AND part = '45-5-5=5'").get(T) || {};
+  check('Stock check — read from the lines 8 boxes · 2,200 pcs · 400 units = saved 8 · 2,200 · 400 ✅ (was −1 box, −300 pcs, −60 units); pallet 7 45-5-5=5 = 3 + 1 = 4 boxes, 1,200 pcs, 240 units (PO-1, PO-2 kept); =10 and pallet 8 unchanged',
+    sv.ok && sv.cases === read.c && sv.pcs === read.p && sv.units === read.u && read.c === 8 && read.p === 2200 && read.u === 400
+      && r7.cases === 4 && r7.pcs === 1200 && r7.units === 240 && r7.ppc === 300 && /PO-1/.test(r7.po) && /PO-2/.test(r7.po) && sv.lines === 3, { sv, read, r7 });
+  const sv2 = await post('/reorder/fix/pallets', { title: T, vendor: 'KW', file: 'add.xlsx', lines });
+  check('…the same file imported again → the same totals (8 · 2,200 · 400), never doubled', sv2.ok && sv2.cases === 8 && sv2.pcs === 2200 && sv2.units === 400, sv2);
+  sq.prepare('DELETE FROM reorder_pallet WHERE title = ?').run(T);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
