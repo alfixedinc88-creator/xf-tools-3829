@@ -3150,9 +3150,25 @@ async function reorderSavePallets(request, env, session) {
   if (!lines.length) return _roResp({ ok: false, error: 'No pallet lines' }, 400);
   const now = new Date().toISOString(), t = (v, n) => String(v == null ? '' : v).trim().slice(0, n || 200), f = v => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; };
   const keep = new Set(), stmts = [];
+  // ➕ Owner (2026-12-03, Import check: read from lines 4,499 boxes · 335,428 pcs · 61,317 units, saved 4,498 · 335,128 · 61,257): the same part #
+  // twice on one pallet (two lines in the packing list — two PO lines, or two vendor names that clean up to the same part #) was saved as ONE row and
+  // the 2nd line REPLACED the 1st (−1 box, −300 pcs, −60 units — and the part's on-the-way qty, built from the pallets, short the same). Now the lines
+  // of one pallet + part # are ADDED together first: boxes + boxes, pcs + pcs, units + units; every PO / row / name kept.
+  const grp = new Map();
   for (const l of lines) {
     const pallet = t(l.pallet, 80), part = reorderCleanPart(l.part), cases = f(l.cases);
     if (!pallet || !part || !(cases > 0)) continue;
+    const k = pallet + '|' + part, g = grp.get(k);
+    if (!g) { grp.set(k, { pallet, part, cases, pcs: f(l.pcs), units: f(l.units), ppc: f(l.pcsPerCtn), po: [t(l.po, 60)], raw: [t(l.raw || l.part, 80)], desc: t(l.description, 200), row: [t(l.row, 40)] }); continue; }
+    const add = (a, b) => (a == null && b == null ? null : (a || 0) + (b || 0));
+    g.cases += cases; g.pcs = add(g.pcs, f(l.pcs)); g.units = add(g.units, f(l.units));
+    if (g.ppc != null && f(l.pcsPerCtn) !== g.ppc) g.ppc = null; // two lines with different pcs a box → no single pcs a box
+    g.po.push(t(l.po, 60)); g.raw.push(t(l.raw || l.part, 80)); g.row.push(t(l.row, 40));
+  }
+  const uniq = a => [...new Set(a.filter(Boolean))];
+  for (const g of grp.values()) {
+    const pallet = g.pallet, part = g.part, cases = Math.round(g.cases * 10000) / 10000;
+    const l = { po: uniq(g.po).join(', '), raw: uniq(g.raw).join(' + '), description: g.desc, pcs: g.pcs, units: g.units, pcsPerCtn: g.ppc, row: uniq(g.row).join(',') };
     keep.add(pallet + '|' + part);
     stmts.push(env.DB.prepare(`INSERT INTO reorder_pallet (title, vendor, file, pallet, po, part, raw_part, description, cases, pcs, units, pcs_per_ctn, src_row, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(title, vendor, pallet, part) DO UPDATE SET file = excluded.file, po = excluded.po,
