@@ -16088,6 +16088,58 @@ console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held
     /if \(invMode === "out" && loc\.heldCases > 0\) pendingBadge \+= " <span class='inv-held-badge'[^\n]*🔒 " \+ loc\.heldCases \+ " held for Big Company"/.test(ih), null);
 }
 
+// Owner (2026-12-03): "in the Shipment Builder we click Our UPC → Amazon if we use the Amazon label — if I forget to do it, how can we stop it now?
+// check anything maybe not done yet … when they scan it to put on the pallet, stop it, let them know it was for the Amazon label, make a way to stop it"
+console.log('\n🅰 Box check STOPS a box whose bags need Amazon\'s label: scan one bag (FNSKU) or → packing room; boxes passed before are listed');
+{
+  sq.prepare(`INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('978-1-1','amz a','978-1-1=10','GARAGE',5,100), ('978-2-2','amz b','978-2-2=10','GARAGE',5,100)`).run();
+  const box = (ss, part, sku, seq, fnsku) => ({ sscc: ss, sku, part, seq, units: 10, loc: 'GARAGE', prev: false, fnsku });
+  await post('/awd/label-map', { shipment: 'AMZ-PAL1', labels: [box('301952611628559081', '978-1-1=10', '978-1-1=10X', '1-2', 'X00AAAAAA1'), box('301952611628559082', '978-1-1=10', '978-1-1=10X', '2-2', 'X00AAAAAA1'),
+    box('301952611628559091', '978-2-2=10', '978-2-2=10-', '1-1', 'B0AMZTEST1')] });
+  // 978-2-2=10 was put on PALLET 1 BEFORE anyone ticked ✅ Amazon for it (its box label shows the ASIN, so nothing stopped it) …
+  await post('/awd/box-pallet', { sscc: '301952611628559091', kind: 'ok', productPart: '978-2-2=10', note: '' });
+  await post('/awd/box-pallet', { sscc: '301952611628559091', kind: 'pallet', pallet: 1 });
+  // … then the owner ticks ✅ Amazon in the Shipment Builder
+  const tick = await post('/inventory/amazon-barcode/choice', { items: [{ sku: '978-2-2=10-', asin: 'B0AMZTEST1', amazon: true }] });
+  const sum0 = await get('/awd/box-pallet?shipment=AMZ-PAL1');
+  check('🛑 the pallet check lists the box already passed: 978-2-2=10 Box 1-1 on PALLET 1 — its listing is now ✅ Amazon (ticked) and no bag was checked; the 978-1-1 boxes (not scanned yet) are not listed',
+    tick.ok && (sum0.amzCheck || []).length === 1 && sum0.amzCheck[0].sscc === '301952611628559091' && sum0.amzCheck[0].kind === 'pallet' && sum0.amzCheck[0].pallet === 1 && /ticked ✅ Amazon/.test(sum0.amzCheck[0].why), sum0.amzCheck);
+  const { readFileSync: rfA } = await import('node:fs');
+  const ihA = rfA(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), awA = rfA(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const code = ihA.slice(ihA.indexOf('  var BXC = { label: null };'), ihA.indexOf('  window.invBoxCheckDay = function() {'));
+  const els = {}, gP = id => els[id] || (els[id] = { innerHTML: '', textContent: '', focus() {} }), flashes = [];
+  const wF = (u, o) => call(u, o && o.method ? { method: o.method, headers: H, body: o.body } : { headers: H });
+  const B = new Function('g', 'wFetch', 'W', 'invAmzBcLoad', 'invPost', 'ckE', 'invBoxCheckDay', 'navigator', 'window', 'invFlash', 'xfrFmtT', 'invMe', code + '; return window;')(
+    gP, wF, '', async () => ({ list: [] }), (u, o) => call(u, { method: 'POST', headers: H, body: o.body }), v => String(v == null ? '' : v), () => {}, {}, {}, m => flashes.push(m), v => String(v || ''), () => 'TS');
+  const wait = () => new Promise(r => setTimeout(r, 120));
+  const scan = async v => { B.invBoxCheckScan(v); await wait(); await wait(); };
+  const res = () => gP('inv-bc-res').innerHTML, rows = () => (res().match(/class="inv-bxs-row" data-k="[a-z]+"/g) || []).map(x => x.split('"')[3]).join(',');
+  const last = async ss => { const d = await get('/awd/box-pallet?sscc=' + ss); return d.box || {}; };
+  await scan('00301952611628559081'); const h1 = res();
+  await scan('978-1-1=10'); const h2 = res(), r2 = rows(), sv2 = await last('301952611628559081');
+  check('🅰 978-1-1=10X (Amazon\'s box label FNSKU X00AAAAAA1): the screen says "AMAZON LABEL on every BAG — FNSKU X00AAAAAA1"; the right box scanned → 🛑 STOP — open it and scan ONE BAG; the box is NOT passed (still ⬜, nothing saved as ✅)',
+    /AMAZON LABEL on every BAG — FNSKU X00AAAAAA1/.test(h1) && /class="inv-bxs-amz-stop"[\s\S]*🛑 STOP — AMAZON LABEL[\s\S]*scan ONE BAG/.test(h2) && r2 === 'wait,wait' && !sv2.kind, { r2, sv2, h2: h2.slice(0, 400) });
+  await scan('810000000017'); const h3 = res(), r3 = rows();
+  check('…a bag with OUR UPC scanned (810000000017) → ❌ "That is NOT Amazon\'s label — it is a UPC: this bag has OUR barcode", still stopped, still ⬜', /class="inv-bxs-amz-bad"[\s\S]*NOT Amazon's label[\s\S]*this bag has OUR barcode/.test(h3) && /inv-bxs-amz-stop/.test(h3) && r3 === 'wait,wait', { r3 });
+  await scan('X00AAAAAA1'); await wait(); const h4 = res(), r4 = rows(), sv4 = await last('301952611628559081');
+  check('…a bag with Amazon\'s FNSKU X00AAAAAA1 → ✅ AMAZON LABEL on the bags ✓; the box is ✅ (kept on the server with "AMZ✓ bag X00AAAAAA1", who)', /✅ AMAZON LABEL on the bags ✓/.test(h4) && r4 === 'ok,wait' && sv4.kind === 'ok' && /AMZ✓ bag X00AAAAAA1/.test(sv4.note) && sv4.by_user, { r4, sv4 });
+  await scan('978-1-1=10'); B.invBxsAmzRebag(); await wait(); const r5 = rows(), sv5 = await last('301952611628559082');
+  check('…Box 2-2: STOP → "🏷 The bags have OUR UPC → PACKING ROOM" → the box goes to the packing room (kept: "🅰 needs Amazon label X00AAAAAA1 on every bag")', r5 === 'ok,rebag' && sv5.kind === 'rebag' && /needs Amazon label X00AAAAAA1 on every bag/.test(sv5.note), { r5, sv5 });
+  B.invBxsFixed(1); const h6 = res(), r6 = rows(); await scan('X00AAAAAA1'); await wait(); const r7 = /Scan the PALLET label for 2 boxes/.test(res()) ? 'pallet-step' : rows(), sv7 = await last('301952611628559082');
+  check('…relabeled → ✓ Fixed does NOT pass it by itself: STOP again until one bag is scanned → X00AAAAAA1 → ✅ (AMZ✓) → both boxes ✅ → scan the PALLET for 2 boxes', /inv-bxs-amz-stop/.test(h6) && r6 === 'ok,rebag' && r7 === 'pallet-step' && sv7.kind === 'ok' && /AMZ✓/.test(sv7.note), { r6, r7, sv7 });
+  B.invBxsClose && B.invBxsClose(); await wait();
+  await scan('00301952611628559091'); const h8 = res();
+  check('🅰 the box put on PALLET 1 before the tick: its label → "AMAZON LABEL on every BAG" + "🛑 1 box is already on a pallet with NO bag check: Box 1-1 (PALLET 1) — 📤 take it off → check the bags"',
+    /class="inv-bxs-amz-pal"[\s\S]*1 box is already on a pallet with NO bag check: Box 1-1 \(PALLET 1\)/.test(h8), h8.slice(0, 600));
+  const sum1 = await get('/awd/box-pallet?shipment=AMZ-PAL1');
+  check('…the pallet check (AWD Planner 🟫) still lists only that box; the 2 checked ones (AMZ✓) are not; the AWD Planner shows the list in red',
+    (sum1.amzCheck || []).map(x => x.sscc).join() === '301952611628559091' && /class="awd-pal-amz"[\s\S]{0,300}need AMAZON\\'s label on the bags but were passed with NO bag check/.test(awA), sum1.amzCheck);
+  // a listing with our UPC (no tick, ASIN on the label) is never stopped — the earlier Box check checks above stay as they were
+  check('…only listings that need Amazon\'s barcode stop (ticked ✅ Amazon, or Amazon\'s box label has an X0… FNSKU); others pass as before',
+    /if \(kind === 'ok' && S\.amz && !b\.amzOk\) return invBxsAmzStop/.test(ihA) && /BXS\.amz = d\.amz && d\.amz\.need \? d\.amz : null/.test(ihA), null);
+  sq.exec("DELETE FROM master_list WHERE part_num LIKE '978-%'; DELETE FROM awd_label_map WHERE shipment = 'AMZ-PAL1'; DELETE FROM awd_box_scan WHERE shipment = 'AMZ-PAL1'; DELETE FROM amazon_barcode_choice WHERE sku = '978-2-2=10'");
+}
+
 // Owner (2026-12-03): "for the reorder planner I want to see the total cost if we import that order right now, and check the PO recommendations
 // working fine or not, I am going to make order right now"
 console.log('\n💲 Reorder: what this order costs (same math as the ⬇ vendor file) · ⚠ PO Recommendations is not an order list');

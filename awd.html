@@ -3114,7 +3114,13 @@ async function awdPalShow() {
   const b = 'padding:5px 10px;border-radius:7px;border:1.5px solid #B45309;background:#fff;color:#B45309;font-weight:800;font-size:12px;cursor:pointer;margin:3px 4px 0 0';
   const head = '<div style="font-weight:800">🟫 Pallet check — ' + h(d.shipment) + ': <span style="color:#15803D">' + on + ' label' + (on === 1 ? '' : 's') + ' ON a pallet</span> · <span style="color:' + (L.length ? '#B45309' : '#15803D') + '">⚠ ' + L.length + ' NOT on a pallet yet</span> · ' + all + ' labels in all'
     + (d.prev ? ' <span style="font-weight:400;color:#64748B">(' + d.prev + ' of them PREVIOUS PACKED)</span>' : '') + ' <button type="button" style="' + b + '" onclick="awdPalShow()">↻</button></div>'
-    + (on + L.length !== all ? '<div style="color:#DC2626;font-weight:700">⚠ ' + on + ' + ' + L.length + ' ≠ ' + all + ' labels — something is not counted</div>' : '');
+    + (on + L.length !== all ? '<div style="color:#DC2626;font-weight:700">⚠ ' + on + ' + ' + L.length + ' ≠ ' + all + ' labels — something is not counted</div>' : '')
+    // 🅰 Owner (2026-12-03): "if I forget to tick the Amazon label … check to see anything maybe not done yet" — boxes passed (✅ / on a pallet) whose
+    // listing needs Amazon's barcode on the bags, with no bag scanned. The phones' 🔍 Box check now stops them; these were passed before.
+    + ((d.amzCheck || []).length ? '<div class="awd-pal-amz" style="margin-top:6px;padding:7px 9px;border-radius:7px;background:#FEE2E2;border:1.5px solid #DC2626;color:#991B1B;font-size:12.5px">'
+      + '<b>🛑 ' + d.amzCheck.length + ' box' + (d.amzCheck.length === 1 ? '' : 'es') + ' need AMAZON\'s label on the bags but were passed with NO bag check</b> — on the phone: scan its Amazon label'
+      + ' (on a pallet: 📤 take it off), open it, scan ONE BAG (Amazon\'s FNSKU) or send it to the packing room:<br>'
+      + d.amzCheck.map(x => '<span style="white-space:nowrap"><b>' + h(x.part || x.sku) + '</b> Box ' + h(x.seq) + ' · ' + (x.kind === 'pallet' ? 'PALLET ' + h(x.pallet) : '✅ labeled, no pallet') + (x.fnsku ? ' · ' + h(x.fnsku) : '') + '</span>').join(' · ') + '</div>' : '');
   // the right column: just the totals; the list itself is the wide panel under the Shipment Builder
   el.innerHTML = '<div style="border:2px solid ' + (L.length ? '#D97706' : '#15803D') + ';border-radius:8px;padding:8px">' + head
     + (L.length ? '<a href="#awd-lbl-pal-wide" onclick="var w=document.getElementById(\'awd-lbl-pal-wide\');if(w)w.scrollIntoView({behavior:\'smooth\'});return false" style="color:#B45309;font-weight:700">⬇ See all ' + L.length + ' below (full width) + 🖨 reprint</a>'

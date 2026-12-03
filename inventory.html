@@ -2488,6 +2488,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       if (BXS.step === 'pallet') return window.invBxsPallet(v);
       var ssx = invBcSscc(v);
       if (!ssx) return window.invBxsBox(v);
+      if (BXS.amzWait != null) { BXS.amzWait = null; BXS.amzNote = ''; } // 🅰 another box label while waiting for a bag → that box stays ⬜ (not passed)
       var k = -1; BXS.boxes.forEach(function(b, i) { if (b.sscc === ssx) k = i; });
       if (k >= 0) { BXS.cur = k; if (!invBxsWaiting(BXS.boxes[k]) && typeof invBxsDup === 'function') return invBxsDup(BXS, k); invBxsRender(); return; } // another label of the same SKU → that box (⚠ already scanned → said)
       // 🟫 Owner (2026-10-28, "pallet 1 has 14 full cases with 14 Amazon labels, the record shows 7"): another SKU's label while boxes of this
@@ -2555,6 +2556,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
         boxes.forEach(function(x, i) { if (x.sscc === ss) k = i; });
         if (!boxes.length) { if (res) res.innerHTML = '<div style="font-weight:700">⚠ No Amazon boxes saved for ' + ckE(b.sku) + '</div>'; return; }
         BXS = { ship: d.shipment, sku: b.sku || b.part, part: String(b.part || '').toUpperCase(), name: b.name || '', fnsku: String(b.fnsku || '').trim().toUpperCase(), boxes: boxes, prev: prev, cur: k, step: 'scan', each: BXC.each, q: Promise.resolve() };
+        BXS.amz = d.amz && d.amz.need ? d.amz : null; invBxsAmzReset(BXS);
         var hit = -1; boxes.forEach(function(x, i) { if (x.sscc === ss) hit = i; });
         var wasPrev = false;
         if (hit >= 0 && !invBxsWaiting(boxes[hit]) && typeof invBxsDup === 'function') return invBxsDup(BXS, hit); // ⚠ this box was scanned already
@@ -2569,6 +2571,63 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     return S && /^X0/.test(S.fnsku || '') ? '<div style="margin-top:8px;padding:8px;border-radius:8px;background:#fff7ed;color:#b45309;font-size:15px;font-weight:900">🅰 The BAGS also need AMAZON\'s barcode (FNSKU '
       + ckE(S.fnsku) + ') — not our UPC</div>' : '';
   }
+  // 🅰 Owner (2026-12-03): "if I forget to tick the Amazon label in the Shipment Builder — when they scan it to put on the pallet, STOP it, let them
+  // know it is for the Amazon label, make sure we label it with Amazon's label". A listing that needs Amazon's barcode on the BAGS (ticked ✅ Amazon,
+  // or Amazon's box label has an X0… FNSKU — from the server, d.amz) never goes ✅ / on a pallet until ONE BAG is scanned showing Amazon's FNSKU
+  // (kept in the box's note: "AMZ✓ bag X0…"). Bags with our UPC → 🏷 the packing room. A box passed before this check (✅ / 🟫 without AMZ✓)
+  // goes back to ⬜ to check; one already on a pallet is listed in red to take off and check.
+  function invBxsAmzReset(S) {
+    if (!S || !S.amz) return;
+    S.boxes.forEach(function(b) { if (/AMZ✓/.test(b.note || '')) { b.amzOk = true; return; } if (b.kind === 'ok') { b.kind = ''; b.note = '🅰 check the bags: Amazon label'; } });
+  }
+  function invBxsAmzHead(S) {
+    if (!S || !S.amz) return '';
+    var onPal = S.boxes.filter(function(b) { return b.kind === 'pallet' && !b.amzOk; });
+    return '<div class="inv-bxs-amz" style="margin-top:6px;padding:9px;border-radius:9px;background:#fff7ed;border:2.5px solid #ea580c;color:#9a3412">'
+      + '<div style="font-size:16px;font-weight:900">🅰 AMAZON LABEL on every BAG' + (S.amz.fnsku ? ' — FNSKU ' + ckE(S.amz.fnsku) : '') + '</div>'
+      + '<div style="font-size:12.5px;font-weight:700">Not our UPC. Each box: scan the box, then open it and scan ONE BAG — it must be Amazon\'s label' + (S.amz.why ? ' <span style="font-weight:400">(' + ckE(S.amz.why) + ')</span>' : '') + '</div>'
+      + (onPal.length ? '<div class="inv-bxs-amz-pal" style="margin-top:6px;padding:7px;border-radius:7px;background:#fee2e2;color:#991b1b;font-weight:800">🛑 ' + onPal.length + ' box' + (onPal.length === 1 ? ' is' : 'es are') + ' already on a pallet with NO bag check: '
+        + onPal.map(function(b) { return 'Box ' + ckE(b.seq) + ' (PALLET ' + ckE(b.pallet) + ')'; }).join(' · ') + ' — scan its Amazon label → 📤 take it off → check the bags</div>' : '')
+      + '</div>';
+  }
+  function invBxsAmzStop(S, k, note) {
+    var b = S.boxes[k]; if (!b) return;
+    S.amzWait = k; S.amzNote = note || ''; S.cur = k; if (navigator.vibrate) navigator.vibrate([400, 150, 400]);
+    invBxsAmzScreen(S, '');
+  }
+  function invBxsAmzScreen(S, extra) {
+    var b = S.boxes[S.amzWait], st = g('inv-bc-step'); if (!b) return;
+    if (st) st.textContent = '🅰 STOP — open Box ' + b.seq + ' and scan ONE BAG (Amazon\'s label)';
+    invBxsRender('<div class="inv-bxs-amz-stop" style="margin-top:8px;padding:14px;border-radius:12px;background:#dc2626;color:#fff;text-align:center">'
+      + '<div style="font-size:22px;font-weight:900">🛑 STOP — AMAZON LABEL</div>'
+      + '<div style="font-size:15px;font-weight:800;margin-top:4px">Box ' + ckE(b.seq) + ' (' + ckE(S.sku) + '): every bag needs AMAZON\'s barcode' + (S.amz.fnsku ? ' ' + ckE(S.amz.fnsku) : ' (X0…)') + ', NOT our UPC.</div>'
+      + '<div style="font-size:14px;margin-top:6px">Open the box and <b>scan ONE BAG</b> now.</div>' + (extra || '')
+      + '<button type="button" class="inv-bxs-amz-rebag" onclick="invBxsAmzRebag()" style="margin-top:10px;width:100%;padding:12px;border-radius:9px;border:none;background:#fff;color:#c2410c;font-weight:900;font-size:15px;cursor:pointer">🏷 The bags have OUR UPC → PACKING ROOM: put Amazon\'s label on every bag</button>'
+      + '<button type="button" onclick="invBxsAmzCancel()" style="margin-top:6px;width:100%;padding:8px;border-radius:9px;border:1.5px solid #fff;background:transparent;color:#fff;font-weight:700;cursor:pointer">↩ Not this box — back (it stays ⬜ to scan)</button></div>');
+  }
+  function invBxsAmzBag(S, code) {
+    var k = S.amzWait, b = S.boxes[k]; if (!b) { S.amzWait = null; return; }
+    var c = String(code || '').trim().toUpperCase(), ok = S.amz.fnsku ? c === S.amz.fnsku : /^X0[0-9A-Z]{8}$/.test(c);
+    if (!ok) { if (navigator.vibrate) navigator.vibrate([400, 150, 400]);
+      return invBxsAmzScreen(S, '<div class="inv-bxs-amz-bad" style="margin-top:8px;padding:8px;border-radius:8px;background:#fff;color:#991b1b;font-weight:900;font-size:15px">❌ That is NOT Amazon\'s label (scanned ' + ckE(c) + ')'
+        + (/^\d{8,14}$/.test(c) ? ' — it is a UPC: this bag has OUR barcode' : '') + '. Put Amazon\'s label on every bag (🏷 below), or scan a bag that has it.</div>'); }
+    var note = (S.amzNote ? S.amzNote + ' · ' : '') + 'AMZ✓ bag ' + c;
+    b.kind = 'ok'; b.amzOk = true; b.note = note; b.by = invBxsMe(); b.at = new Date().toISOString(); S.amzWait = null; S.amzNote = '';
+    invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part || S.part }, 'ok', { productPart: b.part || S.part, note: note }).then(function() { invBcPalletsSoon(); });
+    invBxsNext();
+    var left = S.boxes.filter(invBxsWaiting).length, ready = S.boxes.filter(function(x) { return x.kind === 'ok'; }).length;
+    if (!left && ready) S.step = 'pallet';
+    invBxsRender(invBcBig('var(--green)', '✅ AMAZON LABEL on the bags ✓ (' + ckE(c) + ')<div style="font-size:13px;font-weight:600;margin-top:4px">Box ' + ckE(b.seq) + ' — put the Amazon box label on it' + (!left && ready ? ' → then the PALLET' : '') + '</div></div>'));
+  }
+  window.invBxsAmzRebag = function() {
+    var S = BXS, b = S && S.boxes[S.amzWait]; if (!b) return;
+    var note = '🅰 needs Amazon label ' + (S.amz.fnsku || 'X0…') + ' on every bag (had our UPC)';
+    b.kind = 'rebag'; b.note = note; b.by = invBxsMe(); b.at = new Date().toISOString(); S.amzWait = null; S.amzNote = '';
+    invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part || S.part }, 'rebag', { productPart: b.part || S.part, note: note }).then(function() { invBcPalletsSoon(); });
+    invBxsNext();
+    invBxsRender(invBcBig('#ea580c', '🏷 Box ' + ckE(b.seq) + ' → PACKING ROOM: Amazon\'s label (' + ckE(S.amz.fnsku || 'FNSKU') + ') on every bag<div style="font-size:13px;font-weight:600;margin-top:4px">When done: ✓ Fixed — then scan one bag to prove it</div>'));
+  };
+  window.invBxsAmzCancel = function() { var S = BXS; if (!S) return; S.amzWait = null; S.amzNote = ''; invBxsRender(); };
   function invBxsWaiting(b) { return !b.kind || b.kind === 'mismatch' || b.kind === 'off'; } // 📤 taken off a pallet → scan it again
   var BXS_TXT = { '': ['⬜', 'scan this box', 'var(--text3)'], ok: ['✅', 'whole box — Amazon label on, waiting for a pallet', 'var(--green)'], pallet: ['🟫', 'on PALLET', 'var(--green)'],
     split: ['✂', 'recount, or separate the box', '#ca8a04'], rebag: ['🏷', 'in the packing room — rebag + label', '#ea580c'], mismatch: ['❌', 'not a match — scan the right box', 'var(--red)'],
@@ -2579,6 +2638,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     var x = '<button type="button" class="inv-bxs-x" onclick="invBxsClose()" title="Close — everything done so far is kept" style="flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:1.5px solid var(--border);background:var(--bg);color:var(--text2);font-size:18px;cursor:pointer">✕</button>';
     var head = '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div><div style="font-size:16px;font-weight:900">📦 ' + ckE(S.sku) + ' — ' + S.boxes.length + ' Amazon box' + (S.boxes.length === 1 ? '' : 'es') + (S.prev ? ' <span style="font-weight:400;font-size:12px;color:var(--text3)">(' + S.prev + ' of them PREVIOUS PACKED)</span>' : '') + '</div>'
       + '<div style="font-size:12px;color:var(--text2)">' + ckE(S.name) + ' · ' + ckE(S.ship) + '</div></div>' + x + '</div>';
+    head += invBxsAmzHead(S);
     if (S.step === 'pallet') {
       if (st) st.textContent = '2️⃣ Scan the PALLET label (PALLET 1, 2, 3…) for the ' + ready + ' box' + (ready === 1 ? '' : 'es') + ' with the Amazon label on';
       res.innerHTML = '<div class="inv-bxs" style="border:2px solid var(--green);border-radius:12px;padding:10px">' + head
@@ -2674,7 +2734,8 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     S.q = (S.q || Promise.resolve()).then(function() { return invBxsBox1(S, code); }).catch(function() {});
   };
   function invBxsBox1(S, code) {
-    if (BXS !== S || S.step === 'pallet') return; var b = S.boxes[S.cur];
+    if (BXS !== S) return; if (S.amzWait != null) return invBxsAmzBag(S, code);
+    if (S.step === 'pallet') return; var b = S.boxes[S.cur];
     if (!b || !invBxsWaiting(b)) { invBxsNext(); b = S.boxes[S.cur]; if (!b || !invBxsWaiting(b)) { invFlash('Every box is scanned — ➡ scan the PALLET, or ✕', 'warn'); return; } }
     var want = invDashFix(b.part || S.part); // =10-X = =10X (owner 2026-10-30)
     // ⚡ the exact part # needs no extra trip; only a different one asks "is it sold as a whole case of …?" (once, kept on the phone)
@@ -2689,6 +2750,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       invPost(W + '/inventory/box-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: b.sscc, product: code, labelPart: want, productPart: got, ok: ok, at: new Date().toISOString() }) })
         .then(function(r) { return r.json(); }).then(function() { clearTimeout(BXC.dayT); BXC.dayT = setTimeout(invBoxCheckDay, 1500); }).catch(function() {});
       var done = function(kind, note, big) {
+        if (kind === 'ok' && S.amz && !b.amzOk) return invBxsAmzStop(S, S.boxes.indexOf(b), note); // 🅰 STOP: the bags need Amazon's barcode — scan one bag first
         if (kind === 'ok' && big && /<\/div>$/.test(big)) big = big.slice(0, -6) + invBxsBag(S) + '</div>'; // 🅰 Amazon's bag barcode, only where its FNSKU is X00…
         b.kind = kind; b.note = note || ''; b.by = invBxsMe(); b.at = new Date().toISOString();
         invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: want }, kind, { productPart: got, note: note || '' }).then(function() { invBcPalletsSoon(); });
@@ -2718,7 +2780,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       });
     });
   };
-  window.invBxsFixed = function(i) { var S = BXS, b = S && S.boxes[i]; if (!b) return; b.kind = 'ok'; b.by = invBxsMe(); var was = b.note;
+  window.invBxsFixed = function(i) { var S = BXS, b = S && S.boxes[i]; if (!b) return; if (S.amz && !b.amzOk) return invBxsAmzStop(S, i, 'fixed (' + (b.note || '') + ')'); b.kind = 'ok'; b.by = invBxsMe(); var was = b.note;
     invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part }, 'ok', { productPart: b.part, note: 'fixed (' + (was || '') + ')' }).then(function() { invBcPallets(); }); b.note = 'fixed';
     if (!S.boxes.filter(invBxsWaiting).length) S.step = 'pallet'; invBxsRender(); };
   window.invBxsPick = function(i) { if (BXS && BXS.boxes[i]) { BXS.cur = i; invBxsRender(); } };
