@@ -1338,6 +1338,12 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
         <div class="launcher-card-title">Inventory</div>
         <div class="launcher-card-desc">Scan cases in/out, log locations, approve with management PIN</div>
       </div>
+      <!-- 🏢 Owner (2026-12-03): Stock Out Big Company on the front page, its own box; each part its own tab -->
+      <div class="launcher-card" id="xf-bigco-card" onclick="window.location.href='bigco.html'" style="border-color:#dbeafe">
+        <div class="launcher-card-icon">🏢</div>
+        <div class="launcher-card-title">Stock Out Big Company</div>
+        <div class="launcher-card-desc">AWD shipments ready, scan a Big Company label, look up an item, box check → PALLET, Pull List</div>
+      </div>
       <div class="launcher-card" onclick="window.location.href='packship.html'" style="border-color:#e8f7ee">
         <div class="launcher-card-icon">📦</div>
         <div class="launcher-card-title">Pack &amp; Ship</div>
@@ -3529,5 +3535,5 @@ function showToast(msg) {
 
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261203a"></script>
+<script src="xf-access.js?v=20261203b"></script>
 </html>

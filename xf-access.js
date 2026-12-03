@@ -303,6 +303,9 @@ document.addEventListener('input', function (e) {
         { key: 'dupes', label: '⚠️ Double Print Warning', sel: '#ps-print-dupe-card' },
         { key: 'autoprint', label: '🤖 Auto print report', sel: '#ps-ap-card' },
         { key: 'summary', label: 'Printed by person', sel: '#ps-pl-summary' } ] }] },
+    // 🏢 Owner (2026-12-03): Stock Out Big Company — its own front-page box (bigco.html → inventory.html#bigco). Its tabs are check marks under
+    // 📋 Inventory → 🏢 Stock Out Big Company (the same screen), so the rules already set there keep working.
+    { key: 'bigco', file: 'bigco.html', name: '🏢 Stock Out Big Company', needs: 'Ops / Mobile / Mgmt', card: card('bigco.html'), tabs: [] },
     { key: 'todo', file: 'todo.html', name: '✅ To-Do', needs: 'any sign-in', card: card('todo.html'), tabs: [ // 🗂 its own page since 2026-11-25 (owner); sections Office / Warehouse / Maintenance
       { key: 'office', label: '🧑‍💼 Office', sel: '#td-tab-office' }, { key: 'warehouse', label: '🏭 Warehouse', sel: '#td-tab-warehouse' },
       { key: 'maintenance', label: '🔧 Maintenance', sel: '#td-tab-maintenance' } ], parts: [
