@@ -373,6 +373,7 @@ document.addEventListener('input', function (e) {
         { key: 'import', label: 'Vendor sheets import', sel: '#ro-panel-reorder > div:has(> #rvo-imp-file)' },
         { key: 'onway', label: 'On the way', sel: '#rvo-inc' },
         { key: 'ordered', label: 'Ordered', sel: '#rvo-ord' },
+        { key: 'vcompare', label: "⬆ Compare with the vendor's sheet (What's left: what they still have)", sel: '.rvo-vcmp-btn' },
         { key: 'history', label: '🕘 History', sel: '#rvo-hist-box' },
         { key: 'fixes', label: '📝 Saved fixes', sel: '#rvo-fixes-box' } ] },
       { key: 'po', label: '📦 PO Cases', sel: '#ro-tab-po', parts: [
