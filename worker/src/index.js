@@ -11656,6 +11656,7 @@ const _app = {
     if (url.pathname === '/awd/activity' && (method === 'GET' || method === 'POST')) return await awdActivity(request, url, env, session); // 🕘 Shipment Builder history
     if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env);
     if (url.pathname === '/awd/sku-override' && (method === 'GET' || method === 'POST')) return await awdSkuOverride(request, env, session);
+    if (url.pathname === '/awd/relabel' && (method === 'GET' || method === 'POST')) return await awdRelabel(request, url, env, session); // ♻ Scan for relabeling → the UPC page prints
     if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
     if (url.pathname === '/awd/box-upc' && method === 'GET') return await awdBoxUpc(url, env); // 🏷 the outside box UPC written on the box labels
@@ -18968,7 +18969,7 @@ async function palletFoundIn(request, env, session) {
 const OUTBOX_PATHS = new Set(['/todo', '/inventory/log', '/inventory/transfer', '/inventory/containers/upc-issue', '/inventory/containers/recheck',
   '/inventory/containers/short', '/inventory/containers/pcs-check', '/inventory/containers/pallet-count', '/inventory/containers/extra',
   '/inventory/containers/mark-moved', '/inventory/containers/found-in', '/inventory/recount/column-done', '/inventory/barcode-job', '/inventory/barcode-job/stuck',
-  '/inventory/stockin-list/add', '/inventory/stockin-list/remove', '/inventory/stockin-list/put']);
+  '/inventory/stockin-list/add', '/inventory/stockin-list/remove', '/inventory/stockin-list/put', '/awd/relabel']);
 async function palletCountLog(request, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   const b = await request.json().catch(() => ({}));
@@ -23099,6 +23100,42 @@ async function apxGetItem(env, sku) {
 // 🚫 Owner (2026-12-02): "some listings Amazon doesn't allow us to ship in any more — we need brand approval (the listing got hacked, someone
 // changed the brand name). A button to mark that ASIN as needs brand approval, so we don't keep facing the same issue (added in our app, then
 // removed on Amazon)". One row per ASIN (or SKU when no ASIN): who / when / why; ↩ approved = cleared; every mark / clear kept.
+// ♻ Owner (2026-12-03): "Stock Out Big Company — a tab Scan for relabeling: scan the Amazon label and the box they are going to relabel; if the
+// parent SKU matches they click Save to print; on the PC (🏷️ UPC Barcodes, the printer there) they open it and print". One row per box saved;
+// GET → { waiting[], printed[] (last 2 days) }; POST { sscc, … } saves (the phone outbox's _requestId: kept once); POST { id, action:
+// 'printed' | 'cancel' } marks it (who / when kept).
+async function awdRelabel(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_relabel (id INTEGER PRIMARY KEY AUTOINCREMENT, sscc TEXT, shipment TEXT, seq TEXT, part TEXT, sku TEXT, name TEXT,
+    box_code TEXT, box_part TEXT, qty INTEGER, status TEXT DEFAULT 'waiting', by_user TEXT, at TEXT, done_by TEXT, done_at TEXT, note TEXT)`).run();
+  const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), who = t((session && (session.displayName || session.username)) || '?', 40), now = new Date().toISOString();
+  const cols = 'id, sscc, shipment, seq, part, sku, name, box_code AS boxCode, box_part AS boxPart, qty, status, by_user AS by, at, done_by AS doneBy, done_at AS doneAt, note';
+  if (request.method === 'GET') {
+    const waiting = await d1All(env, `SELECT ${cols} FROM awd_relabel WHERE status = 'waiting' ORDER BY id`, []).catch(() => []);
+    const printed = await d1All(env, `SELECT ${cols} FROM awd_relabel WHERE status != 'waiting' AND done_at >= ? ORDER BY id DESC LIMIT 100`, [new Date(Date.now() - 2 * 86400000).toISOString()]).catch(() => []);
+    return J({ ok: true, waiting, printed });
+  }
+  const b = await request.json().catch(() => ({}));
+  if (b.id) {
+    const id = parseInt(b.id, 10), act = b.action === 'cancel' ? 'cancelled' : 'printed';
+    const r = await env.DB.prepare('SELECT id, status FROM awd_relabel WHERE id = ?').bind(id).first().catch(() => null);
+    if (!r) return J({ ok: false, error: 'Not found' }, 404);
+    await env.DB.prepare('UPDATE awd_relabel SET status = ?, done_by = ?, done_at = ?, note = ? WHERE id = ?').bind(act, who, now, t(b.note, 200), id).run();
+    return J({ ok: true, id, status: act, by: who, at: now });
+  }
+  const rid = b._requestId ? t(b._requestId, 80) : '';
+  if (rid) { const c = await claimRequestId(env, rid, 'awd/relabel'); if (c.isDuplicate) return J(c.cachedResponse || { ok: true, duplicate: true }); }
+  const sscc = t(b.sscc, 30).toUpperCase(), part = t(b.part, 60).toUpperCase(), boxPart = t(b.boxPart, 60).toUpperCase();
+  if (!sscc || !part) return J({ ok: false, error: 'Scan the Amazon box label first' }, 400);
+  const parent = p => String(p || '').toUpperCase().split('=')[0].trim();
+  if (!boxPart || parent(part) !== parent(boxPart)) return J({ ok: false, error: 'The box (' + (boxPart || '?') + ') is not the same item as the Amazon label (' + part + ')' }, 400);
+  const qty = Math.min(500, Math.max(1, parseInt(b.qty, 10) || 1));
+  const ins = await env.DB.prepare(`INSERT INTO awd_relabel (sscc, shipment, seq, part, sku, name, box_code, box_part, qty, status, by_user, at) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?)`)
+    .bind(sscc, t(b.shipment, 80), t(b.seq, 20), part, t(b.sku, 80), t(b.name, 200), t(b.boxCode, 60), boxPart, qty, who, now).run();
+  const res = { ok: true, id: ins.meta && ins.meta.last_row_id, by: who, at: now };
+  if (rid) await recordRequestResult(env, rid, res);
+  return J(res);
+}
 async function awdBrandBlock(request, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_brand_block (code TEXT PRIMARY KEY, sku TEXT, why TEXT, by_user TEXT, at TEXT)').run();

@@ -294,6 +294,19 @@ body {
     <!-- 📦 Owner (2026-10-31): "for the AWD we're working on, if we need to print the UPC bag barcode for some reason, just scan the
          Amazon label and start printing it — the same for the Amazon barcode too". Scan the Amazon box label → that box's part #,
          bags, and its bag UPC + Amazon barcode (FNSKU) ready to print (as many as the box has bags). -->
+    <!-- ♻ Owner (2026-12-03): "Scan for relabeling: they scan the Amazon label and the box on Stock Out Big Company, Save to print; on the PC
+         they open it and print, like the UPC Barcodes PC and printer — we normally use it for the Amazon labels". The boxes saved, oldest first;
+         🖨 Print = that box's bag labels (Amazon's FNSKU when ✅ Amazon label, else our bag UPC — the same as scanning the Amazon box label below). -->
+    <div id="upc-rl-card" style="background:#fff;border:2px solid #0f766e;border-radius:12px;padding:14px 18px;margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="font-size:13px;font-weight:700;color:#0f766e">♻ Relabel to print <span id="upc-rl-count" style="font-weight:400;color:var(--text3)"></span></div>
+        <div style="display:flex;gap:6px"><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="upcRlLoad()">↻ Refresh</button>
+          <button class="btn btn-primary" id="upc-rl-all" style="font-size:12px;padding:6px 12px" onclick="upcRlPrint(null, this)">🖨 Print all</button></div>
+      </div>
+      <div style="font-size:11.5px;color:var(--text3);margin:4px 0 6px">Saved on the phones (Stock Out Big Company → ♻ Scan for relabeling: the Amazon label + the box, same item). Checks for new ones every 30 seconds.</div>
+      <div id="upc-rl-list" style="font-size:12.5px">Loading…</div>
+    </div>
+
     <div id="upc-awdbox-card" style="background:#fff;border:2px solid var(--accent);border-radius:12px;padding:16px 20px;margin-bottom:16px">
       <div style="font-size:13px;font-weight:700;color:var(--accent);margin-bottom:8px">📦 AWD box — scan the Amazon box label to print its barcodes</div>
       <div style="display:flex;gap:8px">
@@ -4170,7 +4183,7 @@ function awdHandleScan(raw) {
 
 </div>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261203b"></script>
+<script src="xf-access.js?v=20261203c"></script>
 </body>
 <script>
 // ── Constants ────────────────────────────────────────────────────────────
@@ -4428,6 +4441,7 @@ window.upcTab = function(t) {
     if (p) p.style.display = k === t ? '' : 'none'; if (b) b.classList.toggle('on', k === t); });
   try { localStorage.setItem('upc_tab', t); } catch (e) {}
   if (t === 'lp') upcLpOpen();
+  if (t === 'awd' && typeof upcRlLoad === 'function') upcRlLoad(); // ♻ the boxes saved to relabel
   if (t === 'awd') { var i = document.getElementById('upc-awdbox-inp'); if (i && !/Mobi|Android/i.test(navigator.userAgent)) setTimeout(function() { i.focus(); }, 50); }
 };
 
@@ -5388,5 +5402,65 @@ function upcRenderSheet(matches) {
   document.getElementById('upc-app').style.display = 'block';
   if (typeof upcOnLaunch === 'function') upcOnLaunch();
 })();
+// ♻ Relabel to print (owner 2026-12-03) — the boxes the phones saved (/awd/relabel). Print = the same look-up as scanning the Amazon box label
+// (upcAwdBox: our bag UPC, or Amazon's FNSKU when that listing is ✅ Amazon label), × the labels asked for; then marked printed (who / when kept).
+var UPC_RL = { waiting: [], printed: [] };
+window.upcRlLoad = async function() {
+  var box = document.getElementById('upc-rl-list'); if (!box) return;
+  try {
+    var d = await wFetch(UPC_W + '/awd/relabel').then(function(r) { return r.json(); });
+    if (!d || !d.ok) throw new Error((d && d.error) || 'failed');
+    UPC_RL.waiting = d.waiting || []; UPC_RL.printed = d.printed || []; upcRlRender();
+  } catch (e) { box.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ Could not load — ' + upcEsc(e.message || 'check WiFi') + '</span>'; }
+};
+function upcRlRender() {
+  var box = document.getElementById('upc-rl-list'), cnt = document.getElementById('upc-rl-count'), all = document.getElementById('upc-rl-all'); if (!box) return;
+  var W0 = UPC_RL.waiting, t = function(x) { return x ? new Date(x).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  if (cnt) cnt.textContent = W0.length ? '— ' + W0.length + ' waiting' : '';
+  if (all) all.disabled = !W0.length;
+  box.innerHTML = (!W0.length ? '<div style="color:var(--green,#0e7f3e);font-weight:700">✅ Nothing waiting</div>' : W0.map(function(j) {
+    return '<div class="upc-rl-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--border)">'
+      + '<div style="flex:1;min-width:200px"><b style="font-family:var(--mono)">' + upcEsc(j.part) + '</b> ' + upcEsc(j.name || '')
+      + '<div style="font-size:11.5px;color:var(--text3)">' + upcEsc(j.shipment || '') + ' · Box ' + upcEsc(j.seq || '') + ' · box scanned ' + upcEsc(j.boxPart || '') + ' · ' + upcEsc(j.by || '') + ' ' + upcEsc(t(j.at)) + '</div></div>'
+      + '<b>' + j.qty + ' label' + (j.qty === 1 ? '' : 's') + '</b>'
+      + '<button class="btn btn-primary upc-rl-print" style="font-size:12px;padding:6px 12px" onclick="upcRlPrint(' + j.id + ', this)">🖨 Print</button>'
+      + '<button class="btn btn-secondary" style="font-size:12px;padding:6px 10px" title="Not printing it — take it off (kept on record)" onclick="upcRlCancel(' + j.id + ')">✕</button></div>'; }).join(''))
+    + (UPC_RL.printed.length ? '<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--text3)">🕘 Printed / cancelled — last 2 days (' + UPC_RL.printed.length + ')</summary>'
+      + UPC_RL.printed.map(function(j) { return '<div style="font-size:11.5px;padding:3px 0;border-top:1px dashed var(--border)">' + (j.status === 'printed' ? '🖨' : '✕') + ' <b style="font-family:var(--mono)">' + upcEsc(j.part) + '</b> · Box ' + upcEsc(j.seq || '') + ' · ' + j.qty + ' · saved by ' + upcEsc(j.by || '') + ' ' + upcEsc(t(j.at)) + ' · ' + upcEsc(j.status) + ' by ' + upcEsc(j.doneBy || '') + ' ' + upcEsc(t(j.doneAt)) + '</div>'; }).join('') + '</details>' : '');
+}
+// the labels for one saved box: [svg…] (or an error saying why nothing can be printed)
+async function upcRlLabels(j) {
+  _upcAwd = null;
+  await upcAwdBox(j.sscc);
+  var x = _upcAwd; if (!x) return { error: 'Box ' + (j.seq || '') + ' (' + j.part + '): the Amazon label is not found' };
+  var n = Math.min(Math.max(parseInt(j.qty, 10) || x.units, 1), 500), labels = [], kind = x.amz ? 'amz' : 'upc';
+  if (kind === 'upc' && !x.upc) return { error: j.part + ': no bag UPC on file (and not ✅ Amazon label)' };
+  for (var i = 0; i < n; i++) labels.push(kind === 'upc' ? upcLabelSvg(x.upc) : upcFnskuSvg(x.fnsku, x.name));
+  return { labels: labels, x: x, kind: kind, n: n };
+}
+// 🖨 one saved box (id) or every one waiting (id = null), in ONE print; each printed one is marked (who / when) and kept in the AWD record
+window.upcRlPrint = function(id, btn) {
+  var jobs = UPC_RL.waiting.filter(function(j) { return id == null || j.id === id; }); if (!jobs.length) return;
+  if (btn) btn.disabled = true;
+  loadJsBarcode(async function() {
+    var all = [], done = [], bad = [];
+    for (var k = 0; k < jobs.length; k++) { var r = await upcRlLabels(jobs[k]); if (r.error) bad.push(r.error); else { all = all.concat(r.labels); done.push({ j: jobs[k], r: r }); } }
+    if (all.length) upcPrintLabels(all);
+    for (var m = 0; m < done.length; m++) { var j = done[m].j, x = done[m].r.x;
+      await wFetch(UPC_W + '/awd/relabel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: j.id, action: 'printed' }) }).catch(function() {});
+      wFetch(UPC_W + '/awd/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'bag_print', detail: { shipment: x.shipment, box: x.seq, sscc: x.sscc, part: x.part, what: (done[m].r.kind === 'upc' ? 'bag UPC ' + x.upc : 'Amazon barcode ' + x.fnsku) + ' (♻ relabel)', qty: done[m].r.n } }) }).catch(function() {}); }
+    if (bad.length) alert('✗ Not printed:\n' + bad.join('\n'));
+    if (btn) btn.disabled = false;
+    window.upcRlLoad();
+  });
+};
+window.upcRlCancel = async function(id) {
+  var why = prompt('✕ Take this box off "Relabel to print" without printing? Why (kept on record):', 'not needed'); if (why == null) return;
+  await wFetch(UPC_W + '/awd/relabel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, action: 'cancel', note: why }) }).catch(function() {});
+  window.upcRlLoad();
+};
+setInterval(function() { var p = document.getElementById('upc-panel-awd'); if (p && p.style.display !== 'none' && document.visibilityState !== 'hidden') window.upcRlLoad(); }, 30000);
+setTimeout(function() { var p = document.getElementById('upc-panel-awd'); if (p && p.style.display !== 'none') window.upcRlLoad(); }, 1500); // opened on this tab
 </script>
 </html>
