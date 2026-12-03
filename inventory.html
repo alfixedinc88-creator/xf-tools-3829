@@ -7700,6 +7700,8 @@ window.invCredLogin = async function() {
           "<span style='font-size:11px;color:var(--text3)'>cases</span>" +
           sysCasesHtml +
           "<button onclick='invMarkNoneFound(" + i + ")' style='margin-left:4px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:6px;border:1.5px solid var(--red);background:var(--red-bg);color:var(--red);cursor:pointer;font-family:var(--sans)'>None Found</button>" +
+          // ⚠ Big Company: fewer cases here than the line says → the rest from the closest other spot (owner 2026-12-03)
+          (item.dest === 'company' && (parseFloat(item.cases) || 0) > 1 ? "<button class='inv-short-btn' onclick='invNotEnough(" + i + ")' style='font-size:11px;font-weight:700;padding:4px 10px;border-radius:6px;border:1.5px solid #b45309;background:#fef3c7;color:#92400E;cursor:pointer;font-family:var(--sans)'>⚠ Not enough here</button>" : "") +
         "</div>";
     }
     // Each time cases got merged in from a resumed Saved-For-Later batch
@@ -8579,6 +8581,94 @@ window.invCredLogin = async function() {
     invSubmitOnePullItem(invPullList.indexOf(item)); // submits immediately, same as Grabbed
     if (skipCount) return;
     invFlash('✗ None Found — sent to 🔍 Audit to double check (stock NOT taken off). No other spot has it.', 'warn'); // no questions (owner 2026-10-30)
+  };
+
+  // ⚠ Owner (2026-12-03): "Stock Out Big Company — the system wants our picker to grab 10 cases at that spot, sometimes they don't see 8 cases.
+  // No more left on that column → give him a new column to grab, the closest one (if that is in front, do it in front too). Or he can grab another
+  // SKU in that column — need =10X but it has =2: if we need label, just let them grab those cases if not locked for our other SKU. If we do whole
+  // case or recount, give them the new location where we still have it."
+  //   ⚠ Not enough here → "how many cases ARE here?" (big buttons, no keyboard) → this line becomes what is here; the rest is logged ✗ None Found
+  //   at this spot (nothing taken off — on 🔍 Audit, same as None Found); the rest goes on the Pull List from the CLOSEST spot:
+  //     🏷 need to label: first another part # of the same item in this same column (counted in PIECES, never a 🔒 held case, never an FBA bag
+  //       kept for its own listing), then the closest other spot;  ✓ full case / ✂ extra step: the SAME part # at the closest other spot.
+  //   Closest = the same column, then the same area (nearest shelf #), then the next area in walking order. Shelves before pallets / None Found spots.
+  function invLocNums(loc) { return String(loc || '').toUpperCase().split('=').slice(1).join('=').split(/[^0-9]+/).filter(Boolean).map(Number); }
+  function invNearScore(from, to) {
+    var a = invAwdArea(from), b = invAwdArea(to);
+    if (String(from || '').trim().toUpperCase() === String(to || '').trim().toUpperCase()) return 0;
+    if (a === b) { var x = invLocNums(from), y = invLocNums(to), d = 0; for (var i = 0; i < Math.max(x.length, y.length); i++) d += Math.abs((x[i] || 0) - (y[i] || 0)) * Math.pow(100, Math.max(0, 2 - i)); return 1 + Math.min(d, 999998) / 1000000; }
+    var ra = invAwdAreaRank(a), rb = invAwdAreaRank(b);
+    return 10 + (ra < 99 && rb < 99 ? Math.abs(ra - rb) : 50);
+  }
+  var _invShort = null;
+  window.invNotEnough = function(i) {
+    var it = invPullList[i]; if (!it || it.grabbed || it.submitted) return;
+    var want = parseFloat(it.cases) || 0; if (!(want > 0)) { invFlash('Enter the cases first', 'error'); return; }
+    _invShort = { it: it };
+    var n = Math.ceil(want - 1e-9), max = Math.min(n - 1, 49), b = 'padding:14px 0;border-radius:10px;border:2px solid #1D4ED8;background:var(--bg);color:#1D4ED8;font-size:18px;font-weight:800;cursor:pointer';
+    var btns = []; for (var k = 0; k <= max; k++) btns.push('<button type="button" class="inv-short-n" onclick="invNotEnoughPick(' + k + ')" style="' + b + '">' + k + '</button>');
+    invModal('inv-short-modal', '<div style="font-size:16px;font-weight:800">⚠ Not enough here</div>'
+      + '<div style="font-size:13px;margin:6px 0 10px"><b style="font-family:var(--mono)">' + invEsc(it.partNum) + '</b> @ <b style="font-family:var(--mono)">' + invEsc(it.location) + '</b> — came for <b>' + invEsc(xfrN(want)) + '</b> case' + (want === 1 ? '' : 's')
+      + '<div style="font-size:15px;font-weight:800;margin-top:6px">How many cases ARE here?</div><div style="font-size:12px;color:var(--text3)">The rest goes to 🔍 Audit (nothing extra taken off) and the app gives you the closest other spot.</div></div>'
+      + '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">' + btns.join('') + '</div>'
+      + '<button type="button" onclick="invModalClose(\'inv-short-modal\')" style="width:100%;margin-top:10px;padding:11px;border:1px solid var(--border);border-radius:10px;background:var(--bg3);color:var(--text2);font-size:14px;cursor:pointer">Cancel</button>');
+  };
+  window.invNotEnoughPick = function(here) {
+    var S = _invShort; _invShort = null; invModalClose('inv-short-modal');
+    if (!S || invPullList.indexOf(S.it) < 0) return;
+    var it = S.it, want = parseFloat(it.cases) || 0, miss = Math.round((want - here) * 1000) / 1000; if (!(miss > 0)) return;
+    var U = function(v) { return String(v || '').trim().toUpperCase(); };
+    var DK = function(p) { return U(p).replace(/\s+/g, '').replace(/-+$/, '').replace(/=([^=]*)$/, function(m, t) { return '=' + t.replace(/-+/g, ''); }); };
+    var label = it.awdKind === 'label' || (it.forPart && DK(it.forPart) !== DK(it.partNum) && !it.caseOf);
+    var from = it.location, base = { dest: it.dest, forPart: it.forPart, how: it.how, caseOf: it.caseOf, awdShipment: it.awdShipment || undefined, awdKind: it.awdKind || undefined,
+      amlNote: it.amlNote || undefined, amlExtra: it.amlExtra || undefined, sourceStockoutId: it.sourceStockoutId || null, name: it.name || '' };
+    // 1) what is NOT here: its own ✗ None Found line at this spot (cases 0, came for the missing) → 🔍 Audit; the line keeps what IS here
+    var nf = Object.assign({}, base, { key: it.key, partNum: it.partNum, sku: it.sku, location: it.location, cases: String(miss), systemCases: it.systemCases, rowIndex: it.rowIndex,
+      isPlaceholder: false, masterRowIndex: it.masterRowIndex, masterId: it.masterId || null, addedAt: new Date().toISOString(), sourceStockoutId: null, scanNote: '[NOT ENOUGH HERE — ' + xfrN(here) + ' of ' + xfrN(want) + ' found]' });
+    if (here > 0) { it.cases = String(here); it.scanNote = (it.scanNote ? it.scanNote + ' ' : '') + '[ONLY ' + xfrN(here) + ' OF ' + xfrN(want) + ' HERE — the rest: None Found / another spot]'; invPullList.push(nf); invNoneFoundNow(invPullList.indexOf(nf), true); }
+    else { it.wanted = want; invNoneFoundNow(invPullList.indexOf(it), true); }
+    invSavePullList(); invRenderPullList();
+    var said = '⚠ ' + xfrN(miss) + ' case' + (miss === 1 ? '' : 's') + ' not at ' + from + ' — sent to 🔍 Audit (stock NOT taken off)';
+    invFlash(said + ' · finding the closest spot…', 'warn');
+    _invFetchLookupRaw(invParent(it.partNum), 'hold').then(function(d) {
+      var avail = function(l) { return l.adjustedCases !== undefined ? l.adjustedCases : (parseFloat(l.cases) || 0); };
+      var onList = {}; invPullList.forEach(function(x) { if (!x.grabbed && !x.noneFound && !x.submitted) onList[U(x.partNum) + '|' + U(x.location)] = (onList[U(x.partNum) + '|' + U(x.location)] || 0) + (parseFloat(x.cases) || 0); });
+      var tried = {}; invPullList.forEach(function(x) { if (x.noneFound) tried[U(x.partNum) + '|' + U(x.location)] = 1; });
+      var need = DK(it.caseOf || it.forPart || it.partNum), mine = DK(it.partNum);
+      var locs = ((d && d.locations) || []).filter(function(l) { var k = U(l.partNum) + '|' + U(l.location); return !l.isPlaceholder && !tried[k] && !(DK(l.partNum) === mine && U(l.location) === U(from)) && avail(l) - (onList[k] || 0) > 0; })
+        .map(function(l) { return Object.assign({}, l, { _left: Math.round((avail(l) - (onList[U(l.partNum) + '|' + U(l.location)] || 0)) * 1000) / 1000 }); });
+      var keep = invPart; invPart = d; try { invRankForCompany(locs, need); } finally { invPart = keep; }
+      // what one case is worth in pieces (Big Company counts pieces — a case of =2 is never a case of =10X)
+      var eachOf = {}; ((d && d.locations) || []).forEach(function(l) { var u = parseFloat(l.eachQty) || 0; if (u > (eachOf[DK(l.partNum)] || 0)) eachOf[DK(l.partNum)] = u; });
+      var here0 = ((d && d.locations) || []).filter(function(l) { return DK(l.partNum) === mine && U(l.location) === U(from); })[0];
+      var uMine = parseFloat(it.eachQty) || parseFloat(it.boxPcs) || (here0 && parseFloat(here0.eachQty)) || eachOf[mine] || 0, pcsLeft = uMine ? miss * uMine : 0, casesLeft = miss;
+      var ok = locs.filter(function(l) { var p = l._pick || {}; if (p.mix || p.tier > 1) return false; // never an FBA bag kept for its own listing / a mixed set case
+        if (!label) return DK(l.partNum) === DK(it.partNum);
+        return DK(l.partNum) === DK(it.partNum) || (uMine > 0 && (eachOf[DK(l.partNum)] || 0) > 0); });
+      ok.sort(function(a, b) { var A = a._pick || {}, B = b._pick || {};
+        var ga = (A.nf ? 3 : A.gp ? 2 : A.pallet ? 1 : 0), gb = (B.nf ? 3 : B.gp ? 2 : B.pallet ? 1 : 0); if (ga !== gb) return ga - gb; // shelves before pallets / basement / None Found spots
+        var na = invNearScore(from, a.location), nb = invNearScore(from, b.location); if (na !== nb) return na - nb; // the closest
+        var sa = DK(a.partNum) === DK(it.partNum) ? 0 : 1, sb = DK(b.partNum) === DK(it.partNum) ? 0 : 1; if (sa !== sb) return sa - sb; // the same part # first
+        return (A.score || 0) - (B.score || 0); });
+      var adds = [];
+      ok.forEach(function(l) {
+        if (uMine ? pcsLeft <= 0.001 : casesLeft <= 0.001) return;
+        var same = DK(l.partNum) === DK(it.partNum), u = eachOf[DK(l.partNum)] || 0;
+        var n = same ? Math.min(l._left, uMine ? Math.ceil(pcsLeft / uMine - 1e-9) : Math.ceil(casesLeft - 1e-9)) : Math.min(l._left, Math.ceil(pcsLeft / u - 1e-9));
+        n = Math.round(n * 1000) / 1000; if (!(n > 0)) return;
+        if (uMine) pcsLeft = Math.round((pcsLeft - n * (same ? uMine : u)) * 1000) / 1000; else casesLeft = Math.round((casesLeft - n) * 1000) / 1000;
+        var x = Object.assign({}, base, { key: l.partNum + '|' + l.location, partNum: l.partNum, sku: (d && d.sku) || l.partNum, location: l.location, cases: String(n),
+          systemCases: avail(l), rowIndex: l.rowIndex, isPlaceholder: false, masterRowIndex: l.rowIndex, masterId: l.masterId || null, addedAt: new Date().toISOString(),
+          scanNote: '[NOT ENOUGH AT ' + from + ' (' + xfrN(here) + ' of ' + xfrN(want) + ') — grabbed here instead]' });
+        if (!same) { x.awdKind = 'label'; x.how = (l._pick && l._pick.how) || ('another bag of the same item — label it as ' + (it.forPart || it.partNum)); }
+        if (l.eachQty) x.eachQty = l.eachQty;
+        invPullList.push(x); adds.push(x);
+      });
+      invSavePullList(); invRenderPullList();
+      var short = uMine ? (pcsLeft > 0.001 ? xfrN(pcsLeft) + ' pcs' : '') : (casesLeft > 0.001 ? xfrN(casesLeft) + ' case(s)' : '');
+      invFlash(said + (adds.length ? ' · 📍 now grab ' + adds.map(function(x) { return x.cases + ' × ' + x.partNum + ' @ ' + x.location; }).join(' + ') + ' — added to your Pull List' : '')
+        + (short ? ' · ⚠ no other spot has the last ' + short : '') + (!adds.length && !short ? '' : ''), adds.length && !short ? 'success' : 'warn');
+    }).catch(function() { invFlash(said + ' · 📶 could not look for another spot (WiFi?) — search the part # to find one', 'warn'); });
   };
 
   // ── ✕ next to "Cases needed" / "Part# or barcode": one tap clears both

@@ -16088,6 +16088,51 @@ console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held
     /if \(invMode === "out" && loc\.heldCases > 0\) pendingBadge \+= " <span class='inv-held-badge'[^\n]*🔒 " \+ loc\.heldCases \+ " held for Big Company"/.test(ih), null);
 }
 
+// Owner (2026-12-03): "Stock Out Big Company — the system wants our picker to grab 10 cases at that spot, sometimes they don't see 8 cases … give him a new
+// column, the closest one … or grab another SKU in that column if we need label (not locked for our other SKU); whole case or recount → a new location"
+console.log('\n⚠ Big Company Pull List: Not enough here → what IS here, the rest to 🔍 Audit, the closest other spot');
+{
+  const { readFileSync: rfN } = await import('node:fs');
+  const ih = rfN(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfN(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  function invLocNums(loc) {'), ih.indexOf('  // ── ✕ next to "Cases needed" / "Part# or barcode"'));
+  const AREAS = ['BO', '2FL', 'FRONT', 'BSMT', 'PR', 'GARAGE', 'C1', 'C2', 'BARN', 'C3', 'C4', 'C5'];
+  const mk = (list, d, fba) => {
+    const flash = [], sub = [];
+    const env = { invPullList: list, invFlash: (m, k) => flash.push([m, k]), invModal() {}, invModalClose() {}, invEsc: v => String(v), xfrN: v => String(Math.round(v * 1000) / 1000),
+      invNoneFoundNow: (i, skip) => { const x = list[i]; x.noneFound = true; x.wanted = parseFloat(x.cases); x.cases = 0; x.grabbed = true; sub.push(x); },
+      invSavePullList() {}, invRenderPullList() {}, _invFetchLookupRaw: () => Promise.resolve(d), invParent: p => String(p).split('=')[0], invPart: null,
+      invRankForCompany: (locs) => { locs.forEach(l => { l._pick = { tier: (fba || []).includes(l.partNum) ? 2 : 0, score: 0, how: 'cover the label', pallet: !!l.pal }; }); return locs; },
+      invAwdArea: loc => String(loc || '').toUpperCase().split('=')[0], invAwdAreaRank: a => { const i = AREAS.indexOf(a); return i >= 0 ? i : 99; }, window: {} };
+    const W = new Function(...Object.keys(env), src + '; return window;')(...Object.values(env));
+    return { W, flash, sub };
+  };
+  const L = (partNum, location, cases, eachQty, x) => Object.assign({ partNum, location, cases, adjustedCases: cases, eachQty, rowIndex: 1, masterId: 1 }, x || {});
+  // ✓ full case: 10 × 30-3-4=10X @ C1=1-1-5, only 2 there → 2 grabbed here, 8 None Found (Audit), 8 from the SAME part # at the closest spots
+  let list = [{ key: '30-3-4=10X|C1=1-1-5', partNum: '30-3-4=10X', location: 'C1=1-1-5', cases: '10', dest: 'company', forPart: '30-3-4=10X', awdKind: 'full', awdShipment: 'FBA1', awdClaims: ['c1'] }];
+  let d = { sku: '30-3-4', locations: [L('30-3-4=10X', 'C1=1-1-5', 10, 100), L('30-3-4=10X', 'C1=1-1-6', 3, 100), L('30-3-4=10X', 'FRONT=1-1-1', 20, 100), L('30-3-4=10X', 'C3=2-2-2', 20, 100),
+    L('30-3-4=2', 'C1=1-1-5', 9, 100), L('30-3-4=10X', 'C2=1-1-1', 0, 100, { cases: 4, heldCases: 4 })] };
+  let t = mk(list, d); t.W.invNotEnough(0); t.W.invNotEnoughPick(2); for (let i = 0; i < 20 && !/📍|no other spot|could not/.test((t.flash[t.flash.length - 1] || [''])[0]); i++) await new Promise(r => setTimeout(r, 5));
+  const adds = list.filter(x => /NOT ENOUGH AT/.test(x.scanNote || '')).map(x => x.cases + '×' + x.partNum + '@' + x.location).join(' + ');
+  const nf = list.find(x => x.noneFound);
+  check('✓ full case, 10 wanted, 2 here: the line keeps 2 (to grab here); 8 logged ✗ None Found at C1=1-1-5 (0 cases, came for 8 → 🔍 Audit, nothing taken off, no claim of its own); the 8 come from the SAME part #, closest first: 3 @ C1=1-1-6 (same area) + 5 @ C3=2-2-2 (next area in walking order before FRONT); never the =2 in the column, never the 🔒 held C2 cases',
+    list[0].cases === '2' && !list[0].noneFound && nf && nf.wanted === 8 && nf.cases === 0 && nf.location === 'C1=1-1-5' && !nf.awdClaims && nf.awdShipment === 'FBA1' && t.sub.length === 1
+      && adds === '3×30-3-4=10X@C1=1-1-6 + 5×30-3-4=10X@C3=2-2-2' && list.filter(x => /NOT ENOUGH AT/.test(x.scanNote || '')).every(x => x.dest === 'company' && x.forPart === '30-3-4=10X' && x.awdShipment === 'FBA1' && x.awdKind === 'full'),
+    { adds, flash: t.flash });
+  const pcs = (arr, d2) => arr.reduce((a, x) => a + parseFloat(x.cases) * (d2.locations.find(l => l.partNum === x.partNum && l.location === x.location) || {}).eachQty, 0);
+  check('…pieces add up: 2 here + 8 from other spots = 10 cases × 100 = 1000 pcs, exactly what the line came for (nothing counted twice)',
+    pcs(list.filter(x => !x.noneFound), d) === 1000, pcs(list.filter(x => !x.noneFound), d));
+  // 🏷 need to label: 4 × 30-3-4=10 (100 pcs a case) for 30-3-4=10X, NONE there → the =2 in the SAME column first (50 pcs a case), never the FBA bag, then the closest
+  list = [{ key: '30-3-4=10|C1=1-1-5', partNum: '30-3-4=10', location: 'C1=1-1-5', cases: '4', dest: 'company', forPart: '30-3-4=10X', awdKind: 'label', awdShipment: 'FBA2' }];
+  d = { sku: '30-3-4', locations: [L('30-3-4=10', 'C1=1-1-5', 4, 100), L('30-3-4=2', 'C1=1-1-5', 3, 50), L('30-3-4=5FBA', 'C1=1-1-5', 9, 100), L('30-3-4=10', 'C1=1-1-9', 2, 100), L('30-3-4=10', 'C5=1-1-1', 9, 100)] };
+  t = mk(list, d, ['30-3-4=5FBA']); t.W.invNotEnough(0); t.W.invNotEnoughPick(0); for (let i = 0; i < 20 && !/📍|no other spot|could not/.test((t.flash[t.flash.length - 1] || [''])[0]); i++) await new Promise(r => setTimeout(r, 5));
+  const adds2 = list.filter(x => /NOT ENOUGH AT/.test(x.scanNote || '')).map(x => x.cases + '×' + x.partNum + '@' + x.location).join(' + ');
+  check('🏷 need to label, 4 wanted (400 pcs), 0 here: the line itself → ✗ None Found (came for 4); then in the SAME column 3 × 30-3-4=2 (150 pcs, 🏷 label it), never the FBA bag 30-3-4=5FBA; then the closest: 2 × =10 @ C1=1-1-9 (200 pcs), 1 × =10 @ C5 (the last 50 pcs → 1 whole case)',
+    list[0].noneFound && list[0].wanted === 4 && adds2 === '3×30-3-4=2@C1=1-1-5 + 2×30-3-4=10@C1=1-1-9 + 1×30-3-4=10@C5=1-1-1' && !/5FBA/.test(adds2)
+      && list.find(x => x.partNum === '30-3-4=2').awdKind === 'label' && /📍 now grab/.test(t.flash[t.flash.length - 1][0]), { adds2, flash: t.flash });
+  check('…the button sits on Big Company Pull List lines of 2+ cases (next to None Found); in 🧩 Pages & Tabs',
+    /item\.dest === 'company' && \(parseFloat\(item\.cases\) \|\| 0\) > 1 \? "<button class='inv-short-btn' onclick='invNotEnough\(" \+ i \+ "\)'/.test(ih) && /key: 'notenough'[^\n]*sel: '\.inv-short-btn'/.test(xa), null);
+}
+
 // Owner (2026-12-02): "for Stock Out Big Company, Print PALLET labels — when we say how many, I want each pallet to print 4 labels"
 console.log('\n🖨 Stock Out Big Company → Print PALLET labels: 4 labels for every pallet');
 {
