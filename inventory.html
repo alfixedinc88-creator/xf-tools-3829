@@ -608,6 +608,27 @@ window.invCredLogin = async function() {
   <button class="itab" id="inv-tab-history" onclick="invSwitchTab('history')">&#x1F4DC; History</button>
   <button class="itab" id="inv-tab-soldout" onclick="invSwitchTab('soldout')">🚫 Sold Out</button>
 </div>
+<!-- 🏢 Owner (2026-12-03): "move Stock Out Big Company to the front page, its own box, and everything under it (AWD shipments ready, Scan a
+     Big Company label…) its own tab, like the other boxes". The front-page box opens this same screen (inventory.html#bigco): only Big
+     Company, one tab per part. Every card, button and server call inside is the one that already worked — nothing counted differently. -->
+<div class="itabs" id="bco-subtabs" style="display:none">
+  <button class="itab" id="bco-sub-pick" onclick="invBcoSub('pick')">🛒 Stock Out · Pull List</button>
+  <button class="itab" id="bco-sub-awd" onclick="invBcoSub('awd')">📦 AWD shipments ready</button>
+  <button class="itab" id="bco-sub-label" onclick="invBcoSub('label')">🏷 Scan a Big Company label</button>
+  <button class="itab" id="bco-sub-item" onclick="invBcoSub('item')">🔎 Look up an item</button>
+  <button class="itab" id="bco-sub-box" onclick="invBcoSub('box')">🔍 Box check → PALLET</button>
+</div>
+<style>
+/* 🏢 Big Company screen: one part per tab (the cards keep their own show / hide; this only hides the other tabs' cards) */
+body.inv-bco .itabs:not(#bco-subtabs) { display:none !important; }
+body.inv-bco #inv-stockout-dest-card { display:none !important; }
+body.inv-bco[data-bco="awd"] #inv-panel-scan > :not(#inv-awdship-card):not([id$="-modal"]),
+body.inv-bco[data-bco="label"] #inv-panel-scan > :not(#inv-amlscan-card):not([id$="-modal"]),
+body.inv-bco[data-bco="item"] #inv-panel-scan > :not(#inv-bcitem-card):not([id$="-modal"]),
+body.inv-bco[data-bco="box"] #inv-panel-scan > :not(#inv-boxcheck-card):not([id$="-modal"]),
+body.inv-bco[data-bco="pick"] #inv-awdship-card, body.inv-bco[data-bco="pick"] #inv-amlscan-card,
+body.inv-bco[data-bco="pick"] #inv-bcitem-card, body.inv-bco[data-bco="pick"] #inv-boxcheck-card { display:none !important; }
+</style>
 <!-- 📋 Owner (2026-10-19): "I sent the recount spots to MG, but nothing shows on her end" — on every Inventory tab, not only Audit. -->
 <div id="rc-foryou-bar" style="display:none;margin:8px 12px 0;padding:10px 12px;border-radius:10px;border:2px solid var(--orange);background:var(--orange-bg,#fff7ed);color:var(--text);font-weight:700;cursor:pointer" onclick="invSwitchTab('audit')"></div>
 
@@ -18452,6 +18473,65 @@ window.invCredLogin = async function() {
   };
 })();
 </script>
-<script src="xf-access.js?v=20261203a"></script>
+<script>
+// 🏢 Stock Out Big Company — its own screen (owner 2026-12-03). inventory.html#bigco (the front-page box → bigco.html → here, or the
+// Inventory tab 🏢 Stock Out Big Company): the Inventory tab bar is hidden, the title says Big Company, and each part is a tab.
+(function() {
+  var KEY = 'inv_bco_sub', SUBS = ['pick', 'awd', 'label', 'item', 'box'];
+  var on = function() { return document.body.classList.contains('inv-bco'); };
+  window.invBcoSub = function(k) {
+    if (SUBS.indexOf(k) < 0) k = 'pick';
+    document.body.setAttribute('data-bco', k);
+    SUBS.forEach(function(x) { var b = document.getElementById('bco-sub-' + x); if (b) b.className = 'itab' + (x === k ? ' iactive' : ''); });
+    try { sessionStorage.setItem(KEY, k); } catch (e) {}
+    if (k === 'awd') { var c = document.getElementById('inv-awdship-card'); if (c && !c.open) c.open = true; } // opens → loads (its own ontoggle)
+    var f = { label: 'inv-amlscan-inp', item: 'inv-bcitem-inp', box: 'inv-bc-inp', pick: 'inv-search-inp' }[k];
+    setTimeout(function() { var x = f && document.getElementById(f); if (x && x.offsetParent) try { x.focus(); } catch (e) {} }, 60);
+    try { window.scrollTo(0, 0); } catch (e) {}
+  };
+  // A part hidden for this person in 🧩 Pages & Tabs (its card's check mark under Inventory → Big Company) → its tab is hidden too
+  var CARD = { awd: 'inv-awdship-card', label: 'inv-amlscan-card', item: 'inv-bcitem-card', box: 'inv-boxcheck-card' };
+  window.invBcoAccess = function() {
+    var st = document.getElementById('xf-access-parts'), css = st ? st.textContent : '';
+    Object.keys(CARD).forEach(function(k) { var b = document.getElementById('bco-sub-' + k); if (!b) return;
+      var off = css.indexOf('#' + CARD[k] + '{') >= 0; b.style.display = off ? 'none' : '';
+      if (off && document.body.getAttribute('data-bco') === k) window.invBcoSub('pick'); });
+  };
+  setInterval(function() { if (on()) window.invBcoAccess(); }, 3000);
+  window.invBcoEnter = function() {
+    document.body.classList.add('inv-bco');
+    var t = document.querySelector('.itopbar-title'); if (t) { if (!t.dataset.inv) t.dataset.inv = t.textContent; t.textContent = '🏢 Stock Out Big Company'; }
+    document.title = 'XFitting — Stock Out Big Company';
+    var bar = document.getElementById('bco-subtabs'); if (bar) bar.style.display = '';
+    if (location.hash !== '#bigco') try { history.replaceState(null, '', location.pathname + location.search + '#bigco'); } catch (e) {}
+    var k = 'pick'; try { k = sessionStorage.getItem(KEY) || 'pick'; } catch (e) {}
+    window.invBcoSub(k); window.invBcoAccess();
+  };
+  window.invBcoLeave = function() {
+    document.body.classList.remove('inv-bco'); document.body.removeAttribute('data-bco');
+    var t = document.querySelector('.itopbar-title'); if (t && t.dataset.inv) t.textContent = t.dataset.inv;
+    document.title = 'XFitting — Inventory';
+    var bar = document.getElementById('bco-subtabs'); if (bar) bar.style.display = 'none';
+    if (location.hash === '#bigco') try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  };
+  // Every switch goes through Inventory's own invSwitchTab (unchanged). On the Big Company screen: the start-up "Stock Out" (Shelving) lands on
+  // Big Company instead; anything that needs another Inventory tab (e.g. a Shelving report) → back to the full Inventory, that tab open.
+  var orig = window.invSwitchTab;
+  if (typeof orig === 'function') window.invSwitchTab = function(tab) {
+    if (tab === 'stockoutco') { var r = orig.apply(this, arguments); if (!on()) window.invBcoEnter(); return r; }
+    // the page's own start-up (sign-in → Stock Out) and 🔄 Refresh bringing back an older tab: stay on Big Company
+    // (a Stock Out Report later = Shelving work → the full Inventory, Shelving rules, as before)
+    if (on() && (window._invBcoBoot || Date.now() - (window._invBcoAt || 0) < 8000)) { window._invBcoBoot = false; return orig.call(this, 'stockoutco'); }
+    if (on()) window.invBcoLeave();
+    return orig.apply(this, arguments);
+  };
+  if (location.hash === '#bigco') {
+    window._invBcoAt = Date.now(); window.invBcoEnter();
+    var app = document.getElementById('inv-app'); // already signed in (the page opened with the saved sign-in) → Big Company now; else at sign-in
+    if (orig && app && app.style.display !== 'none') orig('stockoutco'); else window._invBcoBoot = true;
+  }
+})();
+</script>
+<script src="xf-access.js?v=20261203b"></script>
 </body>
 </html>

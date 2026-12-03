@@ -16292,5 +16292,43 @@ console.log('\n📦 Not printed? tab: labels printed (Print Log read) but never 
   sq.prepare('DELETE FROM reorder_pallet WHERE title = ?').run(T);
 }
 
+// Owner (2026-12-03): "Inventory → Stock Out Big Company: move it to the front page, its own box, and everything under it (AWD shipments Ready,
+// Scan a Big Company label…) its own tab, like all the other boxes".
+console.log('\n🏢 Stock Out Big Company: its own front-page box → its own screen, one tab per part');
+{
+  const { readFileSync: rfBC } = await import('node:fs');
+  const rd = f => rfBC(fileURLToPath(new URL('../' + f, import.meta.url)), 'utf8');
+  const ih = rd('index.html'), inv = rd('inventory.html'), bc = rd('bigco.html'), sw = rd('sw.js'), xa = rd('xf-access.js');
+  check('front page: a 🏢 Stock Out Big Company box (next to Inventory) → bigco.html → inventory.html#bigco; works offline; its own 🧩 check mark',
+    /<div class="launcher-card" id="xf-bigco-card" onclick="window\.location\.href='bigco\.html'"/.test(ih) && /location\.replace\('inventory\.html#bigco'\)/.test(bc)
+      && /'bigco\.html'/.test(sw) && /key: 'bigco', file: 'bigco\.html'[^\n]*card: card\('bigco\.html'\)/.test(xa), null);
+  // the screen's script, run with a stand-in page: tabs, the start-up, and Shelving work going back to the full Inventory
+  const src = inv.slice(inv.indexOf("(function() {\n  var KEY = 'inv_bco_sub'"), inv.indexOf("<script src=\"xf-access.js"));
+  const code = src.slice(0, src.lastIndexOf('</script>'));
+  const els = {}, el = id => els[id] || (els[id] = { id, style: {}, dataset: {}, className: '', textContent: id === 'title' ? '📋 Inventory' : '', open: false, offsetParent: null, focus() {} });
+  const body = { cls: new Set(), attrs: {}, classList: { add: c => body.cls.add(c), remove: c => body.cls.delete(c), contains: c => body.cls.has(c) },
+    setAttribute: (k, v) => { body.attrs[k] = v; }, getAttribute: k => body.attrs[k] == null ? null : body.attrs[k], removeAttribute: k => { delete body.attrs[k]; } };
+  el('inv-app').style.display = 'flex';
+  const doc = { body, getElementById: el, querySelector: () => el('title'), title: '' };
+  const calls = [], W = { invSwitchTab: t => calls.push(t) };
+  const loc = { hash: '#bigco', pathname: '/inventory.html', search: '' };
+  const ss = {}; const sess = { getItem: k => ss[k] || null, setItem: (k, v) => { ss[k] = v; } };
+  new Function('window', 'document', 'location', 'history', 'sessionStorage', 'setTimeout', 'setInterval', code)
+    (W, doc, loc, { replaceState: (a, b, u) => { loc.hash = u.indexOf('#bigco') >= 0 ? '#bigco' : ''; } }, sess, () => {}, () => {});
+  const go = W.invBcoSub;
+  check('…opened at #bigco (already signed in): Big Company at once, the Inventory tab bar hidden, title "🏢 Stock Out Big Company", 🛒 Stock Out · Pull List tab first',
+    calls.join() === 'stockoutco' && body.cls.has('inv-bco') && el('title').textContent === '🏢 Stock Out Big Company' && body.attrs['data-bco'] === 'pick' && el('bco-sub-pick').className === 'itab iactive', { calls, attrs: body.attrs });
+  go('awd');
+  check('…📦 AWD shipments ready tab → only that part (opened, so it loads); remembered for 🔄 Refresh', body.attrs['data-bco'] === 'awd' && el('inv-awdship-card').open && ss.inv_bco_sub === 'awd' && el('bco-sub-awd').className === 'itab iactive' && el('bco-sub-pick').className === 'itab', null);
+  calls.length = 0; W._invBcoAt = 0; W.invSwitchTab('stockout');
+  check('…Shelving work later (e.g. a Stock Out Report) → back to the full Inventory on Shelving (Shelving rules, never Big Company rules)', calls.join() === 'stockout' && !body.cls.has('inv-bco') && loc.hash === '' && el('title').textContent === '📋 Inventory', calls);
+  calls.length = 0; W.invSwitchTab('stockoutco');
+  check('…Inventory\'s own 🏢 Stock Out Big Company tab → the same Big Company screen (tabs)', calls.join() === 'stockoutco' && body.cls.has('inv-bco') && loc.hash === '#bigco', calls);
+  check('…5 tabs: 🛒 Stock Out · Pull List / 📦 AWD shipments ready / 🏷 Scan a Big Company label / 🔎 Look up an item / 🔍 Box check → PALLET; each shows only its card (the cards themselves unchanged); a card hidden for a person in 🧩 Pages & Tabs hides its tab',
+    ['pick', 'awd', 'label', 'item', 'box'].every(k => new RegExp('id="bco-sub-' + k + '" onclick="invBcoSub\\(\'' + k + '\'\\)"').test(inv))
+      && /body\.inv-bco\[data-bco="label"\] #inv-panel-scan > :not\(#inv-amlscan-card\)/.test(inv) && /body\.inv-bco\[data-bco="pick"\] #inv-awdship-card/.test(inv)
+      && /var off = css\.indexOf\('#' \+ CARD\[k\] \+ '\{'\) >= 0;/.test(inv), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
