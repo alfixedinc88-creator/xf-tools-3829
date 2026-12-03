@@ -1900,12 +1900,13 @@ async function awdBoxPallet(request, url, env, session) {
       const out = { ok: true, shipment: sh, sku: skuQ, boxes: L.map(b => { const r = x.by[b.sscc]; return { sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, units: b.units, prev: !!b.prev, name: b.name || '', loc: b.loc || '',
         kind: r ? r.kind : '', pallet: r ? r.pallet : null, by: r ? r.by_user : '', at: r ? r.at : '', note: r ? r.note : '' }; }) };
       if (openBox) Object.assign(out, { box: openBox }, await awdPartCodes(env, [...new Set(L.map(b => String(b.part || '').toUpperCase()).filter(Boolean))]));
+      if (openBox) out.amz = (await awdAmzBagNeedFn(env))(openBox) || { need: false };
       return J(out);
     }
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_label_map (sscc TEXT PRIMARY KEY, shipment TEXT, sku TEXT, part TEXT, seq TEXT, units REAL, loc TEXT,
       prev INTEGER DEFAULT 0, fnsku TEXT, upc TEXT, name TEXT, at TEXT, by_user TEXT)`).run();
   await env.DB.prepare('ALTER TABLE awd_label_map ADD COLUMN kind TEXT').run().catch(() => {}); // ✅ full / 🏷 label / ✂ recount — the AWD Planner's group of the label (owner 2026-11-18)
-    const boxes = ((await env.DB.prepare('SELECT sscc, sku, part, seq, units, prev, name, loc FROM awd_label_map WHERE shipment = ? ORDER BY sku, seq').bind(sh).all()).results || []);
+    const boxes = ((await env.DB.prepare('SELECT sscc, sku, part, seq, units, prev, name, loc, fnsku FROM awd_label_map WHERE shipment = ? ORDER BY sku, seq').bind(sh).all()).results || []);
     const x = await latest('shipment = ?', sh), pallets = {}, kinds = { split: [], rebag: [], mismatch: [], ok: [], off: [] };
     // 🟫 Owner (2026-10-27: "pallet 1 has 14 cases, the record shows 7"): a pallet counts AMAZON boxes — and now our CASES too (one Amazon box
     // can be 2 of our cases put together): cases = the box's pieces (units × pack) ÷ SKU Mgr's pieces a case of that part #
@@ -1928,7 +1929,11 @@ async function awdBoxPallet(request, url, env, session) {
     const onPallets = Object.values(pallets).reduce((a, l) => a + l.length, 0);
     // 📷 owner (2026-10-27): "what is on which pallet — in photos like the boxes, easy to see"
     let photos = {}; try { photos = await productPhotoMap(env, boxes.map(b => b.part)); } catch (_) {}
-    return J({ ok: true, shipment: sh, photos, boxes: boxes.length, prev: boxes.filter(b => b.prev).length, scanned: Object.keys(x.by).length, onPallets,
+    // 🅰 boxes already passed (✅ labeled / 🟫 on a pallet) whose listing needs Amazon's barcode on the bags, with no bag checked (AMZ✓) — to check now
+    const amzNeed = await awdAmzBagNeedFn(env), amzCheck = [];
+    boxes.forEach(b => { const r = x.by[b.sscc], n = amzNeed(b); if (!n || !r || (r.kind !== 'ok' && r.kind !== 'pallet') || /AMZ✓/.test(r.note || '')) return;
+      amzCheck.push({ sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, name: nameOf(b), loc: b.loc || '', kind: r.kind, pallet: r.pallet, by: r.by_user, at: r.at, fnsku: n.fnsku, why: n.why }); });
+    return J({ ok: true, shipment: sh, photos, boxes: boxes.length, prev: boxes.filter(b => b.prev).length, scanned: Object.keys(x.by).length, onPallets, amzCheck,
       pallets: Object.keys(pallets).map(Number).sort((a, b) => a - b).map(n => ({ pallet: n, boxes: pallets[n], relabel: pallets[n].filter(o => o.relabel).length, recount: pallets[n].filter(o => o.recount).length })), fix, split: kinds.split, rebag: kinds.rebag, mismatch: kinds.mismatch, off: kinds.off, ready: kinds.ok,
       // Owner (2026-10-28): "PREVIOUS PACKED still has to be scanned and put on our pallets to ship" — not scanned yet counts them too (prev: true)
       notYet: boxes.filter(b => !x.by[b.sscc]).map(b => ({ sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, name: nameOf(b), loc: b.loc || '', prev: !!b.prev })) });
@@ -1956,6 +1961,20 @@ async function awdBoxPallet(request, url, env, session) {
   const res = { ok: true, sscc: ss, kind, pallet, onPallet, by: who, at, ...(kind === 'off' ? { fromPallet } : {}) };
   if (rid) await recordRequestResult(env, rid, res);
   return J(res);
+}
+// 🅰 Owner (2026-12-03): "we forgot to tick the Amazon label in the Shipment Builder — I'm going to tick them all now; when they scan it to put on
+// the pallet, STOP it and let them know it is for the Amazon label, make sure we label it with Amazon's label". A box's listing needs Amazon's
+// barcode on every BAG when it is ticked ✅ Amazon in the Shipment Builder (amazon_barcode_choice), or when Amazon's own box label carries an
+// X0… FNSKU. The 🔍 Box check then stops: one bag must be scanned showing that FNSKU (note "AMZ✓ …") or the box goes to the packing room.
+async function awdAmzBagNeedFn(env) {
+  const U = x => String(x || '').trim().toUpperCase().replace(/\s+/g, '').replace(/-+$/, ''), ch = {};
+  try { await amazonBarcodeChoiceTables(env); ((await env.DB.prepare('SELECT sku, amazon, by_user, at FROM amazon_barcode_choice').all()).results || []).forEach(r => { ch[U(r.sku)] = r; }); } catch (_) {}
+  return l => {
+    const c = ch[U(l && l.sku)], f = String((l && l.fnsku) || '').trim().toUpperCase(), x0 = /^X0[0-9A-Z]{8}$/.test(f);
+    if (c && c.amazon) return { need: true, fnsku: x0 ? f : '', why: 'ticked ✅ Amazon label in the Shipment Builder' + (c.by_user ? ' (' + c.by_user + ')' : '') };
+    if (x0) return { need: true, fnsku: f, why: 'Amazon\'s box label has FNSKU ' + f + (c ? ' (the Shipment Builder tick says our UPC — check it)' : '') };
+    return null;
+  };
 }
 async function awdLockTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_lock (shipment TEXT PRIMARY KEY, at TEXT, by_user TEXT, lines TEXT, status TEXT DEFAULT 'locked',
