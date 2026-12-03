@@ -292,6 +292,7 @@ document.addEventListener('input', function (e) {
         { key: 'export', label: '⬇ Export CSV', sel: '#ps-valerts-content button[onclick="psVaExport()"]' } ] },
       { key: 'notprinted', label: '🖨 Not printed? (labels never scanned → print again)', sel: '#ps-tab-notprinted', parts: [
         { key: 'npprint', label: '🖨 Print selected', sel: '#ps-np-print' },
+        { key: 'npkick', label: '🖨 Labels not printing? Tap — print again (big button on the printer station computer)', sel: '.ps-al-kick' },
         { key: 'npfix', label: '✓ Fix — no print (cancelled in Veeqo: clear it off the list, kept on record)', sel: '.ps-np-fix' },
         { key: 'nplost', label: '📦 Printed but never picked or packed (ship day over)', sel: '#ps-np-lost' } ] },
       { key: 'printlog', label: '🖨️ Print Log', sel: '#ps-tab-printlog', parts: [

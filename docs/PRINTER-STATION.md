@@ -49,6 +49,16 @@ open** (the "🖨 Printer station"). It checks for new ones every minute.
    the station computer is asleep, closed, or signed out.
 5. A label shows "✗ Not printed": tap Print on it to see what Veeqo said.
 
+## 🖨 One click: "Labels not printing? Tap — print again" (since 2026-12-03)
+Owner: when auto print stops and the owner is not here, anyone can restart it. On the **printer station computer** a big blue
+button sits right above the green "🖨 Printer station ON" bar (only there: that is where the label printer is).
+1. Check the label printer: it has labels (paper), no paper jam, the light is on.
+2. Tap **🖨 Labels not printing? Tap — print again** → OK.
+3. It frees a print that got stuck, ends a 🛑 hold, prints every label waiting (and its packing slip), and every label that
+   was cut off half-way (marked printed, never came out, nobody scanned it). A label is never printed twice. If it was
+   printing in the last 3 minutes it says "wait for the paper" instead.
+4. Who / when / how many is kept in the Auto Label log ("🖨 Print again (one click) by …").
+
 ## 🖨 Printing never stops by itself (since 2026-11-19)
 Owner: the Print Log scanner doesn't read every label, so the Print watch **no longer puts printing ON HOLD**. The station keeps
 printing. To find labels that really didn't print (paper jam, out of labels, printer off):

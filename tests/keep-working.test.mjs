@@ -15995,6 +15995,65 @@ console.log('\n🖨 Not printed?: ✓ Fix — no print on each label (cancelled 
   check('…every row has the button; in 🧩 Pages & Tabs', /class="ps-np-fix" onclick="event\.preventDefault\(\);event\.stopPropagation\(\);psNpFix\(' \+ l\.id \+ '\)"/.test(ph) && /key: 'npfix'[^\n]*sel: '\.ps-np-fix'/.test(xa), null);
 }
 
+// Owner (2026-12-03): "sometime the auto print is not printing … one click and it start to reprint it again … if I am not here, they can just
+// click on that button, whatever our label was holding just make it start to print it out … all they have to check our printer still has
+// paper and is not jammed"
+console.log('\n🖨 Printer station: one-click "Labels not printing? Tap — print again"');
+{
+  const { readFileSync: rfK } = await import('node:fs');
+  const ph = rfK(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), xa = rfK(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('function _psAlKickBtn(show) {'), ph.indexOf('// 🔁 Print batches next to 🖨 Print new labels now'));
+  const mk = (st) => {
+    const log = [], els = {};
+    const env = {
+      document: { getElementById: id => els[id] || null, createElement: () => ({ style: {}, remove() { delete els[this.id]; } }), body: { appendChild: el => { els[el.id] = el; } } },
+      confirm: q => { log.push(['confirm', q]); return st.ok !== false; }, psInitials: 'NB', _psToast: (m, k) => log.push(['toast', m, k || '']),
+      _psAlFetch: async (p, o) => { log.push(['fetch', p, o && o.body]);
+        if (/labels\?status=new/.test(p)) return { ok: true, total: st.waiting };
+        if (/labels-unbatched/.test(p)) return { ok: true, labels: st.cut, cameOut: [] };
+        return { ok: true }; },
+      _psAlWatchHeld: async () => !!st.held, psAlWatchRelease: async () => { log.push(['release']); st.held = false; },
+      psAlPrintNewLabels: async (silent) => { log.push(['printNew', silent, st.S.busy]); st.waiting = st.left || 0; },
+      psAlPrintNewSlips: async (silent) => { log.push(['slips', silent]); },
+      psAlCutoffPrint: async (btn, noAsk) => { log.push(['cutPrint', noAsk, st.S.cut.map(l => l.id).join(',')]); },
+      _psAlCutoffPaint: (list) => { st.S.cut = list; }, psAlStationTick() {}, setInterval: () => 99, window: {}
+    };
+    const S = st.S = { busy: st.busy || false, busyAt: st.busyAt || 0, gen: 5, timer: st.timer === undefined ? 1 : st.timer, cut: [] };
+    const f = new Function(...Object.keys(env), 'S', `var _psAlLabelBusy = S.busy, _psAlLabelBusyAt = S.busyAt, _psAlLabelGen = S.gen, _psAlBatch = null, _psAlSlipTimer = S.timer;
+      ${src}
+      return { kick: async b => { await window.psAlKick(b); S.busy = _psAlLabelBusy; S.gen = _psAlLabelGen; S.timer = _psAlSlipTimer; }, btn: _psAlKickBtn };`)(...Object.values(env), S);
+    return { log, els, f, env };
+  };
+  const old = new Date(Date.now() - 20 * 60000).toISOString(), soon = new Date(Date.now() + 60000).toISOString();
+  let st = { waiting: 3, left: 0, held: true, busy: true, busyAt: Date.now() - 10 * 60000, timer: null, cut: [{ id: 41, printed_at: old }, { id: 42, printed_at: soon }] };
+  let t = mk(st); await t.f.kick(null);
+  const order = t.log.filter(x => x[0] !== 'confirm' && x[0] !== 'toast').map(x => x[0] === 'fetch' ? x[1].replace(/\?.*$/, '').replace('/veeqo/autolabel/', '') : x[0]).join(' > ');
+  const kick = (t.log.find(x => x[0] === 'fetch' && x[1] === '/veeqo/autolabel/print-watch') || [])[2] || {};
+  check('one tap (stuck 10 min, 🛑 on hold, 3 waiting, 1 label cut off): asks "has labels (paper) · no paper jam" first → frees the stuck print, ends the hold, reads the cut-off list BEFORE printing, prints the 3 waiting, then the cut-off one, then slips; the minute check starts again',
+    /it has labels \(paper\)/.test(t.log[0][1]) && /no paper jam/.test(t.log[0][1]) && order === 'release > labels > labels-unbatched > printNew > cutPrint > slips > labels > print-watch'
+      && t.log.find(x => x[0] === 'printNew')[1] === false && st.S.busy === false && st.S.gen === 6 && st.S.timer === 99, { order, S: st.S });
+  check('…a label marked printed by THIS tap is never printed again: only the one cut off before the tap (41, not 42); printed with no second question',
+    t.log.find(x => x[0] === 'cutPrint')[1] === true && t.log.find(x => x[0] === 'cutPrint')[2] === '41', t.log.find(x => x[0] === 'cutPrint'));
+  check('…kept on record (Auto Label log): who NB · waiting 3 → 0 · 1 cut off · stuck freed · hold ended; says "✓ Sent 4 labels to the printer"',
+    kick.action === 'kick' && kick.by === 'NB' && kick.waitingBefore === 3 && kick.waitingAfter === 0 && kick.cutOff === 1 && kick.stuck === true && kick.held === true
+      && t.log.some(x => x[0] === 'toast' && /✓ Sent 4 labels to the printer/.test(x[1])), { kick, toasts: t.log.filter(x => x[0] === 'toast') });
+  st = { waiting: 0, held: false, busy: true, busyAt: Date.now() - 60000, cut: [] }; t = mk(st); await t.f.kick(null);
+  check('…printing right now (busy 1 min) → "wait for the paper", nothing reset or printed twice', t.log.length === 1 && /Printing right now — wait for the paper/.test(t.log[0][1]) && st.S.busy === true && st.S.gen === 5, t.log);
+  st = { waiting: 2, ok: false, cut: [] }; t = mk(st); await t.f.kick(null);
+  check('…Cancel at the paper / jam question → nothing printed', t.log.length === 1 && t.log[0][0] === 'confirm', t.log);
+  st = { waiting: 0, left: 0, cut: [] }; t = mk(st); await t.f.kick(null);
+  check('…nothing waiting → "Nothing was waiting — everything already printed"', t.log.some(x => x[0] === 'toast' && /Nothing was waiting/.test(x[1])), t.log.filter(x => x[0] === 'toast'));
+  t.f.btn(true);
+  check('the big button sits over the green 🖨 Printer station bar (the station computer only: shown with the bar, gone with it); in 🧩 Pages & Tabs',
+    !!t.els['ps-al-kick'] && t.els['ps-al-kick'].className === 'ps-al-kick' && /Labels not printing\? Tap — print again/.test(t.els['ps-al-kick'].textContent)
+      && /function _psAlStationBar\(text, ok\) \{\s*var bar = document\.getElementById\('ps-al-station-bar'\);\s*_psAlKickBtn\(text && ok\);/.test(ph) && /key: 'npkick'[^\n]*sel: '\.ps-al-kick'/.test(xa), null);
+  // the Worker keeps it in the Auto Label log
+  await post('/veeqo/autolabel/print-watch', { action: 'kick', by: 'NB', waitingBefore: 3, waitingAfter: 0, cutOff: 1, stuck: true, held: true });
+  const lg = sq.prepare("SELECT reason FROM autolabel_log WHERE action = 'print_kick' ORDER BY id DESC").get() || {};
+  check('server: POST print-watch { action: "kick" } → Auto Label log "🖨 Print again (one click) by …: waiting 3 → 0 · 1 cut-off label(s) printed again · a stuck print was freed · 🛑 hold ended"',
+    /🖨 Print again \(one click\) by .*: waiting 3 → 0 · 1 cut-off label\(s\) printed again · a stuck print was freed · 🛑 hold ended/.test(lg.reason || ''), lg);
+}
+
 // Owner (2026-12-02): "for Stock Out Big Company, Print PALLET labels — when we say how many, I want each pallet to print 4 labels"
 console.log('\n🖨 Stock Out Big Company → Print PALLET labels: 4 labels for every pallet');
 {
