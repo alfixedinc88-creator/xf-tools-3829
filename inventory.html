@@ -708,19 +708,6 @@ window.invCredLogin = async function() {
     <button type="button" id="inv-bc-plabels" onclick="invPalletLabels()" style="margin-top:6px;padding:6px 10px;border-radius:8px;border:1.5px solid #7c3aed;background:var(--bg);color:#7c3aed;font-weight:700;cursor:pointer;font-size:12px">🖨 Print PALLET labels (PALLET 1, 2, 3… — 4 of each)</button>
     </details>
   </div>
-  <!-- 📜 Owner (2026-11-05): "give me the history under the 'Stock out big company', I want to see all the detail like who, when, where, how
-       they grab it and also need to showing on that aisle at that time what we have before and after, need to make sure it was match to our
-       'sku mgr'" — Admin / Owner only (the server checks too). -->
-  <details class="icard" id="inv-bcohist-card" style="display:none;border:2px solid #0F766E" ontoggle="if(this.open)invBcoHistLoad()">
-    <summary style="cursor:pointer;font-weight:800;color:#0F766E">📜 Big Company history — who, when, where, before → after <span style="font-weight:400;font-size:12px;color:var(--text3)">(Admin only)</span></summary>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0">
-      <button type="button" class="inv-bcoh-d" data-d="1" onclick="invBcoHistLoad(1)" style="padding:5px 10px;border-radius:8px;border:1.5px solid #0F766E;background:var(--bg);color:#0F766E;font-weight:700;cursor:pointer">Today</button>
-      <button type="button" class="inv-bcoh-d" data-d="7" onclick="invBcoHistLoad(7)" style="padding:5px 10px;border-radius:8px;border:1.5px solid #0F766E;background:var(--bg);color:#0F766E;font-weight:700;cursor:pointer">7 days</button>
-      <button type="button" class="inv-bcoh-d" data-d="30" onclick="invBcoHistLoad(30)" style="padding:5px 10px;border-radius:8px;border:1.5px solid #0F766E;background:var(--bg);color:#0F766E;font-weight:700;cursor:pointer">30 days</button>
-      <input id="inv-bcoh-f" type="text" autocomplete="off" placeholder="filter: part #, who, spot, shipment…" oninput="invBcoHistDraw()" style="flex:1;min-width:140px;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px">
-    </div>
-    <div id="inv-bcoh-out" style="font-size:12.5px">Loading…</div>
-  </details>
   <div class="icard" id="inv-stockout-card">
     <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="invToggleStockoutList()">
       <div class="icard-label" style="margin-bottom:0">⚠️ Stock Out Reports<span class="ibadge" id="inv-stockout-badge" style="display:none">0</span></div>
@@ -1005,6 +992,21 @@ window.invCredLogin = async function() {
          up if something actually failed to submit and needs retrying. -->
     <button class="isubmit sout" id="inv-pull-retry-btn" style="margin-top:10px;display:none" onclick="invRetryAllFailedPullItems()">⚠ Retry Failed Submissions</button>
   </div>
+  <!-- ⬇ Owner (2026-12-03): "added a history under the page" — moved to the bottom of Stock Out Big Company, with ⏱ how long each grab took
+       and each shipment's first → last grab (who worked on it). -->
+  <!-- 📜 Owner (2026-11-05): "give me the history under the 'Stock out big company', I want to see all the detail like who, when, where, how
+       they grab it and also need to showing on that aisle at that time what we have before and after, need to make sure it was match to our
+       'sku mgr'" — Admin / Owner only (the server checks too). -->
+  <details class="icard" id="inv-bcohist-card" style="display:none;border:2px solid #0F766E" ontoggle="if(this.open)invBcoHistLoad()">
+    <summary style="cursor:pointer;font-weight:800;color:#0F766E">📜 Big Company history — who, when, where, ⏱ how long, before → after <span style="font-weight:400;font-size:12px;color:var(--text3)">(Admin only)</span></summary>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0">
+      <button type="button" class="inv-bcoh-d" data-d="1" onclick="invBcoHistLoad(1)" style="padding:5px 10px;border-radius:8px;border:1.5px solid #0F766E;background:var(--bg);color:#0F766E;font-weight:700;cursor:pointer">Today</button>
+      <button type="button" class="inv-bcoh-d" data-d="7" onclick="invBcoHistLoad(7)" style="padding:5px 10px;border-radius:8px;border:1.5px solid #0F766E;background:var(--bg);color:#0F766E;font-weight:700;cursor:pointer">7 days</button>
+      <button type="button" class="inv-bcoh-d" data-d="30" onclick="invBcoHistLoad(30)" style="padding:5px 10px;border-radius:8px;border:1.5px solid #0F766E;background:var(--bg);color:#0F766E;font-weight:700;cursor:pointer">30 days</button>
+      <input id="inv-bcoh-f" type="text" autocomplete="off" placeholder="filter: part #, who, spot, shipment…" oninput="invBcoHistDraw()" style="flex:1;min-width:140px;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px">
+    </div>
+    <div id="inv-bcoh-out" style="font-size:12.5px">Loading…</div>
+  </details>
 </div>
 <!-- Already in Pull List — shown instead of silently refusing when the
      same part+location gets added twice. -->
@@ -3225,9 +3227,25 @@ window.invCredLogin = async function() {
     var R = d.rows.filter(function(r) { return !f || [r.part, r.by, r.loc, r.notes, r.name].join(' ').toUpperCase().indexOf(f) >= 0; });
     var tm = function(v) { return v ? ckE(xfrFmtT(v)) : '—'; }, n = function(v) { return v == null ? '—' : xfrN(v); };
     var col = { ok: 'var(--green)', bad: 'var(--red)', wait: '#b45309', old: '#b45309', off: 'var(--text3)' };
+    // ⏱ Owner (2026-12-03): "time for how long it will take for people to grab it" — each grab: put on the Pull List → ✓ Grabbed (red over 30 min);
+    // each AWD shipment: first grab → last grab, who worked on it (grabs each) and the average a grab. A grab for 2 shipments shows in both.
+    var M = function(m) { return m == null ? '' : m < 60 ? (Math.round(m * 10) / 10) + ' min' : Math.floor(m / 60) + ' h ' + Math.round(m % 60) + ' min'; };
+    var took = function(r) { var a = Date.parse(r.addedAt || ''), b = Date.parse(r.grabbedAt || ''); return isNaN(a) || isNaN(b) ? null : Math.max(0, (b - a) / 60000); };
+    var shp = {}; R.forEach(function(r) { if ((r.check || {}).kind === 'off') return; var m = /\[AWD:\s*([^\]]*)\]/.exec(r.notes || ''), at = r.grabbedAt || r.at;
+      (m ? m[1].split('|').map(function(x) { return x.trim(); }).filter(Boolean) : ['(no AWD shipment — Scan or Search / labels)']).forEach(function(k) {
+        var o = shp[k] = shp[k] || { k: k, n: 0, none: 0, first: '', last: '', ppl: {}, mins: 0, timed: 0 }, t = took(r);
+        o.n++; if (r.none) o.none++; if (!o.first || at < o.first) o.first = at; if (!o.last || at > o.last) o.last = at;
+        o.ppl[r.by || '?'] = (o.ppl[r.by || '?'] || 0) + 1; if (t != null) { o.mins += t; o.timed++; } }); });
+    var shK = Object.keys(shp).sort(function(a, b) { return String(shp[b].last).localeCompare(String(shp[a].last)); });
+    var shH = !shK.length ? '' : '<div class="inv-bcoh-ships" style="margin-bottom:8px"><div style="font-weight:800;color:#0F766E;margin-bottom:4px">⏱ Time per shipment (first grab → last grab)</div>'
+      + shK.map(function(k) { var o = shp[k], span = o.first && o.last ? (Date.parse(o.last) - Date.parse(o.first)) / 60000 : null;
+        return '<div class="inv-bcoh-ship" style="padding:5px 8px;margin-bottom:4px;border-radius:8px;border:1px solid var(--border);background:var(--bg2)"><b>' + ckE(o.k) + '</b> · ' + o.n + ' grab' + (o.n === 1 ? '' : 's') + (o.none ? ' (' + o.none + ' none found)' : '')
+          + '<div style="color:var(--text2)">' + tm(o.first) + ' → ' + tm(o.last) + (span != null && !isNaN(span) ? ' · <b>' + M(span) + '</b> in all' : '') + (o.timed ? ' · avg <b>' + M(o.mins / o.timed) + '</b> a grab' : '')
+          + ' · 👷 ' + Object.keys(o.ppl).map(function(p) { return ckE(p) + ' ' + o.ppl[p]; }).join(', ') + '</div></div>'; }).join('') + '</div>';
     out.innerHTML = '<div class="inv-bcoh-tot" style="padding:6px 8px;border-radius:8px;background:var(--bg3);margin-bottom:8px"><b>' + T.rows + '</b> Big Company Stock Out' + (T.rows === 1 ? '' : 's') + ' · <b>' + xfrN(T.cases) + ' cs</b> taken'
       + ' · <b style="color:var(--green)">✅ ' + T.ok + ' match</b>' + (T.bad ? ' · <b style="color:var(--red)">⚠ ' + T.bad + ' do NOT match</b>' : '') + (T.wait ? ' · ⏳ ' + T.wait + ' waiting for approval' : '') + (T.old ? ' · ' + T.old + ' spot not recorded (before 2026-11-05)' : '')
       + (f ? ' · showing ' + R.length : '') + '</div>'
+      + shH
       + (!R.length ? '<div style="color:var(--text3)">Nothing here.</div>' : R.map(function(r) {
         var c = r.check || {}, done = /approv|verif/i.test(r.status);
         return '<div class="inv-bcoh-row" style="padding:7px 8px;margin-bottom:6px;border-radius:8px;border:1px solid var(--border);border-left:4px solid ' + (col[c.kind] || 'var(--border)') + (c.kind === 'off' ? ';opacity:.6' : '') + '">'
@@ -3235,6 +3253,8 @@ window.invCredLogin = async function() {
           + '<div style="margin-top:2px"><b style="font-family:var(--mono);font-size:14px">' + (r.none ? '0' : xfrN(r.cases)) + ' cs × ' + ckE(r.part) + '</b> @ <b style="font-family:var(--mono)">' + ckE(r.loc) + '</b>' + (r.name ? ' <span style="color:var(--text3)">' + ckE(r.name) + '</span>' : '') + '</div>'
           + '<div style="color:var(--text2)">' + ckE(invBcoVia(r.notes || '')) + '</div>'
           + '<div style="margin-top:3px;font-size:12px">📍 spot ' + ckE(r.loc) + ': <b>' + n(r.spotBefore) + ' → ' + n(r.spotAfter) + ' cs</b> · part total (every spot): ' + n(r.totalBefore) + ' → ' + n(r.totalAfter) + ' cs · SKU Mgr now at this spot: <b>' + n(r.skuNow) + ' cs</b></div>'
+          + (function() { var t = took(r); return '<div class="inv-bcoh-took" style="margin-top:2px;font-size:12px;font-weight:700;color:' + (t == null ? 'var(--text3)' : t > 30 ? 'var(--red)' : 'var(--text2)') + '">⏱ '
+              + (t == null ? 'time not recorded' + (!r.addedAt ? ' (not put on a Pull List first)' : ' (not grabbed yet)') : 'took ' + M(t) + ' · on the Pull List ' + tm(r.addedAt) + ' → grabbed ' + tm(r.grabbedAt)) + '</div>'; })()
           + '<div class="inv-bcoh-check" style="margin-top:2px;font-weight:700;color:' + (col[c.kind] || 'var(--text)') + '">' + ckE(c.txt || '') + '</div>'
           + (r.laterN ? '<div style="font-size:11.5px;color:var(--text3)">since: ' + r.laterList.map(function(x) { return ckE(x.type) + ' ' + xfrN(x.cases) + ' cs by ' + ckE(x.by || '?') + ' ' + tm(x.at); }).join(' · ') + (r.laterN > r.laterList.length ? ' …' : '') + '</div>' : '')
           + '<details style="font-size:11.5px;color:var(--text3);margin-top:2px"><summary style="cursor:pointer">times · notes</summary>put on the Pull List ' + tm(r.addedAt) + ' · grabbed ' + tm(r.grabbedAt) + ' · sent ' + tm(r.at)

@@ -12190,6 +12190,18 @@ console.log('\n📜 Big Company label popup: who grabbed / when / which pallet �
     check('📜 Big Company history card: who · when · cases × part # @ spot · how (📦 AWD shipment STAR-HIST1 · 🏷 extra labels) · 📍 spot before → after · Σ part total before → after · SKU Mgr now · ✅ / ⚠; filter by part #',
       (o.match(/class="inv-bcoh-row"/g) || []).length === 2 && /<b>NB<\/b> · T\(/.test(o) && /1 cs × 98-1-1=10<\/b> @ <b[^>]*>C3=1-1-1<\/b>/.test(o) && /📦 AWD shipment STAR-HIST1 · 🏷 extra labels \(98-1-1=10: Box 5-3\)/.test(o)
         && /📍 spot C3=1-1-1: <b>6 → 4 cs<\/b> · part total \(every spot\): 8 → 6 cs · SKU Mgr now at this spot: <b>5 cs<\/b>/.test(o) && /⚠ SKU Mgr now has 5 cs/.test(o) && /showing 2/.test(o), o.slice(0, 2500));
+    // ⏱ Owner (2026-12-03): "time for how long it will take for people to grab it" + the history at the bottom of the page
+    sq.prepare('UPDATE inventory_log SET added_at = ?, grabbed_at = ? WHERE id = ?').run('2026-12-03T15:00:00.000Z', '2026-12-03T15:08:00.000Z', so1.d1Id);
+    sq.prepare('UPDATE inventory_log SET added_at = ?, grabbed_at = ? WHERE id = ?').run('2026-12-03T15:05:00.000Z', '2026-12-03T15:45:00.000Z', so2.d1Id);
+    els['inv-bcoh-out'].innerHTML = ''; globalThis.invBcoHistLoad(1); for (let i = 0; i < 40 && !/inv-bcoh-tot/.test(els['inv-bcoh-out'].innerHTML); i++) await new Promise(r => setTimeout(r, 10));
+    els['inv-bcoh-f'].value = '98-1-1'; globalThis.invBcoHistDraw(); const o2 = els['inv-bcoh-out'].innerHTML;
+    check('⏱ history: each grab "took 8 min · on the Pull List T(added) → grabbed T(grabbed)" (40 min in red); ⏱ Time per shipment: STAR-HIST1 · 2 grabs · first → last = 37 min in all · avg 24 min a grab · 👷 NB 1, TS 1',
+      /class="inv-bcoh-took"[^>]*color:var\(--text2\)">⏱ took 8 min · on the Pull List T\(2026-12-03T15:00:00\.000Z\) → grabbed T\(2026-12-03T15:08:00\.000Z\)/.test(o2)
+        && /class="inv-bcoh-took"[^>]*color:var\(--red\)">⏱ took 40 min/.test(o2)
+        && /<b>STAR-HIST1<\/b> · 2 grabs<div[^>]*>T\(2026-12-03T15:08:00\.000Z\) → T\(2026-12-03T15:45:00\.000Z\) · <b>37 min<\/b> in all · avg <b>24 min<\/b> a grab · 👷 (NB 1, TS 1|TS 1, NB 1)/.test(o2)
+        && o2.indexOf('inv-bcoh-ships') < o2.indexOf('inv-bcoh-row'), o2.slice(0, 2500));
+    check('📜 Big Company history card sits at the bottom of Stock Out (after the Pull List card) and its 🧩 check mark is kept',
+      ihH.indexOf('id="inv-bcohist-card"') > ihH.indexOf('id="inv-pull-retry-btn"') && ihH.indexOf('id="inv-bcohist-card"') < ihH.indexOf('<div id="inv-dup-pull-modal"') && /sel: '#inv-bcohist-card'/.test(axH), null);
     ['invBcoIsAdmin', 'invBcoHistLoad', 'invBcoHistDraw'].forEach(k => { delete globalThis[k]; }); }
   // 🔎 Owner (2026-11-05): "search by the item to see what we have and total of how many case we have, and where when and who doing it, done or not done"
   { sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('97-7-7','Cap 1 inch','97-7-7=10','C2=3-3-3',4,100), ('97-7-7','Cap 1 inch','97-7-7=10','C5=1-1-1',1.5,100), ('97-7-7','Cap 1 inch','97-7-7=5X','BO=1-1-1',2,50), ('97-7-77','Other','97-7-77=10','C1=9-9-9',9,10)").run();
