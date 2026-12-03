@@ -364,6 +364,7 @@ document.addEventListener('input', function (e) {
     { key: 'reorder', file: 'reorder.html', name: '📦 Reorder Planner', needs: 'Mgmt', card: card('reorder.html'), tabs: [
       { key: 'reorder', label: '🧾 Reorder', sel: '#ro-tab-reorder', parts: [
         { key: 'editinline', label: '✏️ Edit in table', sel: '#ro-panel-reorder label:has(#rvo-inline)' },
+        { key: 'cost', label: '💲 This order costs $ (total, per vendor)', sel: '.rvo-cost' },
         { key: 'notours', label: '🔗 All listings NOT under our SKU', sel: '#ro-panel-reorder button[onclick*="roTab(\'listings\')"]' },
         { key: 'weird', label: '📋 Weird list (copy / CSV)', sel: '#ro-panel-reorder button[onclick="rvoWeirdCopy()"], #ro-panel-reorder button[onclick="rvoWeirdCsv()"]' },
         { key: 'csv', label: '⬇ Download CSV for vendor', sel: '#ro-panel-reorder button[onclick="rvoCsv()"]' },
@@ -385,7 +386,8 @@ document.addEventListener('input', function (e) {
         { key: 'save', label: '💾 Save Map', sel: '#ro-panel-skumap button[onclick="saveSkuMap()"]' },
         { key: 'export', label: '⬇ Export CSV', sel: '#ro-panel-skumap button[onclick="exportSkuMap()"]' } ] },
       { key: 'podash', label: '🎯 PO Recommendations', sel: '#ro-tab-podash', parts: [
-        { key: 'export', label: '⬇ Export CSV', sel: '#ro-panel-podash button[onclick="exportPORecommendations()"]' } ] },
+        { key: 'export', label: '⬇ Export CSV', sel: '#ro-panel-podash button[onclick="exportPORecommendations()"]' },
+        { key: 'warn', label: "⚠ Don't order from this list → 🧾 Reorder", sel: '#podash-warn' } ] },
       { key: 'listings', label: '🔗 Listings → our SKU', sel: '#ro-tab-listings', parts: [
         { key: 'csv', label: '⬇ CSV', sel: '#ro-panel-listings button[onclick="rlsCsv()"]' },
         { key: 'sameasin', label: '⚡ Same ASIN as FBA', sel: '#rls-asin' },

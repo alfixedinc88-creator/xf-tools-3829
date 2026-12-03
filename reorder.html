@@ -2094,6 +2094,13 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
           <button class="btn btn-primary" style="font-size:12px" onclick="exportPORecommendations()">⬇ Export CSV</button>
         </div>
       </div>
+      <!-- ⚠ Owner (2026-12-03): "check the PO recommendations working fine or not, I am going to make an order right now" — it is not an
+           order list: it only multiplies sales by months. The 🧾 Reorder tab is the one that subtracts stock and shows the cost. -->
+      <div id="podash-warn" style="margin:0 0 10px;padding:9px 12px;background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:8px;font-size:13px;line-height:1.5">
+        <b style="color:#B91C1C">⚠ Don't order from this list.</b> It is only sales × months: it does <b>not</b> take off what we already have (SKU Mgr, Amazon FBA),
+        what is 🚢 on the water or 🏭 still owed by the vendor, and it mixes up packs and pieces ("Order Qty (pcs)" is really packs sold, then divided by the pack size again).
+        <b>Order from <a href="#" onclick="roTab('reorder');return false">🧾 Reorder</a></b> — it takes all of that off and shows 💲 what the order costs.
+      </div>
       <div id="podash-wrap" class="sales-table-wrap" style="overflow-x:auto;overflow-y:auto;max-height:70vh"></div>
 
       <div class="sales-section-header" style="margin-top:24px">
@@ -4083,6 +4090,32 @@ function rvoWhy(sku) {
     + '\nFamily needs to order: ' + n(c.famNeed) + ' pcs\n'
     + r.sku + ' gets: ' + n(c.rowNeedPcs) + ' pcs = ' + n(r.needUnits) + ' × ' + r.packSize + (r.cases ? ' → ' + r.cases + ' case(s) of ' + n(r.casePcs || r.caseQty * r.packSize) + ' pcs' : ''));
 }
+// 💲 Owner (2026-12-03): "I want to see the total cost if we place this order right now". The same math as the ⬇ vendor file's
+// Line Total / TOTAL (rvoCsv): pieces = units × pack size, rounded UP to whole cases of SKU Mgr's box; cost = pieces × newest price
+// per piece. Part #s with no price are NOT in the total and are named. Per vendor, because each vendor gets its own order.
+function rvoLineCost(r) {
+  var ps = r.packSize || 1, q = rvoQty(r);
+  var box = r.casePcs > 0 ? r.casePcs : r.caseQty ? Math.round(r.caseQty * ps * 1000) / 1000 : 0;
+  var want = Math.round(q * ps * 1000) / 1000, cases = box > 0 ? Math.ceil(want / box - 1e-9) : 0;
+  var pcs = box > 0 ? Math.round(cases * box * 1000) / 1000 : want, pr = r.price > 0 ? r.price : null;
+  return { pcs: pcs, cases: cases, box: box, price: pr, line: pr != null ? Math.round(pcs * pr * 100) / 100 : null };
+}
+function rvoCost(rows) {
+  var t = { money: 0, pcs: 0, priced: 0, unpriced: [], by: {} };
+  rows.forEach(function (r) { var c = rvoLineCost(r), v = r.vendor || '(no vendor)', b = t.by[v] = t.by[v] || { money: 0, pcs: 0, parts: 0, unpriced: 0 };
+    t.pcs += c.pcs; b.pcs += c.pcs; b.parts++;
+    if (c.line != null) { t.money += c.line; b.money += c.line; t.priced++; } else { t.unpriced.push(r.sku); b.unpriced++; } });
+  t.money = Math.round(t.money * 100) / 100; Object.keys(t.by).forEach(function (k) { t.by[k].money = Math.round(t.by[k].money * 100) / 100; });
+  return t;
+}
+function rvoCostHtml(rows) {
+  if (!rows.length) return '';
+  var t = rvoCost(rows), $ = function (n) { return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }, vs = Object.keys(t.by).sort();
+  return '<div class="rvo-cost" style="margin-top:6px;padding:7px 10px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;font-size:13px">💲 <b>This order costs ' + $(t.money) + '</b> · ' + fmt0(t.pcs) + ' pcs (rounded up to whole cases, same as the ⬇ vendor file)'
+    + (vs.length > 1 ? '<br>' + vs.map(function (v) { var b = t.by[v]; return '<b>' + escHtml(v) + '</b> ' + $(b.money) + ' <span style="color:var(--text3)">(' + b.parts + ' part #s, ' + fmt0(b.pcs) + ' pcs' + (b.unpriced ? ', ' + b.unpriced + ' no price' : '') + ')</span>'; }).join(' · ') : '')
+    + (t.unpriced.length ? '<br><b style="color:var(--red)">⚠ ' + t.unpriced.length + ' part # with NO price — not in this total:</b> ' + t.unpriced.slice(0, 20).map(function (s) { return '<span style="font-family:var(--mono)">' + escHtml(s) + '</span>'; }).join(', ') + (t.unpriced.length > 20 ? ' …' : '') : ' · <span style="color:var(--green)">✓ every part # priced</span>')
+    + '</div>';
+}
 function rvoQty(r) { return r.discontinued ? 0 : RVO.edits[r.sku] != null ? RVO.edits[r.sku] : r.orderUnits; } // 🚫 discontinued: never in the vendor file
 function rvoVisible() {
   var v = document.getElementById('rvo-vendor').value, q = (document.getElementById('rvo-q').value || '').trim().toUpperCase();
@@ -4201,6 +4234,7 @@ function rvoRender() {
   document.getElementById('rvo-summary').innerHTML = '<b>' + inOrder.length + '</b> part numbers to order · <b>' + fmt0(tot) + '</b> units total · sales from the last ' + m.days + ' days'
     + (m.dataFrom ? ' (sales data starts ' + escHtml(m.dataFrom) + ')' : '') + ' · covering ' + m.lead + ' mo lead time + ' + m.cover + ' mo'
     + (incTot ? ' · <b style="color:#1A56DB">' + fmt0(incTot) + '</b> units on the way already subtracted' : '')
+    + rvoCostHtml(inOrder)
     // 📅 Owner (2026-10-13): "are the sales numbers right?" — the days of sales really used, and how up to date each channel is.
     + (function () { var w = m.salesWindow; if (!w) return '';
       var late = Object.keys(w.chanThrough || {}).filter(function (c) { var z = w.chanThrough[c]; return !z || (Date.now() - Date.parse(String(z).slice(0, 10))) / 86400000 > 10; });
