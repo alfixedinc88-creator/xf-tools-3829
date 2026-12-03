@@ -16088,6 +16088,55 @@ console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held
     /if \(invMode === "out" && loc\.heldCases > 0\) pendingBadge \+= " <span class='inv-held-badge'[^\n]*🔒 " \+ loc\.heldCases \+ " held for Big Company"/.test(ih), null);
 }
 
+// Owner (2026-12-03): "for Reorder what we have left — after that shipment I ask our manufacturer to send the excel sheet of what they still have;
+// upload it to compare with What's left: something not in our system yet → add it; something in our system but not on the manufacturer's sheet → notice us"
+console.log('\n⬆ What\'s left vs the vendor\'s sheet: match / not on their sheet / different / not in our system (add, counted once)');
+{
+  const O1 = '7-1-26 order', O2 = '8-1-26 order', CT = 'Container 8/20/26 JQ';
+  const row = (part, qty, cases) => ({ part, raw: part, qty, cases: cases || '', src_rows: '5', description: 'x' });
+  const imp = (title, stage, rows) => post('/reorder/vendor-catalog/import', { vendor: 'JQ', title, stage, last: true, file: 'f.xlsx', rows });
+  const owed = () => sq.prepare("SELECT SUM(i.qty) u FROM reorder_incoming i JOIN reorder_title t ON t.title = i.title WHERE t.stage = 'production' AND (i.part LIKE '977-%' OR i.part = 'JQ-977555')").get().u || 0;
+  sq.prepare("INSERT OR REPLACE INTO reorder_alias (raw, part) VALUES ('JQ-977555', '977-5-5=2')").run();
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('977-1-1','elbow','977-1-1=10','C1=1-1-1',1,500)").run(); // 500 pcs a case = 50 bags of =10
+  // Two open orders of JQ; a container already took 977-6-6=5 completely off O1
+  await imp(O1, 'production', [row('977-1-1=10', 100), row('977-2-2=5', 40), row('977-6-6=5', 20)]);
+  await imp(O2, 'production', [row('977-1-1=10', 50), row('977-3-3=100', 3), row('JQ-977555', 25)]);
+  await imp(CT, 'shipped', [row('977-6-6=5', 20)]); await post('/reorder/fix/incoming-take', { from: O1, to: CT });
+  const owed0 = owed();
+  // The vendor's sheet: 977-1-1=10 3 cartons (= 150 bags with SKU Mgr 500 pcs a case → matches 100 + 50), 977-2-2=5 QTY 30 (ours 40),
+  // 977-5-5=2 under our part # (ours under the mapped vendor code JQ-977555, 25) → match, 977-3-3=100 MISSING, 977-4-4=1 new (200), 977-6-6=5 (already shipped) 20,
+  // 977-7-7=10 2 cartons with no carton size known → NOT counted
+  const rows = [{ part: '977-1-1=10', cases: 3, row: 2 }, { part: '977-2-2=5', qty: 30, row: 3 }, { part: '977-5-5=2', qty: 25, row: 4 }, { part: '977-4-4=1', qty: 200, row: 5 },
+    { part: '977-6-6=5', qty: 20, row: 6 }, { part: '977-7-7=10', cases: 2, row: 7 }];
+  const c = await post('/reorder/fix/order-compare', { title: O2, file: 'JQ left.xlsx', rows });
+  const L = p => (c.lines || []).find(l => l.part === p) || {};
+  check('compare (nothing changes): both open JQ orders; 977-1-1=10 3 cartons × 50 = 150 bags = 1500 pcs = ours 100 + 50 ✅; 977-5-5=2 (ours under the mapped vendor code JQ-977555) ✅; 977-2-2=5 ours 200 pcs vs theirs 150 → −50 ⚠; 977-3-3=100 ours 300 pcs NOT on their sheet ❌',
+    c.ok && c.orders.join('|') === [O1, O2].sort().join('|') && L('977-1-1=10').status === 'match' && L('977-1-1=10').vendorPcs === 1500 && L('977-1-1=10').how === 'cartons'
+      && L('977-5-5=2').status === 'match' && L('977-2-2=5').status === 'differ' && L('977-2-2=5').diffPcs === -50 && L('977-3-3=100').status === 'notOnVendor' && L('977-3-3=100').ourPcs === 300 && owed() === owed0, c.lines);
+  check('…🆕 not in our system: 977-4-4=1 200 pcs (not in SKU Mgr) and 977-6-6=5 (⚠ already shipped in the container, 100 pcs — not ticked); 977-7-7=10 2 cartons with no carton size → NOT counted (listed, never guessed)',
+    L('977-4-4=1').status === 'notOurs' && L('977-4-4=1').vendorPcs === 200 && L('977-4-4=1').inSkuMgr === false && L('977-6-6=5').status === 'notOurs' && (L('977-6-6=5').shipped || [])[0].pcs === 100
+      && !L('977-7-7=10').part && c.notCounted.length === 1 && c.notCounted[0].part === '977-7-7=10', { lines: c.lines, nc: c.notCounted });
+  const tot = c.totals, sumOk = Math.abs(tot.ourPcs - (c.lines || []).reduce((a, l) => a + l.ourPcs, 0)) < 1e-6 && Math.abs(tot.vendorPcs - (c.lines || []).reduce((a, l) => a + l.vendorPcs, 0)) < 1e-6;
+  check('…totals: ours 1500 + 200 + 300 + 50 = 2050 pcs (= still owed on both orders), theirs 1500 + 150 + 50 + 200 + 100 = 2000 pcs; each line counted once', tot.ourPcs === 2050 && tot.vendorPcs === 2000 && sumOk
+    && owed0 * 1 === 100 + 40 + 50 + 3 + 25, { tot, owed0 });
+  // ➕ add: the new one goes on O2 as still owed; a part already on an order is refused (never twice)
+  const a = await post('/reorder/fix/order-compare', { title: O2, file: 'JQ left.xlsx', add: [{ part: '977-4-4=1', units: 200 }, { part: '977-2-2=5', units: 30 }] });
+  const hist = sq.prepare("SELECT detail FROM reorder_history WHERE part = '977-4-4=1'").all().map(r => r.detail).join(' ');
+  check('➕ add ticked: 977-4-4=1 200 units → "8-1-26 order" (78 + 200 = 278 units ✓), kept in 🕘 History; 977-2-2=5 already on "7-1-26 order" → refused, not added twice; still owed 218 + 200 = 418',
+    a.ok && a.added.length === 1 && a.before === 78 && a.after === 278 && a.addedUnits === 200 && a.refused.length === 1 && /already on "7-1-26 order"/.test(a.refused[0].why)
+      && owed() === owed0 + 200 && /➕ Added 977-4-4=1 to order "8-1-26 order"/.test(hist) && /200 pcs still owed/.test(hist), { a, owed: owed(), owed0, hist });
+  const c2 = await post('/reorder/fix/order-compare', { title: O2, file: 'JQ left.xlsx', rows });
+  check('…compare again: 977-4-4=1 now ✅ match (on the order); adding it again is refused', ((c2.lines || []).find(l => l.part === '977-4-4=1') || {}).status === 'match'
+    && (await post('/reorder/fix/order-compare', { title: O2, add: [{ part: '977-4-4=1', units: 200 }] })).added.length === 0 && owed() === owed0 + 200, null);
+  check('…a container / unknown title is refused', (await post('/reorder/fix/order-compare', { title: CT, rows })).ok === false, null);
+  const { readFileSync } = await import('node:fs');
+  const rh = readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa2 = readFileSync(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('page: 📋 What\'s left has ⬆ Compare with the vendor\'s sheet (read like an order sheet, cartons first), ❌ / ⚠ / 🆕 ➕ Add ticked / NOT counted / ✅ Match, ⬇ CSV; in 🧩 Pages & Tabs',
+    /class="rvo-vcmp-btn" onclick="rvoCmpPick\(/.test(rh) && /rvoParseSheet\(XLSX\.utils\.sheet_to_json\(wb\.Sheets\[n\], \{ header: 1, raw: true, defval: '' \}\), \{ noUpc: true \}\)/.test(rh)
+      && /NOT on the vendor\\'s sheet — ask the manufacturer/.test(rh) && /➕ Add ticked to/.test(rh) && /function rvoCmpCsv\(\)/.test(rh) && /key: 'vcompare'[^\n]*sel: '\.rvo-vcmp-btn'/.test(xa2), null);
+  sq.exec("DELETE FROM master_list WHERE part_num LIKE '977-%'; DELETE FROM reorder_incoming WHERE part LIKE '977-%' OR part = 'JQ-977555'; DELETE FROM reorder_take WHERE part LIKE '977-%'; DELETE FROM reorder_title WHERE title IN ('7-1-26 order','8-1-26 order','Container 8/20/26 JQ'); DELETE FROM reorder_alias WHERE raw = 'JQ-977555'");
+}
+
 // Owner (2026-12-03): "Stock Out Big Company — the system wants our picker to grab 10 cases at that spot, sometimes they don't see 8 cases … give him a new
 // column, the closest one … or grab another SKU in that column if we need label (not locked for our other SKU); whole case or recount → a new location"
 console.log('\n⚠ Big Company Pull List: Not enough here → what IS here, the rest to 🔍 Audit, the closest other spot');

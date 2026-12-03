@@ -3301,6 +3301,107 @@ async function reorderOrdersStatus(env) {
   out.sort((a, c) => a.orderDate.localeCompare(c.orderDate) || a.title.localeCompare(c.title));
   return _roResp({ ok: true, orders: out });
 }
+// POST /reorder/fix/order-compare { title, file, rows:[{ part, qty, cases, case_pcs, description, row }], add?:[{ part, units, cases }] }
+// Owner (2026-12-03): "after that shipment I ask our manufacturer to send the excel sheet of what they still have — I want to
+// upload it and compare with What's left on our end: something not in our system yet → add it; something in our system but
+// not on the manufacturer's sheet → tell us, so we can ask the manufacturer what happened."
+// Read-only compare (nothing changes) unless `add` is sent. The vendor's sheet is counted the SAME way as the order import:
+// cartons first (units = cartons × bags per carton: the sheet's own carton pcs, else ✏️ case qty, else SKU Mgr Ea/Case, else
+// the vendor sheet's carton), QTY only when no carton size is known; a line with neither is listed as NOT counted (never
+// guessed). Part #s go through ✏️ mapping on both sides. It compares with what is still owed on EVERY open 🏭 order of the
+// same vendor (the vendor's sheet is all they still have for us), each order named.
+// `add`: only part #s on NO open order of this vendor are added, to `title`, as still owed (on the way) — each one in
+// 🕘 History (before → after). A part # already on an open order is refused (never counted twice).
+async function reorderOrderCompare(request, env, session) {
+  await reorderFixTables(env);
+  const b = await request.json().catch(() => ({}));
+  const title = String(b.title || '').trim();
+  const st = title && await env.DB.prepare('SELECT stage FROM reorder_title WHERE title = ?').bind(title).first();
+  if (!st || st.stage !== 'production') return _roResp({ ok: false, error: `"${title}" is not an open 🏭 order` }, 400);
+  const U = v => String(v || '').trim().toUpperCase(), num = v => parseFloat(String(v == null ? '' : v).replace(/,/g, '')), r3 = x => Math.round(x * 1000) / 1000;
+  const alias = {}; ((await env.DB.prepare('SELECT raw, part FROM reorder_alias').all()).results || []).forEach(a => { alias[U(a.raw)] = reorderCleanPart(a.part); });
+  const real = p => alias[U(p)] || U(p);
+  const inc = (await env.DB.prepare('SELECT title, part, qty, cases, vendor FROM reorder_incoming').all()).results || [];
+  const vendor = reorderVendorName((inc.find(r => r.title === title && r.vendor) || {}).vendor || '');
+  const prod = new Set(((await env.DB.prepare(`SELECT title FROM reorder_title WHERE stage = 'production'`).all()).results || []).map(r => r.title));
+  // Our side: still owed per part # (after ✏️ mapping) on every open order of this vendor.
+  const ours = {}, orders = new Set([title]);
+  inc.filter(r => prod.has(r.title) && (r.title === title || (vendor && reorderVendorName(r.vendor || '') === vendor)) && (r.qty || 0) > 1e-9).forEach(r => {
+    orders.add(r.title); const k = real(r.part), o = ours[k] = ours[k] || { part: k, units: 0, cases: 0, on: [] };
+    o.units += r.qty; o.cases += r.cases || 0; o.on.push({ order: r.title, part: r.part, units: r.qty, cases: r.cases });
+  });
+  const who = _roWho(session), now = new Date().toISOString();
+  if (Array.isArray(b.add)) {
+    const added = [], refused = [];
+    const tot = async () => ((await env.DB.prepare('SELECT COALESCE(SUM(qty), 0) AS u FROM reorder_incoming WHERE title = ?').bind(title).first()) || {}).u || 0;
+    const before = await tot();
+    for (const a of b.add.slice(0, 500)) {
+      const part = reorderCleanPart(a.part), units = r3(num(a.units)), cases = num(a.cases) > 0 ? r3(num(a.cases)) : null;
+      if (!part || !(units > 0)) { refused.push({ part: a.part, why: 'no quantity' }); continue; }
+      if (ours[real(part)]) { refused.push({ part, why: 'already on ' + ours[real(part)].on.map(x => '"' + x.order + '"').join(', ') + ' — not added twice' }); continue; }
+      await env.DB.prepare('INSERT INTO reorder_incoming (title, part, qty, vendor, updated_at, raw_part, src_rows, cases) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(title, part, units, vendor, now, String(a.part || '').slice(0, 300), 'vendor sheet ' + String(b.file || '').slice(0, 80), cases).run();
+      ours[real(part)] = { part: real(part), units, cases: cases || 0, on: [{ order: title, part, units, cases }] };
+      added.push({ part, units, cases, pcs: units * reorderExtractPackSize(real(part)) });
+      await reorderLog(env, who, 'incoming-line', part, `➕ Added ${part} to order "${title}" from the vendor's sheet of what they still have${b.file ? ' (' + String(b.file).slice(0, 80) + ')' : ''}: `
+        + `${units} units${cases ? ', ' + cases + ' boxes' : ''} = ${r3(units * reorderExtractPackSize(real(part)))} pcs still owed (was not in our system)`);
+    }
+    const after = await tot();
+    return _roResp({ ok: true, title, added, refused, before: r3(before), after: r3(after), addedUnits: r3(added.reduce((x, a) => x + a.units, 0)) });
+  }
+  // The vendor's side, counted like the order import (cartons first).
+  const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 3000);
+  const caseQty = {};
+  const caseQtyOf = async k => {
+    if (k in caseQty) return caseQty[k];
+    const fx = await env.DB.prepare('SELECT case_qty FROM reorder_fix WHERE part = ?').bind(k).first();
+    let cq = fx && parseFloat(fx.case_qty) > 0 ? parseFloat(fx.case_qty) : 0;
+    if (!cq) { const m = await d1First(env, 'SELECT MAX(units_per_case) AS u FROM master_list WHERE UPPER(part_num) = ?', [k]); cq = m && parseFloat(m.u) > 0 ? parseFloat(m.u) / reorderExtractPackSize(k) : 0; }
+    if (!cq) { const c = await env.DB.prepare('SELECT MAX(case_pcs) AS p FROM reorder_vendor_catalog WHERE part = ?').bind(k).first();
+      if (c && parseFloat(c.p) > 0) cq = Math.max(1, Math.round(parseFloat(c.p) / reorderExtractPackSize(k))); }
+    return (caseQty[k] = cq);
+  };
+  const theirs = {}, notCounted = [];
+  for (const r of rows) {
+    const raw = reorderCleanPart(r.part); if (!raw || /^[.=]/.test(raw)) continue;
+    const k = real(raw), pack = reorderExtractPackSize(k), cs = num(r.cases), q = num(r.qty);
+    let units = 0, how = '';
+    if (cs > 0) {
+      const per = num(r.case_pcs) > 0 ? num(r.case_pcs) / pack : await caseQtyOf(k);
+      if (per > 0) { units = r3(cs * per); how = 'cartons'; } else if (q > 0) { units = q; how = 'QTY (no carton size known)'; }
+    } else if (q > 0) { units = q; how = 'QTY'; }
+    if (!(units > 0)) { if (cs > 0 || q > 0) notCounted.push({ part: raw, row: r.row, cases: cs || '', qty: q || '', why: 'no carton size known — set ✏️ Case qty, then compare again' }); continue; }
+    const t = theirs[k] = theirs[k] || { part: k, raw: [], units: 0, cases: 0, how: [], rows: [], description: '' };
+    t.units = r3(t.units + units); t.cases += cs > 0 ? cs : 0; if (raw !== k && t.raw.indexOf(raw) < 0) t.raw.push(raw);
+    if (t.how.indexOf(how) < 0) t.how.push(how); t.rows.push(r.row); t.description = t.description || String(r.description || '').slice(0, 200);
+  }
+  // What we already got of a part # not owed any more (shipped in a container) — so a vendor line for it is checked before adding.
+  const takes = (await env.DB.prepare('SELECT from_title, to_title, part, units FROM reorder_take').all()).results || [];
+  const known = new Set(); ((await env.DB.prepare('SELECT part_num FROM master_list').all().catch(() => ({ results: [] }))).results || []).forEach(m => known.add(U(m.part_num)));
+  const lines = [];
+  for (const k of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
+    const o = ours[k], t = theirs[k], pack = reorderExtractPackSize(k);
+    const l = { part: k, pack, ourUnits: o ? r3(o.units) : 0, ourCases: o ? r3(o.cases) : 0, ourPcs: o ? r3(o.units * pack) : 0, on: o ? o.on : [],
+      vendorUnits: t ? t.units : 0, vendorCases: t ? r3(t.cases) : 0, vendorPcs: t ? r3(t.units * pack) : 0, vendorRaw: t ? t.raw : [], how: t ? t.how.join(' + ') : '', rows: t ? t.rows : [], description: t ? t.description : '' };
+    l.diffPcs = r3(l.vendorPcs - l.ourPcs);
+    l.status = !t ? 'notOnVendor' : !o ? 'notOurs' : Math.abs(l.diffPcs) < 0.001 ? 'match' : 'differ';
+    if (l.status === 'notOurs') {
+      l.inSkuMgr = known.has(k);
+      const sh = takes.filter(x => real(x.part) === k && orders.has(x.from_title));
+      if (sh.length) l.shipped = sh.map(x => ({ order: x.from_title, container: x.to_title, pcs: r3((x.units || 0) * pack) }));
+    }
+    lines.push(l);
+  }
+  lines.sort((a, c) => a.part.localeCompare(c.part));
+  const sum = (f, k) => r3(lines.filter(f).reduce((x, l) => x + l[k], 0));
+  const totals = { ourPcs: sum(() => true, 'ourPcs'), vendorPcs: sum(() => true, 'vendorPcs'), ourParts: Object.keys(ours).length, vendorParts: Object.keys(theirs).length,
+    notCountedLines: notCounted.length };
+  await reorderLog(env, who, 'order-compare', '', `📋 Compared "${title}"${orders.size > 1 ? ' (+ ' + [...orders].filter(x => x !== title).map(x => '"' + x + '"').join(', ') + ')' : ''} with the vendor's sheet${b.file ? ' ' + String(b.file).slice(0, 80) : ''}: `
+    + `ours ${totals.ourPcs} pcs (${totals.ourParts} part #s) · vendor ${totals.vendorPcs} pcs (${totals.vendorParts} part #s) · ${lines.filter(l => l.status === 'match').length} match, `
+    + `${lines.filter(l => l.status === 'differ').length} different, ${lines.filter(l => l.status === 'notOnVendor').length} not on the vendor's sheet, ${lines.filter(l => l.status === 'notOurs').length} not in our system`
+    + (notCounted.length ? `, ${notCounted.length} not counted` : '') + ' (nothing changed)');
+  return _roResp({ ok: true, title, vendor, orders: [...orders].sort(), lines, notCounted, totals });
+}
 // Run statements in D1 batches of 50 — one call per batch, so a big
 // container (600+ part #s) stays far under the Worker's ~1,000 D1 calls per
 // request (one call per line used to stop the import half way).
@@ -11734,6 +11835,7 @@ const _app = {
       if (url.pathname === '/reorder/fix/batch' && method === 'POST') return await reorderSaveFixBatch(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/pallets' && method === 'POST') return await reorderSavePallets(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/orders-status' && method === 'GET') return await reorderOrdersStatus(env);
+      if (url.pathname === '/reorder/fix/order-compare' && method === 'POST') return await reorderOrderCompare(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/incoming-take' && method === 'POST') return await reorderIncomingTake(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/weights' && method === 'POST') return await reorderFillWeights(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/titles' && method === 'GET') {

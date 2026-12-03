@@ -4447,6 +4447,9 @@ function rvoOrderDetail(title) {
   var td = function (x, st) { return '<td style="padding:5px 8px;' + (st || '') + '">' + x + '</td>'; };
   var lines = o.lines.slice().sort(function (a, b) { return (b.left > 0) - (a.left > 0) || a.part.localeCompare(b.part); });
   document.getElementById('rvo-ck-body').innerHTML = '<div style="font-size:13px;margin-bottom:8px">' + escHtml(o.vendor || '') + (o.orderDate ? ' · ordered ' + escHtml(o.orderDate) : '') + ' · ' + o.parts + ' part #s</div>'
+    + '<div style="margin-bottom:10px;padding:8px 10px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;font-size:12.5px"><button class="rvo-vcmp-btn" onclick="rvoCmpPick(\'' + escHtml(title).replace(/'/g, "\\'") + '\')" style="border:none;background:#2563EB;color:#fff;border-radius:7px;padding:5px 12px;font-size:12.5px;font-weight:700;cursor:pointer">⬆ Compare with the vendor\'s sheet</button>'
+    + ' <span style="color:var(--text2)">Upload the Excel the manufacturer sent of what they still have → what matches ✅, what is on our list but NOT on theirs ❌ (ask them), what they have that is not in our system 🆕 (add it).</span>'
+    + '<input type="file" id="rvo-vcmp-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="rvoCmpFile(this)"><div id="rvo-vcmp"></div></div>'
     + '<table style="font-size:13px;border-collapse:collapse;margin-bottom:8px"><tr><td style="padding:3px 10px">Ordered</td><td style="padding:3px 10px;text-align:right"><b>' + fmt0(o.orderedPcs) + '</b> pcs</td><td style="padding:3px 10px;color:var(--text3)">' + fmt0(o.ordered) + ' units</td></tr>'
     + o.containers.map(function (c) { return '<tr><td style="padding:3px 10px">− shipped in ' + (c.status === 'received' ? '📦 ' : '🚢 ') + escHtml(c.title) + ' <span style="color:var(--text3)">(' + c.status + ')</span></td><td style="padding:3px 10px;text-align:right">' + fmt0(c.pcs) + ' pcs</td><td style="padding:3px 10px;color:var(--text3)">' + fmt0(c.units) + ' units</td></tr>'; }).join('')
     + '<tr style="border-top:1px solid var(--border)"><td style="padding:3px 10px"><b>= Still owed by the vendor</b></td><td style="padding:3px 10px;text-align:right"><b style="color:' + (o.leftPcs > 0 ? '#B45309' : 'var(--green)') + '">' + fmt0(o.leftPcs) + '</b> pcs</td><td style="padding:3px 10px;color:var(--text3)">' + fmt0(o.left) + ' units</td></tr></table>'
@@ -4462,6 +4465,93 @@ function rvoOrderDetail(title) {
         + td(l.left > 0 ? fmt0(l.left) : '', 'text-align:right;color:var(--text3)') + '</tr>';
     }).join('') + '</tbody></table></div>';
   document.getElementById('rvo-check').style.display = 'flex';
+}
+// ⬆ Owner (2026-12-03): "after that shipment I ask our manufacturer to send the excel sheet of what they still have — upload it to
+// compare with What's left on our end: not in our system yet → add it; in our system but not on the manufacturer's sheet →
+// tell us, so we can ask them what happened." The sheet is read like an order sheet (Part # + Cartons / QTY, cartons first);
+// the Worker counts it the same way as the order import and compares it with every open order of this vendor.
+var RVO_CMP = null;
+function rvoCmpPick(title) { RVO_CMP = { title: title }; document.getElementById('rvo-vcmp-file').click(); }
+async function rvoCmpFile(input) {
+  var f = input.files && input.files[0]; input.value = ''; if (!f || !RVO_CMP) return;
+  var box = document.getElementById('rvo-vcmp'); box.innerHTML = '<div style="margin-top:6px">⏳ Reading ' + escHtml(f.name) + '…</div>';
+  try {
+    await rvoLoadXlsx();
+    var wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }), rows = [], lastErr = null, multi = wb.SheetNames.length > 1, skipped = [];
+    wb.SheetNames.forEach(function (n) { try { var got = rvoParseSheet(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }), { noUpc: true });
+      got.forEach(function (g) { g.row = (multi ? n + ' ' : '') + g.row; rows.push(g); }); got.skipped.forEach(function (k) { k.row = (multi ? n + ' ' : '') + k.row; skipped.push(k); }); } catch (e) { lastErr = e; } });
+    if (!rows.length) throw lastErr || new Error('No part numbers found (needs a "Part #" column and a Cartons or QTY column)');
+    var d = await (await wFetch(W + '/reorder/fix/order-compare', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: RVO_CMP.title, file: f.name, rows: rows.map(function (r) { return { part: r.part, qty: r.qtyFrom === 'cases' ? '' : r.qty, cases: r.cases, case_pcs: r.case_pcs, description: r.description, row: r.row }; }) }) })).json();
+    if (!d.ok) throw new Error(d.error || 'Compare failed');
+    d.file = f.name; d.skipped = skipped; RVO_CMP = d; rvoCmpRender();
+  } catch (e) { box.innerHTML = '<div style="margin-top:6px;color:var(--red)">✗ ' + escHtml(e.message) + '</div>'; }
+}
+function rvoCmpRender() {
+  var d = RVO_CMP, box = document.getElementById('rvo-vcmp'); if (!d || !d.lines || !box) return;
+  var by = function (st) { return d.lines.filter(function (l) { return l.status === st; }); };
+  var td = function (x, st) { return '<td style="padding:4px 7px;' + (st || '') + '">' + x + '</td>'; };
+  var P = function (l) { return '<b style="font-family:var(--mono)">' + escHtml(l.part) + '</b>' + (l.vendorRaw && l.vendorRaw.length ? '<div style="font-size:10.5px;color:var(--text3)">their sheet: ' + escHtml(l.vendorRaw.join(', ')) + '</div>' : ''); };
+  var pc = function (n, u, c) { return fmt0(n) + ' pcs<div style="font-size:10.5px;color:var(--text3)">' + fmtU(u) + ' units' + (c ? ' · ' + fmtU(c) + ' ctn' : '') + '</div>'; };
+  var onTxt = function (l) { return (l.on || []).map(function (x) { return escHtml(x.order); }).join(', '); };
+  var table = function (L, head, row) { return '<div style="max-height:40vh;overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg)"><table style="font-size:12px;border-collapse:collapse;width:100%"><thead style="position:sticky;top:0;background:var(--bg3)"><tr>'
+    + head.map(function (h) { return '<th style="text-align:left;padding:5px 7px">' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l, i) { return '<tr style="border-top:1px solid var(--border)">' + row(l, i) + '</tr>'; }).join('') + '</tbody></table></div>'; };
+  var notV = by('notOnVendor'), diff = by('differ'), mine = by('notOurs'), ok = by('match'), t = d.totals;
+  var sec = function (color, txt) { return '<div style="margin:10px 0 4px;font-weight:700;color:' + color + '">' + txt + '</div>'; };
+  box.innerHTML = '<div style="margin-top:8px;font-size:12.5px">📄 <b>' + escHtml(d.file) + '</b> vs what is still owed on ' + d.orders.map(function (x) { return '<b>' + escHtml(x) + '</b>'; }).join(' + ') + (d.vendor ? ' (' + escHtml(d.vendor) + ')' : '')
+    + ' <button onclick="rvoCmpCsv()" style="border:none;background:#DBEAFE;border-radius:8px;padding:2px 9px;font-size:11px;cursor:pointer">⬇ CSV (to send the vendor)</button>'
+    + '<table style="font-size:12.5px;border-collapse:collapse;margin-top:6px"><tr><td style="padding:2px 10px">Our list (still owed)</td><td style="padding:2px 10px;text-align:right"><b>' + fmt0(t.ourPcs) + '</b> pcs</td><td style="padding:2px 10px;color:var(--text3)">' + t.ourParts + ' part #s</td></tr>'
+    + '<tr><td style="padding:2px 10px">Vendor\'s sheet</td><td style="padding:2px 10px;text-align:right"><b>' + fmt0(t.vendorPcs) + '</b> pcs</td><td style="padding:2px 10px;color:var(--text3)">' + t.vendorParts + ' part #s</td></tr>'
+    + '<tr style="border-top:1px solid var(--border)"><td style="padding:2px 10px">Difference</td><td style="padding:2px 10px;text-align:right"><b style="color:' + (Math.abs(t.vendorPcs - t.ourPcs) < 0.001 ? 'var(--green)">✓ 0' : '#B45309">' + (t.vendorPcs > t.ourPcs ? '+' : '') + fmt0(t.vendorPcs - t.ourPcs)) + '</b> pcs</td><td></td></tr></table>'
+    + '<div style="margin-top:4px">✅ ' + ok.length + ' match · <span style="color:var(--red)">❌ ' + notV.length + ' not on their sheet</span> · <span style="color:#B45309">⚠ ' + diff.length + ' different</span> · <span style="color:#2563EB">🆕 ' + mine.length + ' not in our system</span>'
+    + ((d.notCounted || []).length ? ' · <span style="color:var(--red)">' + d.notCounted.length + ' NOT counted</span>' : '') + '</div></div>'
+    + (notV.length ? sec('var(--red)', '❌ On our list but NOT on the vendor\'s sheet — ask the manufacturer what happened (' + fmt0(notV.reduce(function (a, l) { return a + l.ourPcs; }, 0)) + ' pcs)')
+      + table(notV, ['Part #', 'We say still owed', 'On order'], function (l) { return td(P(l), 'white-space:nowrap') + td(pc(l.ourPcs, l.ourUnits, l.ourCases), 'text-align:right;color:var(--red)') + td(onTxt(l), 'color:var(--text3)'); }) : '')
+    + (diff.length ? sec('#B45309', '⚠ Different quantity — check with the manufacturer')
+      + table(diff, ['Part #', 'Ours', 'Vendor\'s sheet', 'Difference', 'On order'], function (l) { return td(P(l), 'white-space:nowrap') + td(pc(l.ourPcs, l.ourUnits, l.ourCases), 'text-align:right') + td(pc(l.vendorPcs, l.vendorUnits, l.vendorCases), 'text-align:right')
+        + td('<b style="color:' + (l.diffPcs > 0 ? '#2563EB">+' : 'var(--red)">') + fmt0(l.diffPcs) + '</b> pcs<div style="font-size:10.5px;color:var(--text3)">' + (l.diffPcs > 0 ? 'they have more' : 'they have less') + '</div>', 'text-align:right') + td(onTxt(l), 'color:var(--text3)'); }) : '')
+    + (mine.length ? sec('#2563EB', '🆕 On the vendor\'s sheet but NOT in our system — tick to add to "' + escHtml(d.title) + '" (counted as still owed, kept in 🕘 History)')
+      + table(mine, ['', 'Part #', 'Vendor\'s sheet', 'Note'], function (l, i) { return td('<input type="checkbox" class="rvo-vcmp-add" data-part="' + escHtml(l.part) + '"' + (l.shipped || l.added ? '' : ' checked') + (l.added ? ' disabled' : '') + '>')
+        + td(P(l) + (l.description ? '<div style="font-size:10.5px;color:var(--text3)">' + escHtml(l.description) + '</div>' : ''), 'white-space:nowrap') + td(pc(l.vendorPcs, l.vendorUnits, l.vendorCases) + '<div style="font-size:10.5px;color:var(--text3)">from ' + escHtml(l.how) + '</div>', 'text-align:right')
+        + td((l.added ? '<b style="color:var(--green)">✓ added</b> ' : '') + (l.shipped ? '<span style="color:#B45309">⚠ already shipped: ' + l.shipped.map(function (x) { return escHtml(x.container) + ' ' + fmt0(x.pcs) + ' pcs'; }).join(', ') + ' — check before adding</span> ' : '')
+          + (l.inSkuMgr ? '' : '<span style="color:var(--text3)">not in SKU Mgr yet</span>')); })
+      + '<button onclick="rvoCmpAdd()" style="margin-top:6px;border:none;background:#2563EB;color:#fff;border-radius:7px;padding:5px 12px;font-size:12.5px;font-weight:700;cursor:pointer">➕ Add ticked to "' + escHtml(d.title) + '"</button> <span id="rvo-vcmp-msg" style="font-size:12px"></span>' : '')
+    + ((d.notCounted || []).length || (d.skipped || []).length ? sec('var(--red)', 'NOT counted (shown, never guessed)')
+      + table((d.notCounted || []).concat(d.skipped || []), ['Row', 'Part #', 'Cartons', 'QTY', 'Why'], function (k) { return td(escHtml(k.row)) + td(escHtml(k.part)) + td(escHtml(k.cases)) + td(escHtml(k.qty)) + td(escHtml(k.why)); }) : '')
+    + (ok.length ? '<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--green);font-weight:700">✅ Match (' + ok.length + ' part #s, ' + fmt0(ok.reduce(function (a, l) { return a + l.ourPcs; }, 0)) + ' pcs)</summary>'
+      + table(ok, ['Part #', 'Pieces', 'On order'], function (l) { return td(P(l), 'white-space:nowrap') + td(pc(l.ourPcs, l.ourUnits, l.ourCases), 'text-align:right') + td(onTxt(l), 'color:var(--text3)'); }) + '</details>' : '');
+}
+async function rvoCmpAdd() {
+  var d = RVO_CMP; if (!d) return;
+  var parts = [].map.call(document.querySelectorAll('.rvo-vcmp-add:checked:not(:disabled)'), function (c) { return c.getAttribute('data-part'); });
+  var L = d.lines.filter(function (l) { return l.status === 'notOurs' && parts.indexOf(l.part) >= 0; });
+  if (!L.length) { alert('Tick at least one part # to add'); return; }
+  var pcs = L.reduce(function (a, l) { return a + l.vendorPcs; }, 0);
+  if (!confirm('Add ' + L.length + ' part # (' + fmt0(pcs) + ' pcs) to order "' + d.title + '" as still owed by the vendor?\n\n' + L.slice(0, 20).map(function (l) { return l.part + ': ' + fmt0(l.vendorPcs) + ' pcs'; }).join('\n') + (L.length > 20 ? '\n…' : '')
+    + '\n\nThey will count as on the way (the Reorder Planner won\'t order them again). Kept in 🕘 History.')) return;
+  var m = document.getElementById('rvo-vcmp-msg'); if (m) m.textContent = '⏳ Adding…';
+  try {
+    var r = await (await wFetch(W + '/reorder/fix/order-compare', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: d.title, file: d.file, add: L.map(function (l) { return { part: l.part, units: l.vendorUnits, cases: l.vendorCases || '' }; }) }) })).json();
+    if (!r.ok) throw new Error(r.error || 'failed');
+    r.added.forEach(function (a) { d.lines.forEach(function (l) { if (l.part === a.part) l.added = true; }); });
+    rvoCmpRender();
+    var m2 = document.getElementById('rvo-vcmp-msg');
+    if (m2) m2.innerHTML = '<b style="color:var(--green)">✓ ' + r.added.length + ' added</b> — "' + escHtml(d.title) + '" ' + fmtU(r.before) + ' + ' + fmtU(r.addedUnits) + ' = ' + fmtU(r.after) + ' units'
+      + (Math.abs(r.before + r.addedUnits - r.after) < 0.001 ? ' <b style="color:var(--green)">✓ adds up</b>' : ' <b style="color:var(--red)">⚠ does not add up — check History</b>')
+      + (r.refused.length ? '<div style="color:var(--red)">Not added: ' + r.refused.map(function (x) { return escHtml(x.part + ' — ' + x.why); }).join(' · ') + '</div>' : '');
+    rvoLoadOrders(); if (typeof rvoLoad === 'function') rvoLoad();
+  } catch (e) { var m3 = document.getElementById('rvo-vcmp-msg'); if (m3) m3.innerHTML = '<span style="color:var(--red)">✗ ' + escHtml(e.message) + '</span>'; }
+}
+function rvoCmpCsv() {
+  var d = RVO_CMP; if (!d) return;
+  var q = function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  var name = { match: 'Match', differ: 'Different quantity', notOnVendor: 'On our list, NOT on your sheet', notOurs: 'On your sheet, not on our list' };
+  var lines = [['Part #', 'Your part # (as on your sheet)', 'Description', 'Status', 'Our still owed pcs', 'Our cartons', 'Your sheet pcs', 'Your cartons', 'Difference pcs', 'Order'].join(',')];
+  d.lines.slice().sort(function (a, b) { var o = ['notOnVendor', 'differ', 'notOurs', 'match']; return o.indexOf(a.status) - o.indexOf(b.status) || a.part.localeCompare(b.part); })
+    .forEach(function (l) { lines.push([l.part, (l.vendorRaw || []).join(' / '), l.description, name[l.status], l.ourPcs, l.ourCases || '', l.vendorPcs, l.vendorCases || '', l.diffPcs, (l.on || []).map(function (x) { return x.order; }).join(' + ')].map(q).join(',')); });
+  var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'compare-' + String(d.title).replace(/[^\w-]+/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
 async function rvoRemoveTitle(title) {
   if (!confirm('Remove "' + title + '" from On the way?\n\nUse this only if the shipment was CANCELLED or imported by mistake. SKU Mgr is not changed.\nA container\'s units taken off an order (Made for order / FIFO) go back on that order.\n\nTo replace a container with a newer packing list, DON\'T remove it — import the new file with the SAME Title.\nIf it ARRIVED, press 📦 Received instead — that puts it into SKU Mgr.')) return;
@@ -4925,10 +5015,10 @@ async function rvoTemplate() {
 // 🕘 History — everything done on this tab (worker table reorder_history).
 // 🕘 Every kind of change in plain words (owner 2026-10-20: "I want anything I change to keep in history too").
 var RVO_HIST_ICON = { edit: '✏️', part: '🔁', undo: '↩️', import: '⬆', download: '⬇', incoming: '🚢', received: '📦', 'incoming-line': '✏️', take: '🔗', pallets: '🧱',
-  weights: '⚖️', 'case-of': '📦', 'upc-ok': '✔', 'upc-retired': '🚫', sales_fix: '🧮', sales_fix_undo: '↩️', note: '📝', discontinued: '🚫', undiscontinued: '↩️' };
+  weights: '⚖️', 'case-of': '📦', 'upc-ok': '✔', 'upc-retired': '🚫', sales_fix: '🧮', sales_fix_undo: '↩️', note: '📝', discontinued: '🚫', undiscontinued: '↩️', 'order-compare': '📋' };
 var RVO_HIST_LAB = { edit: 'Edited', part: 'Part # fixed', undo: 'Undo', import: 'Import', download: 'CSV', incoming: 'On the way', received: 'Received',
   'incoming-line': 'Sheet line changed', take: 'Taken off order', pallets: 'Pallets', weights: 'Weights', 'case-of': 'Sold as a case', 'upc-ok': 'UPC marked right',
-  'upc-retired': 'Not used anymore', sales_fix: 'Sales fixed', sales_fix_undo: 'Sales fix undone', note: 'Note', discontinued: 'Discontinued', undiscontinued: 'Sold again' };
+  'upc-retired': 'Not used anymore', sales_fix: 'Sales fixed', sales_fix_undo: 'Sales fix undone', note: 'Note', discontinued: 'Discontinued', undiscontinued: 'Sold again', 'order-compare': 'Compared with vendor sheet' };
 // 🕘 This sheet's own changes, inside its 📋 Import check (imports, ✏️ / 🗑 lines, taken off orders, received, removed).
 async function rvoSheetHistory(title) {
   var box = document.getElementById('rvo-ck-hist'); if (!box || !title) return;
