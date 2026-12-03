@@ -16088,6 +16088,35 @@ console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held
     /if \(invMode === "out" && loc\.heldCases > 0\) pendingBadge \+= " <span class='inv-held-badge'[^\n]*🔒 " \+ loc\.heldCases \+ " held for Big Company"/.test(ih), null);
 }
 
+// Owner (2026-12-03): "for the reorder planner I want to see the total cost if we import that order right now, and check the PO recommendations
+// working fine or not, I am going to make order right now"
+console.log('\n💲 Reorder: what this order costs (same math as the ⬇ vendor file) · ⚠ PO Recommendations is not an order list');
+{
+  const { readFileSync } = await import('node:fs');
+  const rh = readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = readFileSync(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('function rvoLineCost(r) {'), rh.indexOf('function rvoQty(r) {'));
+  const RVO = { edits: { 'B=5': 7 } };
+  const f = new Function('RVO', 'fmt0', 'escHtml', src + '; function rvoQty(r) { return r.discontinued ? 0 : RVO.edits[r.sku] != null ? RVO.edits[r.sku] : r.orderUnits; } return { rvoLineCost, rvoCost, rvoCostHtml };');
+  const W = f(RVO, n => Math.round(n).toLocaleString('en-US'), x => String(x));
+  const rows = [
+    { sku: 'A=10', vendor: 'JQ', packSize: 10, orderUnits: 25, casePcs: 100, price: 0.12 },   // 250 pcs → 3 cases = 300 pcs × 0.12 = 36.00
+    { sku: 'B=5', vendor: 'JQ', packSize: 5, orderUnits: 40, caseQty: 4, price: 0.5 },        // typed 7 units = 35 pcs, box 20 → 2 cases = 40 pcs × 0.5 = 20.00
+    { sku: 'C=100', vendor: 'EFF', packSize: 100, orderUnits: 3, price: 0.031 },             // no box → 300 pcs × 0.031 = 9.30
+    { sku: 'D=2', vendor: 'EFF', packSize: 2, orderUnits: 50, casePcs: 40 } ];               // no price → 100 pcs → 3 cases of 40 = 120 pcs, NOT in the $ total
+  const t = W.rvoCost(rows), h = W.rvoCostHtml(rows);
+  check('💲 cost: A=10 250 pcs → 3 cases of 100 = 300 × $0.12 = $36 · B=5 typed 7 units = 35 pcs → 2 cases of 20 = 40 × $0.50 = $20 · C=100 300 pcs × $0.031 = $9.30 · D=2 no price (120 pcs, named, not in the $ total) → $65.30, JQ $56 + EFF $9.30, 300 + 40 + 300 + 120 = 760 pcs',
+    t.money === 65.3 && t.pcs === 760 && t.by.JQ.money === 56 && t.by.EFF.money === 9.3 && t.unpriced.join() === 'D=2' && /This order costs \$65\.30/.test(h) && /JQ<\/b> \$56\.00/.test(h) && /1 part # with NO price — not in this total/.test(h), { t, h });
+  // The vendor file's TOTAL uses the very same line math (rounded up to whole cases, pieces × newest price)
+  const csv = rh.slice(rh.indexOf("var lines = [head], money = 0"), rh.indexOf("money = Math.round(money * 100) / 100;"));
+  check('…the same numbers as the ⬇ vendor file\'s Line Total / TOTAL (box from SKU Mgr, cases rounded UP, pieces × newest price); shown under 🧾 Reorder\'s summary; in 🧩 Pages & Tabs',
+    csv.includes("var box = r.casePcs > 0 ? r.casePcs : r.caseQty ? Math.round(r.caseQty * ps * 1000) / 1000 : 0;") && src.includes("var box = r.casePcs > 0 ? r.casePcs : r.caseQty ? Math.round(r.caseQty * ps * 1000) / 1000 : 0;")
+      && csv.includes("var cases = box > 0 ? Math.ceil(want / box - 1e-9) : '';") && src.includes("cases = box > 0 ? Math.ceil(want / box - 1e-9) : 0;")
+      && csv.includes("line = pr != null ? Math.round(pcs * pr * 100) / 100 : null;") && src.includes("line: pr != null ? Math.round(pcs * pr * 100) / 100 : null")
+      && /\+ rvoCostHtml\(inOrder\)/.test(rh) && /key: 'cost'[^\n]*sel: '\.rvo-cost'/.test(xa), null);
+  check('⚠ 🎯 PO Recommendations says "Don\'t order from this list" (no stock / FBA / on the water / still owed taken off; packs vs pieces) → 🧾 Reorder; in 🧩 Pages & Tabs',
+    /id="podash-warn"[\s\S]{0,400}Don't order from this list/.test(rh) && /roTab\('reorder'\)/.test(rh.slice(rh.indexOf('id="podash-warn"'), rh.indexOf('id="podash-wrap"'))) && /key: 'warn'[^\n]*sel: '#podash-warn'/.test(xa), null);
+}
+
 // Owner (2026-12-03): "for Reorder what we have left — after that shipment I ask our manufacturer to send the excel sheet of what they still have;
 // upload it to compare with What's left: something not in our system yet → add it; something in our system but not on the manufacturer's sheet → notice us"
 console.log('\n⬆ What\'s left vs the vendor\'s sheet: match / not on their sheet / different / not in our system (add, counted once)');
