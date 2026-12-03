@@ -36159,6 +36159,12 @@ async function handleAutolabelRoute(path, method, url, request, env, session) {
     } else if (b.action === 'stuck') {
       // The station found its own printing stuck (a print that never finished) and started again — kept on record.
       await autolabelLog(env, { action: 'print_stuck', customer: who, reason: '⚠ Printer station was stuck — started again by itself: ' + String(b.why || '').slice(0, 300) });
+    } else if (b.action === 'kick') {
+      // 🖨 Owner (2026-12-03): one-click "print again" at the printer station — who / when / how many, on record.
+      const n = v => (v == null || v === '' || isNaN(+v) ? '?' : String(+v));
+      await autolabelLog(env, { action: 'print_kick', customer: who, reason: `🖨 Print again (one click) by ${who || '?'}: waiting ${n(b.waitingBefore)} → ${n(b.waitingAfter)}`
+        + (+b.cutOff ? ` · ${+b.cutOff} cut-off label(s) printed again` : '') + (b.stuck ? ' · a stuck print was freed' : '') + (b.held ? ' · 🛑 hold ended' : '')
+        + (b.error ? ' · ✗ ' + String(b.error).slice(0, 200) : '') });
     } else if (b.action === 'checked') {
       const ids = (Array.isArray(b.ids) ? b.ids : []).map(n => parseInt(n)).filter(n => n > 0).slice(0, 200);
       const note = String(b.note || '').slice(0, 200);

@@ -11625,6 +11625,7 @@ window.addEventListener('beforeunload', function() {
 });
 function _psAlStationBar(text, ok) {
   var bar = document.getElementById('ps-al-station-bar');
+  _psAlKickBtn(text && ok);
   if (!text) { if (bar) bar.remove(); return; }
   if (!bar) {
     bar = document.createElement('div'); bar.id = 'ps-al-station-bar';
@@ -11988,10 +11989,10 @@ function _psAlCutoffPaint(list, after, cameOut) {
     + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="ps-btn-sm" style="background:var(--red);color:#fff;border-color:var(--red)" onclick="psAlCutoffPrint(this)">🖨 Print ' + (n === 1 ? 'it' : 'all ' + n) + ' now</button>'
     + '<button type="button" class="ps-btn-sm" onclick="psAlCutoffClear(this)">✓ They did come out of the printer</button></div></div>' : '';
 }
-window.psAlCutoffPrint = async function(btn) {
+window.psAlCutoffPrint = async function(btn, noAsk) { // noAsk: 🖨 one-click print again (already asked)
   var list = _psAlCutoff.slice(); if (!list.length) return;
   if (_psAlLabelBusy) { _psToast('🖨 Already printing — try again when it is done'); return; }
-  if (!confirm('🖨 Print the ' + list.length + ' label' + (list.length === 1 ? '' : 's') + ' that never came out?\n\nKeep this page open until the paper comes out.')) return;
+  if (!noAsk && !confirm('🖨 Print the ' + list.length + ' label' + (list.length === 1 ? '' : 's') + ' that never came out?\n\nKeep this page open until the paper comes out.')) return;
   if (btn) btn.disabled = true;
   _psAlLabelBusy = true; _psAlLabelBusyAt = Date.now(); window._psAlBusyWhat = 'printing labels that were cut off';
   var msg = document.getElementById('ps-al-label-msg'), okIds = [], bad = [];
@@ -12064,6 +12065,52 @@ window.psAlPrintNewLabels = async function(silent) {
     }
     psAlLoadLabels();
   }
+};
+// 🖨 Owner (2026-12-03): "sometime the auto print is not printing … one click and it start to reprint it again … if I am not here,
+// they can just click on that button, whatever our label was holding just make it start to print it out … all they have to check
+// our printer still has paper and is not jammed". A big button over the green station bar, on the printer station computer only
+// (where the label printer is): asks them to check paper / jam, then frees a stuck print, ends a 🛑 hold, and prints everything
+// waiting (new labels + slips) and every label cut off half-way (marked printed, never came out). Never prints a label twice
+// (each label prints once; the cut-off ones are only the ones nobody scanned). Who / when / how many is kept in the Auto Label log.
+function _psAlKickBtn(show) {
+  var b = document.getElementById('ps-al-kick');
+  if (!show) { if (b) b.remove(); return; }
+  if (b) return;
+  b = document.createElement('button'); b.type = 'button'; b.id = 'ps-al-kick'; b.className = 'ps-al-kick';
+  b.textContent = '🖨 Labels not printing? Tap — print again';
+  b.title = 'Check the label printer has paper and no jam, then tap: everything waiting prints now';
+  b.style.cssText = 'position:fixed;left:8px;bottom:40px;z-index:9001;padding:10px 16px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font:800 15px/1.2 var(--sans,Arial),sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.3);cursor:pointer';
+  b.onclick = function() { psAlKick(b); };
+  document.body.appendChild(b);
+}
+window.psAlKick = async function(btn) {
+  if (_psAlLabelBusy && _psAlLabelBusyAt && Date.now() - _psAlLabelBusyAt < 3 * 60000) { _psToast('🖨 Printing right now — wait for the paper (about a minute), then tap again if nothing came out'); return; }
+  if (!confirm('🖨 Print again — every label waiting\n\nFirst check the label printer:\n  • it has labels (paper)\n  • no paper jam, the light is on\n\nOK = print everything waiting now (saved with your name).')) return;
+  var who = psInitials || '', t0 = Date.now();
+  if (btn) { btn.disabled = true; btn.textContent = '🖨 Printing… keep this page open'; }
+  var stuck = !!_psAlLabelBusy;
+  if (stuck) { _psAlLabelBusy = false; _psAlBatch = null; _psAlLabelGen++; } // a print that never came back: that round stops (it never prints twice)
+  if (!_psAlSlipTimer) { try { _psAlSlipTimer = setInterval(psAlStationTick, 60000); } catch (_) {} } // the minute check starts again too
+  var cnt = function() { return _psAlFetch('/veeqo/autolabel/labels?status=new&limit=1').then(function(d) { return d && d.total != null ? +d.total : null; }).catch(function() { return null; }); };
+  var before = null, after = null, cut = 0, held = false, err = '';
+  try {
+    held = await _psAlWatchHeld(false); if (held) await psAlWatchRelease(true);
+    before = await cnt();
+    // the cut-off labels are read BEFORE this click prints anything, so a label printed now is never printed twice
+    var u = await _psAlFetch('/veeqo/autolabel/labels-unbatched').catch(function() { return null; });
+    var cl = ((u && u.labels) || []).filter(function(l) { var t = Date.parse(l.printed_at); return !isNaN(t) && t < t0; });
+    await psAlPrintNewLabels(false);
+    if (cl.length && !_psAlLabelBusy) { _psAlCutoffPaint(cl, null, (u && u.cameOut) || []); cut = cl.length; await psAlCutoffPrint(null, true); }
+    await psAlPrintNewSlips(true);
+    after = await cnt();
+  } catch (e) { err = e.message || String(e); }
+  var printed = before != null && after != null ? Math.max(0, before - after) : null;
+  _psAlFetch('/veeqo/autolabel/print-watch', { method: 'POST', body: { action: 'kick', by: who, waitingBefore: before, waitingAfter: after, cutOff: cut, stuck: stuck, held: held, error: err } }).catch(function() {});
+  if (btn) { btn.disabled = false; btn.textContent = '🖨 Labels not printing? Tap — print again'; }
+  var txt = err ? '✗ ' + err : (printed || cut ? '✓ Sent ' + ((printed || 0) + cut) + ' label' + ((printed || 0) + cut === 1 ? '' : 's') + ' to the printer' : '✓ Nothing was waiting — everything already printed')
+    + (after ? ' · ' + after + ' still waiting (next ship day / failed — see Auto Label)' : '');
+  _psToast(txt, err ? 'err' : '');
+  window._psAlLastKick = { at: t0, by: who, before: before, after: after, cut: cut, stuck: stuck, held: held, error: err };
 };
 // 🔁 Print batches next to 🖨 Print new labels now: reprint the last one (or any) in one tap, same order.
 // Owner: "search on the date too, find out when and how; search the tracking number and the whole stack it printed in pops up".
