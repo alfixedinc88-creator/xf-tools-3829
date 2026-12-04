@@ -16547,5 +16547,36 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
     /Only the <b>' \+ RLS\.only\.length \+ '<\/b> part # ticked in the NO vendor list/.test(rh) && /onclick="rlsUseTop\(\)">✔ Use the top 💡 suggestion for all/.test(rh) && /onclick="RLS\.only=null;rlsRender\(\)">✕ Show every listing/.test(rh) && /⚠ Not found in the listings \('/.test(rh), null);
 }
 
+// 🧭 Owner (2026-12-04, order XF1651): "it was same items, why it say wrong item?" — the order needs 202-4-13=1 ×10 (not its own SKU Mgr row),
+// Veeqo's bin was the shelf spot "C1=1-3-11"; the picker scanned a 202-4-13=10XX bag (840428935832) → "❌ WRONG ITEM", "→ shelf C1".
+{
+  console.log('\n🧭 Picking by scan: an order SKU with a shelf spot as its Veeqo bin → its family is the part #, not the shelf');
+  const { readFileSync } = await import('node:fs');
+  const ph = readFileSync(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  await get('/ship/package?pick=1&tracking=NONE0');
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('975-4-13','hose adapter','975-4-13=10XX','C1=1-3-11',3,100)").run();
+  sq.prepare("INSERT INTO upc (sku, base_sku, inside_upc, outside_upc) VALUES ('975-4-13=10XX','975-4-13','840428975832','')").run();
+  sq.prepare('INSERT INTO ship_manifest_log (date, tracking, line_items) VALUES (?,?,?)').run(nyToday, '9300120787713703975689', JSON.stringify([{ s: '975-4-13=1', q: 10, b: 'C1=1-3-11' }]));
+  sq.prepare('INSERT INTO ship_manifest_log (date, tracking, line_items) VALUES (?,?,?)').run(nyToday, '9300120787713703975690', JSON.stringify([{ s: '1=TEE 1/2', q: 1, b: '975-2-3' }]));
+  const d = await get('/ship/package?pick=1&tracking=9300120787713703975689'), it = (d.items || [])[0] || {};
+  const d2 = await get('/ship/package?pick=1&tracking=9300120787713703975690'), it2 = (d2.items || [])[0] || {};
+  check('server: 975-4-13=1 with bin "C1=1-3-11" → family 975-4-13 (not "C1"), its shelf spot and the =10XX bag\'s barcode come with it; a part # bin (975-2-3 for "1=TEE 1/2") is still the family',
+    it.parent === '975-4-13' && (it.pickSpots || []).some(s => s.location === 'C1=1-3-11') && (it.codes || {})['840428975832'] === '975-4-13=10XX' && it2.parent === '975-2-3', { it, p2: it2.parent });
+  // the phone: the order's line → scan the =10XX bag → ✅ 10 of 10 pcs (was ❌ WRONG ITEM)
+  const a = ph.indexOf('function psPksPack('), z = ph.indexOf('var PS_PKS_AREAS');
+  const b0 = ph.indexOf('function psPksLines('), b1 = ph.indexOf('// one scan at the shelf');
+  const c0 = ph.indexOf('function psPksItem('), c1 = ph.indexOf('\n}\n', c0) + 3;
+  const msgs = []; let after = 0;
+  const env = new Function('window', '_psSkuMultiplier', 'psPksMsg', 'psPksBuzz', 'psPksSay', 'psPksRender', 'psPksAfter', '_psAlEsc', 'fetch', 'PS_WORKER', 'psCredToken', 'psPksSkuPop',
+    ph.slice(a, z) + ph.slice(b0, b1) + ph.slice(c0, c1) + '; var PKS = null; return { set: function (x) { PKS = x; }, psPksLines: psPksLines, psPksItem: psPksItem };')(
+    {}, () => 1, (m, k) => msgs.push([m, k]), () => {}, () => {}, () => {}, () => { after++; }, x => String(x), () => Promise.reject(new Error('no net')), 'https://w', 't', () => {});
+  const me = { lines: env.psPksLines(d.items), wrong: [] }; env.set(me);
+  env.psPksItem('840428975832'); await new Promise(r => setTimeout(r, 5));
+  const last = (msgs[msgs.length - 1] || [''])[0];
+  check('phone: the order needs 975-4-13=1 ×10 = 10 pcs; the 975-4-13=10XX bag scanned → ✅ 10 of 10 pcs (no ❌ WRONG ITEM)',
+    me.lines[0].need === 10 && me.lines[0].got === 10 && /✅ 975-4-13=1 — 10 of 10 pcs/.test(last) && !me.wrong.length && after === 1, { msgs, line: me.lines[0] });
+  sq.exec("DELETE FROM master_list WHERE base_sku = '975-4-13'; DELETE FROM upc WHERE base_sku = '975-4-13'; DELETE FROM ship_manifest_log WHERE tracking LIKE '93001207877137039756%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
