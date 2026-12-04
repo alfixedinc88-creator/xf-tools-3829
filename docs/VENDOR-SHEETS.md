@@ -57,6 +57,14 @@ The vendor's own CIPL / detailed packing list can also be imported as it is (the
        CTN · QTY` row at the end.
      - Template made from it: Boxes = `CTN`, Pieces = total `QTY`, Pcs per box = first `QTY`, Price per piece from
        the INVOICE by part #, Weight each (lb) = N.W. per carton (kg) ÷ pcs per carton × 2.20462.
+   - **JQ #1 order** (`JQ_PO_2026-10-21_1_1.xlsx`, 2026-12-04): our own Reorder PO download, edited by the owner. Tab
+     `Order`, header on row 1 — `Priority · Part # · Outside Box UPC Code · Inside Bag UPC Code · Description · Order Qty
+     (pieces) · Cases · Pieces per Case (original box)`. Row 2 is the download's `TOTAL` row (stale after edits — the
+     importer would read it as a part #, so it is dropped). `Order Qty (pieces)` is a formula = Cases × Pieces per Case.
+     A second tab `Sheet1` is sales history (not an order). Priority `URGENT - ship in the FIRST container` has no
+     column in the Order template.
+     - Template made from it: Cases = `Cases`, Master Carton (pcs) = `Pieces per Case (original box)`, Qty = pieces ÷
+       pack size (left empty when that is not a whole number of bags — the cartons count anyway).
 3. Write the template file (.xlsx, the tab name from the table above, UPC columns as text).
 4. Check before handing it back, and show the owner a table: lines, part #s, cartons, pieces (and pallets for a
    container) in the vendor's file vs in ours — each ✅ match. Anything left out is listed with why.
