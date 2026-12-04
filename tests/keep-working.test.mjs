@@ -16485,11 +16485,11 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
   check('…vendor sheet: 731-1-1=10X (✅ ticked) → box = ASIN B0AWDINV01, bag = FNSKU X00AWDINV1; 731-2-2=5 (✅ ticked, Amazon has no X0… yet) → on the Amazon list, "ASK US FIRST", never the B0… ASIN printed as the bag barcode',
     r1 && r1.asin === 'B0AWDINV01' && r1.fnsku === 'X00AWDINV1' && !r2 && amzBc['731-2-2=5'] && amzBc['731-2-2=5'][0].fnsku === ''
       && /'Amazon barcode number not ready yet'/.test(rh) && /no Amazon FNSKU \(X0…\) yet/.test(rh), { amzBc });
-  check('…AWD Planner → Inventory: a 🏷 Amazon barcode column (the same ✅ / ☐ box as the Shipment Builder, saved for every screen), filters "🏷 Amazon barcode ✅" / "not saved yet (?)", search by SKU / ASIN / FNSKU; a 🧩 check mark',
-    /<th class="inv-amzbc-h"[^>]*>🏷 Amazon barcode<\/th>/.test(ah) && /<td class="inv-amzbc">\$\{typeof bldAmzCell==='function'\?bldAmzCell\(r\.sku,\{row:r\}\):''\}<\/td>/.test(ah)
+  check('…AWD Planner → Inventory: a 🏷 Amazon barcode column right after ASIN (owner 2026-12-04: "move it next to the ASIN"; every column fits, no scrolling) (the same ✅ / ☐ box as the Shipment Builder, saved for every screen), filters "🏷 Amazon barcode ✅" / "not saved yet (?)", search by SKU / ASIN / FNSKU; a 🧩 check mark',
+    /<th>ASIN<\/th>\s*<th class="inv-amzbc-h"[^>]*>🏷 Amazon barcode<\/th>/.test(ah) && /<td class="asin">\$\{r\.asin\|\|'—'\}<\/td>\s*<td class="inv-amzbc">\$\{typeof bldAmzCell==='function'\?bldAmzCell\(r\.sku,\{row:r\}\):''\}<\/td>/.test(ah)
       && /<option value="amzbc">🏷 Amazon barcode ✅<\/option><option value="amzq">/.test(ah) && /if\(f==='amzbc'&&!v\.on\)return false;if\(f==='amzq'&&v\.saved\)return false;/.test(ah)
       && /!fnOf\(r\)\.includes\(q\)/.test(ah) && /placeholder="Search SKU, ASIN, FNSKU, product…"/.test(ah) && /renderBuilder\(\); if \(typeof renderInv === 'function' && S\.loaded\) renderInv\(\);/.test(ah)
-      && /key: 'amzbc'[^\n]*sel: '#page-inventory \.inv-amzbc, #page-inventory \.inv-amzbc-h'/.test(xa), null);
+      && /key: 'amzbc'[^\n]*sel: '#page-inventory \.inv-amzbc, #page-inventory \.inv-amzbc-h'/.test(xa) && /#inv-tbl th\{white-space:normal;/.test(ah), null);
   sq.exec("DELETE FROM amazon_fba_inventory WHERE sku IN ('731-1-1=10X','731-2-2=5'); DELETE FROM amazon_barcode_choice WHERE sku = '731-2-2=5'");
 }
 

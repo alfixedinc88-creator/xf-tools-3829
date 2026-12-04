@@ -74,6 +74,11 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
 .stat-sub{font-size:12px;color:var(--gray-500);margin-top:4px}
 .stat.blue .stat-val{color:var(--blue)}.stat.green .stat-val{color:var(--green)}.stat.orange .stat-val{color:var(--orange)}.stat.red .stat-val{color:var(--red)}
 .tw{overflow-x:auto}
+/* 📊 Inventory (owner 2026-12-04): "see all the columns, don't have to scroll" — tighter cells, headers wrap */
+#inv-tbl th{white-space:normal;padding:7px 4px;font-size:10px;letter-spacing:0;line-height:1.25;vertical-align:bottom}
+#inv-tbl td{padding:7px 4px;font-size:12px}
+#inv-tbl td.r{white-space:nowrap}
+#inv-tbl .inv-amzbc,#inv-tbl td.sku{white-space:nowrap}
 /* 📌 Owner (2026-11-30, AWD Planner → Recommendations): "the + Add to the Shipment Builder — I don't see it any more" (it was in the last column,
    off the right edge of the screen) "and when I scroll down I want the SKU / Product row to stay at the top too, so I can see what number is for
    what". The list scrolls in its own box: the header row stays on top, the Action column (+Add / Remove) stays on the right edge. */
@@ -960,6 +965,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
       </div>
       <div class="card"><div class="tw"><table id="inv-tbl"><thead><tr>
         <th>SKU</th><th>Product</th><th>ASIN</th>
+        <th class="inv-amzbc-h" title="✅ = the bags carry AMAZON's barcode (FNSKU) · ☐ = our own UPC. Ticking saves it for every screen: box labels, Stock Out, UPC, Reorder → ⬇ Download sheet for vendor (ASIN on the box, FNSKU on the bag)">🏷 Amazon barcode</th>
         <th id="th-days" class="sort r" onclick="sortInv()">Net Days<span class="sa"></span></th>
         <th class="r">FBA Fulfillable</th>
         <th class="r"><span class="tt">FC Processing<span class="tt-ico">?</span><span class="tt-box">From FBA_Reserve: reserved_fc-processing</span></span></th>
@@ -970,7 +976,6 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
         <th class="r"><span class="tt">🚚 To FBA<span class="tt-ico">?</span><span class="tt-box">On the way to FBA from our warehouse: shipped − received, open FBA inbound shipments (AWD transfers not counted twice)</span></span></th>
         <th class="r">Total Network</th>
         <th class="r">Sold 90d</th><th class="r">Daily Sales</th><th class="r">Target 120d</th><th class="r">Rec Send</th>
-        <th class="inv-amzbc-h" style="white-space:nowrap" title="✅ = the bags carry AMAZON's barcode (FNSKU) · ☐ = our own UPC. Ticking saves it for every screen: box labels, Stock Out, UPC, Reorder → ⬇ Download sheet for vendor (ASIN on the box, FNSKU on the bag)">🏷 Amazon barcode</th>
         <th></th>
       </tr></thead><tbody id="inv-tbody"></tbody></table></div></div>
     </div>
@@ -1676,8 +1681,9 @@ function renderInv(){
     const brandTag=brandB.indexOf('awd-brand-tag')>=0?brandB:'',brandBtn=brandTag?'':brandB;
     return`<tr>
     <td class="sku">${brandTag}${r.sku}</td>
-    <td style="font-size:12px;color:var(--gray-600);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.name}">${r.name||'—'}</td>
+    <td style="font-size:12px;color:var(--gray-600);max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.name}">${r.name||'—'}</td>
     <td class="asin">${r.asin||'—'}</td>
+    <td class="inv-amzbc">${typeof bldAmzCell==='function'?bldAmzCell(r.sku,{row:r}):''}</td>
     <td class="r">${db(r.netDays)}</td>
     <td class="r">${fn(r.fbaFul)}</td><td class="r">${fn(r.fcProc)}</td><td class="r">${fn(r.fcTrans)}</td>
     <td class="r">${fn(r.awdAvail)}</td><td class="r">${fn(r.awdReserved)}</td><td class="r">${fn(r.awdOutbound)}</td><td class="r">${fn(r.fbaInb||0)}</td>
@@ -1686,7 +1692,6 @@ function renderInv(){
     <td class="r">${r.dailySales>0?r.dailySales.toFixed(1):'—'}</td>
     <td class="r">${fn(r.target)}</td>
     <td class="r">${r.recSend>0?'<strong style="color:var(--blue)">'+fn(r.recSend)+'</strong>':'<span style="color:var(--gray-300)">—</span>'}</td>
-    <td class="inv-amzbc">${typeof bldAmzCell==='function'?bldAmzCell(r.sku,{row:r}):''}</td>
     <td style="white-space:nowrap">${actionBtn}${brandBtn}</td>
   </tr>`;}).join('');
 }
