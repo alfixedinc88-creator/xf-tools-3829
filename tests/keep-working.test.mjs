@@ -16236,6 +16236,57 @@ console.log('\n⬆ What\'s left vs the vendor\'s sheet: match / not on their she
   check('page: 📋 What\'s left has ⬆ Compare with the vendor\'s sheet (read like an order sheet, cartons first), ❌ / ⚠ / 🆕 ➕ Add ticked / NOT counted / ✅ Match, ⬇ CSV; in 🧩 Pages & Tabs',
     /class="rvo-vcmp-btn" onclick="rvoCmpPick\(/.test(rh) && /rvoParseSheet\(XLSX\.utils\.sheet_to_json\(wb\.Sheets\[n\], \{ header: 1, raw: true, defval: '' \}\), \{ noUpc: true \}\)/.test(rh)
       && /NOT on the vendor\\'s sheet — ask the manufacturer/.test(rh) && /➕ Add ticked to/.test(rh) && /function rvoCmpCsv\(\)/.test(rh) && /key: 'vcompare'[^\n]*sel: '\.rvo-vcmp-btn'/.test(xa2), null);
+  // ✗ Clear (owner 2026-12-04: "something I can click to make it clear on our listing, so we can match it up to our manufacturer"):
+  // a ❌ line comes off still owed, counted once, on record, ↩ Put back; an order / container imported again never brings it back.
+  {
+    const ln = (t, p) => sq.prepare('SELECT qty FROM reorder_incoming WHERE title = ? AND part = ?').get(t, p);
+    const ordOf = async t => ((await get('/reorder/fix/orders-status')).orders || []).find(o => o.title === t) || {};
+    const lineOf = (o, p) => (o.lines || []).find(l => l.part === p) || {};
+    const adds = o => (o.lines || []).every(l => Math.abs(l.ordered - l.shipped - l.cleared - l.left) < 1e-9) && Math.abs(o.orderedPcs - o.shippedPcs - o.clearedPcs - o.leftPcs) < 1e-6;
+    const o0 = owed(), cmp0 = (await post('/reorder/fix/order-compare', { title: O2, file: 'JQ left.xlsx', rows })).totals.ourPcs;
+    const x = await post('/reorder/fix/order-clear', { file: 'JQ left.xlsx', reason: 'JQ: not made', lines: [{ order: O2, part: '977-3-3=100', units: 3 }] });
+    const h = sq.prepare("SELECT detail FROM reorder_history WHERE part = '977-3-3=100' ORDER BY id DESC").all().map(r => r.detail).join(' ');
+    const s2 = await ordOf(O2), l2 = lineOf(s2, '977-3-3=100');
+    check('✗ Clear 977-3-3=100 (❌ not on the vendor\'s sheet, 3 units = 300 pcs on "8-1-26 order"): still owed − 3 units, line gone, one reorder_cleared row, 🕘 History "✗ Cleared … 3 units (300 pcs) still owed → 0 — not on the vendor\'s sheet (JQ left.xlsx) — JQ: not made · 278 → 275"',
+      x.ok && x.cleared.length === 1 && x.clearedUnits === 3 && x.clearedPcs === 300 && owed() === o0 - 3 && !ln(O2, '977-3-3=100')
+        && sq.prepare("SELECT COUNT(*) n FROM reorder_cleared WHERE part = '977-3-3=100' AND undone_at IS NULL").get().n === 1
+        && /✗ Cleared 977-3-3=100 on order "8-1-26 order": 3 units \(300 pcs\) still owed → 0 — not on the vendor's sheet of what they still have \(JQ left\.xlsx\) — JQ: not made · "8-1-26 order" 278 → 275 units/.test(h), { x, h, owed: owed(), o0 });
+    check('…What\'s left: 977-3-3=100 ordered 300 pcs = shipped 0 + ✗ cleared 300 + still owed 0 (↩ Put back id); every line and the order add up (ordered = shipped + cleared + still owed); compare again: ours − 300 pcs',
+      l2.ordered === 3 && l2.cleared === 3 && l2.clearedPcs === 300 && l2.left === 0 && (l2.clears || []).length === 1 && s2.clearedPcs === 300 && adds(s2) && adds(await ordOf(O1))
+        && (await post('/reorder/fix/order-compare', { title: O2, file: 'JQ left.xlsx', rows })).totals.ourPcs === cmp0 - 300, { l2, s2 });
+    const again = await post('/reorder/fix/order-clear', { lines: [{ order: O2, part: '977-3-3=100', units: 3 }] }), stale = await post('/reorder/fix/order-clear', { lines: [{ order: O2, part: '977-1-1=10', units: 49 }] });
+    check('…clicked twice → refused (nothing owed any more); a line that changed since the compare (977-1-1=10 is 50, page said 49) → refused "compare again"; a container → refused; still owed unchanged',
+      again.cleared.length === 0 && /already cleared/.test(again.refused[0].why) && stale.cleared.length === 0 && /compare again/.test(stale.refused[0].why)
+        && (await post('/reorder/fix/order-clear', { lines: [{ order: CT, part: '977-6-6=5', units: 20 }] })).cleared.length === 0 && owed() === o0 - 3, { again, stale });
+    const ri = await imp(O2, 'production', [row('977-1-1=10', 50), row('977-3-3=100', 3), row('JQ-977555', 25), row('977-4-4=1', 200)]);
+    check('…the same order sheet imported again keeps ordered − shipped − ✗ cleared: 977-3-3=100 stays off (shown: ordered 3 − cleared 3 = 0), still owed unchanged',
+      !ln(O2, '977-3-3=100') && owed() === o0 - 3 && (ri.alreadyShipped || []).some(k => k.part === '977-3-3=100' && k.cleared === 3 && k.left === 0), ri.alreadyShipped);
+    const u = await post('/reorder/fix/order-clear', { undo: l2.clears[0].id }), hu = sq.prepare("SELECT detail FROM reorder_history WHERE part = '977-3-3=100' ORDER BY id DESC").get().detail;
+    check('…↩ Put back: 3 units still owed again on "8-1-26 order" (275 → 278), History "↩ Put back"; twice → refused; What\'s left no longer shows it cleared',
+      u.ok && u.before === 275 && u.after === 278 && ln(O2, '977-3-3=100').qty === 3 && owed() === o0 && /↩ Put back 977-3-3=100 on order "8-1-26 order": 3 units \(300 pcs\) still owed again/.test(hu)
+        && (await post('/reorder/fix/order-clear', { undo: l2.clears[0].id })).ok === false && lineOf(await ordOf(O2), '977-3-3=100').cleared === 0 && owed() === o0, { u, hu });
+    // Part shipped, the rest cleared: a container imported again / removed puts back only what IT took — never the cleared pieces
+    const O3 = '9-1-26 order', CT2 = 'Container 9/20/26 JQ';
+    await imp(O3, 'production', [row('977-9-9=10', 100)]); await imp(CT2, 'shipped', [row('977-9-9=10', 60)]); await post('/reorder/fix/incoming-take', { from: O3, to: CT2 });
+    const c3 = await post('/reorder/fix/order-clear', { lines: [{ order: O3, part: '977-9-9=10', units: 40 }] });
+    const s3 = lineOf(await ordOf(O3), '977-9-9=10');
+    await imp(CT2, 'shipped', [row('977-9-9=10', 60)]); await post('/reorder/fix/incoming-take', { from: 'same', to: CT2 });
+    const afterRe = (ln(O3, '977-9-9=10') || { qty: 0 }).qty, s3b = lineOf(await ordOf(O3), '977-9-9=10');
+    await post('/reorder/fix/incoming-remove', { title: CT2, reason: 'test' });
+    const afterRm = (ln(O3, '977-9-9=10') || { qty: 0 }).qty, s3c = lineOf(await ordOf(O3), '977-9-9=10');
+    check('…977-9-9=10: ordered 100, 60 shipped in the container, 40 ✗ cleared → owed 0 (100 = 60 + 40 + 0); the container imported again → still 0 (never the 40 back); container 🗑 Removed → only its 60 back (100 = 0 + 40 + 60)',
+      c3.cleared.length === 1 && s3.ordered === 100 && s3.shipped === 60 && s3.cleared === 40 && s3.left === 0 && afterRe === 0 && s3b.ordered === 100 && s3b.left === 0 && s3b.cleared === 40
+        && afterRm === 60 && s3c.ordered === 100 && s3c.shipped === 0 && s3c.cleared === 40 && s3c.left === 60, { c3, s3, afterRe, s3b, afterRm, s3c });
+    await post('/reorder/fix/incoming-remove', { title: O3, reason: 'test' });
+    check('…an order 🗑 Removed closes its clears (the same title imported again starts fresh)', sq.prepare("SELECT COUNT(*) n FROM reorder_cleared WHERE title = ? AND undone_at IS NULL").get(O3).n === 0, null);
+    const { readFileSync: rf } = await import('node:fs');
+    const rh2 = rf(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa3 = rf(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+    check('page: ❌ lines have ✗ Clear / ✗ Clear all (asks why), What\'s left shows ✗ cleared with ↩ Put back and "Ordered = shipped + cleared + still owed", the report adds it up; in 🧩 Pages & Tabs',
+      /class="rvo-vcmp-clr"[^\n]*onclick="rvoCmpClear\(\[this/.test(rh2) && /✗ Clear all /.test(rh2) && /async function rvoCmpClear\(parts\)/.test(rh2) && /\/reorder\/fix\/order-clear/.test(rh2)
+        && /class="rvo-clr-undo" onclick="rvoClearUndo\(/.test(rh2) && /o\.orderedPcs - o\.shippedPcs - \(o\.clearedPcs \|\| 0\) - o\.leftPcs/.test(rh2) && /tot\.o - tot\.s - tot\.c - tot\.l/.test(rh2)
+        && /key: 'vclear'[^\n]*sel: '\.rvo-vcmp-clr, \.rvo-clr-undo'/.test(xa3), null);
+    sq.exec("DELETE FROM reorder_incoming WHERE part LIKE '977-9-%'; DELETE FROM reorder_take WHERE part LIKE '977-9-%'; DELETE FROM reorder_title WHERE title IN ('9-1-26 order','Container 9/20/26 JQ'); DELETE FROM reorder_cleared WHERE part LIKE '977-%'");
+  }
   sq.exec("DELETE FROM master_list WHERE part_num LIKE '977-%'; DELETE FROM reorder_incoming WHERE part LIKE '977-%' OR part = 'JQ-977555'; DELETE FROM reorder_take WHERE part LIKE '977-%'; DELETE FROM reorder_title WHERE title IN ('7-1-26 order','8-1-26 order','Container 8/20/26 JQ'); DELETE FROM reorder_alias WHERE raw = 'JQ-977555'");
 }
 

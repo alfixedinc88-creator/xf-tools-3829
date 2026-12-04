@@ -57,6 +57,14 @@ The vendor's own CIPL / detailed packing list can also be imported as it is (the
        CTN · QTY` row at the end.
      - Template made from it: Boxes = `CTN`, Pieces = total `QTY`, Pcs per box = first `QTY`, Price per piece from
        the INVOICE by part #, Weight each (lb) = N.W. per carton (kg) ÷ pcs per carton × 2.20462.
+   - **JQ #1 "what's left" sheet** (`11-20大柜装剩下货清单.xlsx`, `JQ_Price_Quotation_….xlsx`, 2026-12-04), for 📋 What's left →
+     ⬆ Compare with the vendor's sheet: tab `总单`, header on row 15 — `Ln · PICTURE · JQ ITEM NO. · X Part # · Out Side Box
+     UPC CODE · 特殊打包 · 内箱袋子UPC CODE · Description · ORDER Q'TY · FOB PRICE · Total · Remarks`, a `TOTAL` row, bank info
+     under it. **ORDER Q'TY is PIECES** (Total = Q'TY × price per piece); the compare reads Qty as units, so our sheet has
+     `Qty` = pieces ÷ pack size (every JQ line divides evenly) and JQ's pieces in a `JQ pieces` column (not read). A second
+     tab `急需先运的产品` (urgent, ship first) repeats lines of `总单` — leave it out (the compare reads every tab, it would
+     count them twice). Item No. and Description only on a product's first row (fill them down). First upload as pieces
+     showed 1,805,360 pcs vs 129,690 — that is the sign Qty was read as pieces.
 3. Write the template file (.xlsx, the tab name from the table above, UPC columns as text).
 4. Check before handing it back, and show the owner a table: lines, part #s, cartons, pieces (and pallets for a
    container) in the vendor's file vs in ours — each ✅ match. Anything left out is listed with why.
