@@ -16510,5 +16510,42 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
   sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '976-%'; DELETE FROM amazon_barcode_choice WHERE sku LIKE '976-%'");
 }
 
+// ☑ Owner (2026-12-04): "I want I can select all to 'map to our part #' that way I can fix it all at same time"
+{
+  console.log('\n☑ NO vendor list: tick all → 🔗 Map the ticked together → Listings → our SKU shows only those, ✔ top 💡 for all');
+  const { readFileSync } = await import('node:fs');
+  const rh = readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('var _rvoNvRes = null'), rh.indexOf('async function rvoCsv() {'));
+  const fn = n => { const a = rh.indexOf('function ' + n + '('); return rh.slice(a, rh.indexOf('\n}\n', a) + 3); };
+  const els = {}, el = id => els[id] || (els[id] = { innerHTML: '', textContent: '', value: '', style: {}, checked: false, disabled: false }), toasts = [], tabs = [];
+  els['rls-status'] = { value: 'todo' }; els['rls-plat'] = { value: '' }; els['rls-sold'] = { checked: false }; els['rls-q'] = { value: 'old search' }; els['rls-sort'] = { value: '30' };
+  const RLS = { loaded: true, pend: {}, groups: [
+    { sku: 'B9-3CJS-ZNTL', status: 'weird', listings: [], soldTotal: 3, sold30: 3, suggestions: [{ part: '43-5-1=10' }] },
+    { sku: 'G6-UBFN-V5Y6', status: 'weird', listings: [], soldTotal: 5, sold30: 5, suggestions: [{ part: '30-3-4=5' }] },
+    { sku: 'IL-S656-S5NL', status: 'weird', listings: [], soldTotal: 9, sold30: 9, suggestions: [] },
+    { sku: 'ZZ-NOT-TICKED', status: 'weird', listings: [], soldTotal: 50, sold30: 50, suggestions: [{ part: '1-1-1=1' }] }] };
+  let renders = 0;
+  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast',
+    src + fn('rlsVisible') + fn('rlsSortFn') + fn('rlsUseTop') + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvAll, rvoNvTick, rvoNvMapSel, rvoNvMap, rlsVisible, rlsUseTop };')(
+    { getElementById: el }, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => { renders++; }, m => toasts.push(m));
+  const noV = ['B9-3CJS-ZNTL', 'G6-UBFN-V5Y6', 'IL-S656-S5NL', 'QB-X0PG-DTKX'].map(s => ({ sku: s, orderUnits: 3 }));
+  const p1 = W.rvoNoVendorAsk(noV, 'JQ'), h = el('rvo-ck-body').innerHTML;
+  const off0 = el('rvo-nv-mapsel').disabled;
+  W.rvoNvAll(true); const lab4 = el('rvo-nv-mapsel').textContent, ck = [0, 1, 2, 3].every(i => el('rvo-nv-ck-' + i).checked);
+  W.rvoNvTick(3, false); el('rvo-nv-ck-3').checked = false; const lab3 = el('rvo-nv-mapsel').textContent, all3 = el('rvo-nv-all').checked;
+  W.rvoNvTick(3, true); W.rvoNvMapSel(); const r1 = await p1;
+  const vis = W.rlsVisible().map(g => g.sku).sort().join();
+  W.rlsUseTop();
+  check('☑ All in the header + a box on every row; "🔗 Map the ticked together (N)" counts them (off at 0); → the window closes (no download), Listings → our SKU (All, search cleared) shows ONLY the ticked part #s (not ZZ-NOT-TICKED)',
+    (h.match(/class="rvo-nv-ck"/g) || []).length === 4 && /id="rvo-nv-all" onchange="rvoNvAll\(this\.checked\)"/.test(h) && /🔗 Map the ticked together \(0\)/.test(h) && (h.match(/class="rvo-nv-map"/g) || []).length === 4
+      && lab4 === '🔗 Map the ticked together (4)' && ck && lab3 === '🔗 Map the ticked together (3)' && all3 === false && r1 === false
+      && tabs.join() === 'listings' && el('rls-q').value === '' && el('rls-status').value === 'all' && RLS.only.length === 4 && vis === 'B9-3CJS-ZNTL,G6-UBFN-V5Y6,IL-S656-S5NL', { lab4, lab3, vis, only: RLS.only });
+  check('…✔ Use the top 💡 suggestion for all fills only the ticked rows that have one (nothing saved until 💾 Save all); a single 🔗 Map clears the "only" list',
+    RLS.pend['B9-3CJS-ZNTL'] === '43-5-1=10' && RLS.pend['G6-UBFN-V5Y6'] === '30-3-4=5' && !('IL-S656-S5NL' in RLS.pend) && !('ZZ-NOT-TICKED' in RLS.pend) && /✔ 2 filled in/.test(toasts[toasts.length - 1])
+      && (W.rvoNoVendorAsk(noV, 'JQ'), W.rvoNvMap('B9-3CJS-ZNTL'), RLS.only === null), { pend: RLS.pend, toasts });
+  check('…the banner on Listings → our SKU: "Only the N part # ticked", ✔ Use the top 💡 suggestion for all, ✕ Show every listing, and the ticked part #s not found in the listings in orange',
+    /Only the <b>' \+ RLS\.only\.length \+ '<\/b> part # ticked in the NO vendor list/.test(rh) && /onclick="rlsUseTop\(\)">✔ Use the top 💡 suggestion for all/.test(rh) && /onclick="RLS\.only=null;rlsRender\(\)">✕ Show every listing/.test(rh) && /⚠ Not found in the listings \('/.test(rh), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
