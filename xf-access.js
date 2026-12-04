@@ -61,6 +61,7 @@ document.addEventListener('input', function (e) {
         { key: 'toprecs', label: '📋 Top Recommendations', sel: '#dash-body .card:has(#rec-top-tbody)' } ] },
       { key: 'inventory', label: 'Inventory', sel: '#tab-inventory', parts: [
         { key: 'export', label: 'Export CSV', sel: '#page-inventory button[onclick="exportInvCSV()"]' },
+        { key: 'amzbc', label: '🏷 Amazon barcode ✅ / ☐ per listing (saved for every screen, the vendor sheet too)', sel: '#page-inventory .inv-amzbc, #page-inventory .inv-amzbc-h' },
         { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '#page-inventory .awd-brand-btn' } ] },
       { key: 'recommendations', label: 'Recommendations', sel: '#tab-recommendations', parts: [
         { key: 'addall', label: 'Add All Visible', sel: '#page-recommendations button[onclick="addAllVisible()"]' } ] },
