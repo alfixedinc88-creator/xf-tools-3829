@@ -16452,9 +16452,9 @@ console.log('\n♻ Stock Out Big Company → ♻ Scan for relabeling → 💾 Sa
   await U.upcRlLoad();
   const l0 = uel('upc-rl-list').innerHTML, c0 = uel('upc-rl-count').textContent;
   U.upcRlPrint(7, null); for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0));
-  check('UPC Barcodes PC (📦 Big Company Shipment): "♻ Relabel to print — 1 waiting": 30-3-4=5XX · Box 2-1 · box scanned 30-3-4=5X · TS, 3 labels, 🖨 Print / ✕; 🖨 → 3 Amazon labels (✅ Amazon label → FNSKU X00RELABEL1) in one print, marked printed, kept in the AWD record',
+  check('UPC Barcodes PC (📦 Big Company Shipment): "♻ Relabel to print — 1 waiting": 30-3-4=5XX · Box 2-1 · box scanned 30-3-4=5X · TS, 3 labels, 🖨 Print / ✕; 🖨 → 3 + 1 outside = 4 Amazon labels (✅ Amazon label → FNSKU X00RELABEL1) in one print, marked printed, kept in the AWD record',
     /30-3-4=5XX/.test(l0) && /Box 2-1/.test(l0) && /box scanned 30-3-4=5X/.test(l0) && /3 labels/.test(l0) && /upcRlPrint\(7, this\)/.test(l0) && c0 === '— 1 waiting' && uel('upc-rl-count').textContent === ''
-      && printedL.length === 1 && printedL[0].join() === 'AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1'
+      && printedL.length === 1 && printedL[0].join() === 'AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1' /* 3 bags + 1 for the outside (owner 2026-12-04) */
       && posts.some(p => /\/awd\/relabel$/.test(p[0]) && p[1].id === 7 && p[1].action === 'printed') && posts.some(p => /\/awd\/activity$/.test(p[0]) && /♻ relabel/.test(p[1].detail.what)), { l0: l0.slice(0, 300), printedL, posts });
   check('…the ♻ Scan for relabeling tab on the Big Company screen; the card on the UPC page loads when 📦 Big Company Shipment opens (and every 30 s); both have 🧩 check marks; /awd/relabel is an outbox path (offline: sent once)',
     /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Scan for relabeling/.test(inv) && /body\.inv-bco\[data-bco="relabel"\] #inv-relabel-card \{ display:block !important; \}/.test(inv)
@@ -16598,6 +16598,32 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
       && /upc-print-multi > svg \{[^}]*height: 1in !important;[^}]*page-break-after: always;/.test(css) && /upc-print-multi > svg:last-child \{ break-after: auto; page-break-after: auto; \}/.test(css) && printed === 1, { css, cls: c && c.className });
   check('…one-label prints (🖨️ Print Label, 🚫 Do Not Separate) keep their own container as before (no upc-print-multi)',
     /window\.upcPrintDNS = function\(\) \{[\s\S]{0,900}container\.id  = 'upc-print-container';/.test(uh) && (uh.match(/upc-print-multi/g) || []).length === 5, null);
+}
+
+// ➕🅰 Owner (2026-12-04): "they need 25 labels, print 26, so they can put one outside to scan it later into the pallet … make sure if we
+// check 'Amazon label', when label coming out have to be Amazon barcode labels, not our UPC barcode"
+{
+  console.log('\n♻ Relabel to print: the bags + 1 for the outside; ✅ Amazon label → only Amazon FNSKU labels (never our UPC by mistake)');
+  const { readFileSync } = await import('node:fs');
+  const uh = readFileSync(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8');
+  const ua = uh.indexOf('// ♻ Relabel to print (owner 2026-12-03)'), uz = uh.indexOf('</script>', ua);
+  const box = {};
+  const U = new Function('wFetch', 'document', 'window', 'loadJsBarcode', 'upcPrintLabels', 'upcLabelSvg', 'upcFnskuSvg', 'upcEsc', 'UPC_W', 'setInterval', 'setTimeout', 'alert', 'BOX',
+    'var _upcAwd = null; function upcAwdBox(c) { _upcAwd = BOX[c] || null; return Promise.resolve(); }\n' + uh.slice(ua, uz) + '; return { upcRlLabels: upcRlLabels, upcRlRender: upcRlRender, UPC_RL: UPC_RL };')(
+    () => Promise.resolve({ json: () => ({ ok: true }) }), { getElementById: () => null }, {}, cb => cb(), () => {}, u => 'UPC:' + u, f => 'AMZ:' + f, v => String(v), 'https://w', () => {}, () => {}, () => {}, box);
+  const base = { shipment: 'S', seq: '1-1', part: '974-1-1=10', units: 25, upc: '840000000017', name: 'n', amzKnown: true };
+  box.A = Object.assign({}, base, { fnsku: 'X00AMZ0001', amz: true, amzWant: true });
+  box.U = Object.assign({}, base, { fnsku: 'X00AMZ0002', amz: false, amzWant: false });
+  box.N = Object.assign({}, base, { fnsku: '', amz: false, amzWant: true });
+  box.W = Object.assign({}, base, { fnsku: 'X00AMZ0003', amz: true, amzWant: true, amzKnown: false });
+  const job = s => ({ sscc: s, part: '974-1-1=10', seq: '1-1', qty: 25 });
+  const A = await U.upcRlLabels(job('A')), Un = await U.upcRlLabels(job('U')), N = await U.upcRlLabels(job('N')), Wi = await U.upcRlLabels(job('W'));
+  check('25 bags → 26 labels (25 + 1 for the outside of the box); ✅ Amazon label → 26 × Amazon FNSKU X00AMZ0001, no UPC; not ticked → 26 × our UPC',
+    A.n === 26 && A.labels.length === 26 && A.labels.every(x => x === 'AMZ:X00AMZ0001') && Un.n === 26 && Un.labels.every(x => x === 'UPC:840000000017'), { A: A.n, U: Un.n });
+  check('…✅ Amazon label but no Amazon FNSKU found → NOT printed (says why), never our UPC; the Amazon-label choice could not be read → NOT printed',
+    !N.labels && /✅ Amazon label, but no Amazon FNSKU/.test(N.error) && !Wi.labels && /could not check if it uses the 🅰 Amazon label/.test(Wi.error), { N, Wi });
+  check('…the list says "25 labels + 1 outside = 26"; the box look-up keeps what was chosen (amzWant) and whether it was read (amzKnown)',
+    /\+ 1 outside = ' \+ \(\(parseInt\(j\.qty, 10\) \|\| 0\) \+ 1\)/.test(uh) && /_upcAwd\.amzWant = amzOn; _upcAwd\.amzKnown = !!am;/.test(uh), null);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
