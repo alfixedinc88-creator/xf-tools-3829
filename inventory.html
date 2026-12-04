@@ -619,6 +619,7 @@ window.invCredLogin = async function() {
   <button class="itab" id="bco-sub-item" onclick="invBcoSub('item')">🔎 Look up an item</button>
   <button class="itab" id="bco-sub-box" onclick="invBcoSub('box')">🔍 Box check → PALLET</button>
   <button class="itab" id="bco-sub-relabel" onclick="invBcoSub('relabel')">♻ Scan for relabeling</button>
+  <button class="itab" id="bco-sub-recount" onclick="invBcoSub('recount')">🔢 Scan for Recount</button>
 </div>
 <style>
 /* 🏢 Big Company screen: one part per tab (the cards keep their own show / hide; this only hides the other tabs' cards) */
@@ -629,9 +630,11 @@ body.inv-bco[data-bco="label"] #inv-panel-scan > :not(#inv-amlscan-card):not([id
 body.inv-bco[data-bco="item"] #inv-panel-scan > :not(#inv-bcitem-card):not([id$="-modal"]),
 body.inv-bco[data-bco="box"] #inv-panel-scan > :not(#inv-boxcheck-card):not([id$="-modal"]),
 body.inv-bco[data-bco="relabel"] #inv-panel-scan > :not(#inv-relabel-card):not([id$="-modal"]),
+body.inv-bco[data-bco="recount"] #inv-panel-scan > :not(#inv-recount-card):not([id$="-modal"]),
 body.inv-bco[data-bco="pick"] #inv-awdship-card, body.inv-bco[data-bco="pick"] #inv-amlscan-card,
 body.inv-bco[data-bco="pick"] #inv-bcitem-card, body.inv-bco[data-bco="pick"] #inv-boxcheck-card { display:none !important; }
 body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; } /* ♻ only on its own tab */
+body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; } /* 🔢 only on its own tab */
 </style>
 <!-- 📋 Owner (2026-10-19): "I sent the recount spots to MG, but nothing shows on her end" — on every Inventory tab, not only Audit. -->
 <div id="rc-foryou-bar" style="display:none;margin:8px 12px 0;padding:10px 12px;border-radius:10px;border:2px solid var(--orange);background:var(--orange-bg,#fff7ed);color:var(--text);font-weight:700;cursor:pointer" onclick="invSwitchTab('audit')"></div>
@@ -705,6 +708,22 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
        have, and where when and who doing it, done or not done" — Big Company only. -->
   <!-- ♻ Owner (2026-12-03): "one more tab, Scan for relabeling: scan the Amazon label and scan the box they are going to relabel; if it matches the
        parent SKU they click Save to print, and on the PC (🏷️ UPC Barcodes, the printer there) they open it and print". Big Company screen only. -->
+  <!-- 🔢 Owner (2026-12-04): "a new tab, Scan for Recount — the ✂ RECOUNT items put on the Pull List go here, not to Stock Out · Pull List.
+       Scan the Amazon label they have, match it to the list, scan the outside box (match?), open it, scan the inside bag, it says how many
+       bags that box needs, they count them into the new box, seal it, scan the pallet, then the next label. 2–3 people on one shipment:
+       a label someone already did can't be done again". Big Company screen only. -->
+  <div class="icard" id="inv-recount-card" style="display:none;border:2px solid #CA8A04">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div style="font-weight:800;color:#A16207">🔢 Scan for Recount — one Amazon box at a time</div>
+      <div style="display:flex;gap:6px"><button type="button" onclick="invRcnLoad()" style="padding:5px 10px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);font-weight:700;cursor:pointer;font-size:12px">↻</button>
+      <button type="button" onclick="invRcnReset()" style="padding:5px 10px;border-radius:8px;border:1.5px solid #CA8A04;background:var(--bg);color:#A16207;font-weight:700;cursor:pointer;font-size:12px">↺ Start over</button></div>
+    </div>
+    <div id="inv-rcn-step" style="font-size:15px;font-weight:800;margin:8px 0 6px">1️⃣ Scan the AMAZON BOX LABEL you have in your hand</div>
+    <input id="inv-rcn-inp" type="text" autocomplete="off" placeholder="scan here…" onkeydown="if(event.key==='Enter'){event.preventDefault();invRcnScan(this.value);this.value='';}"
+      style="width:100%;box-sizing:border-box;padding:12px;border:2px solid var(--border);border-radius:10px;font-size:16px;font-family:var(--mono);background:var(--bg);color:var(--text)">
+    <div id="inv-rcn-res" style="margin-top:8px;font-size:13px"></div>
+    <div id="inv-rcn-list" style="margin-top:10px"></div>
+  </div>
   <div class="icard" id="inv-relabel-card" style="display:none;border:2px solid #0f766e">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <div style="font-weight:800;color:#0f766e">♻ Scan for relabeling → print on the UPC Barcodes PC</div>
@@ -1020,6 +1039,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       </div>
     </div>
     <div class="ipull-progress" id="inv-pull-progress" style="display:none"></div>
+    <div id="inv-pull-rcn-hint" style="display:none"></div>
     <div id="inv-pulllist-items"></div>
     <div style="margin-top:12px">
       <div class="ifield" style="margin:0"><label style="font-size:10px">Notes (optional)</label><input id="inv-pull-notes" type="text" placeholder=""></div>
@@ -2479,6 +2499,184 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
         var r = g('inv-rl-res'); if (r) r.innerHTML = '<div class="inv-rl-saved" style="color:var(--green);font-weight:700">💾 Saved: ' + ckE(L.part) + ' · Box ' + ckE(b.seq || '') + ' · ' + q + ' label(s) → print on the 🏷️ UPC Barcodes PC (📦 Big Company Shipment → ♻ Relabel to print). Scan the next Amazon label.</div>';
       });
   };
+  // 🔢 Scan for Recount (owner 2026-12-04): the ✂ RECOUNT spots (Pull List items of kind 'extra') are worked here, one Amazon box label at a time:
+  // 1) the Amazon label in hand (must be on MY recount list; the server gives it to me — nobody else can work it, and once done nobody can redo it)
+  // 2) the OUTSIDE box (must be the part # on the list → that spot's Stock Out is sent, exactly like ✓ on the Pull List: the extra stays on the spot)
+  // 3) one INSIDE bag (same item; Amazon's barcode when the bags need it) → "put N bags in the new box" 4) N bags in, box SEALED 5) the PALLET.
+  var RCN = { cur: null, data: null, busy: false };
+  function invRcnU(p) { return invDashFix(String(p || '')).toUpperCase().replace(/\s+/g, ''); }
+  function invRcnPar(p) { return invRcnU(p).split('=')[0]; }
+  function invRcnShips(x) { return String((x && x.awdShipment) || '').split('|').map(function(s) { return s.trim(); }).filter(Boolean); }
+  function invRcnMine() { var a = []; invPullList.forEach(function(x, i) { if (invPullIsRecount(x) && !x.noneFound) a.push({ x: x, i: i }); }); return a; }
+  // the recount spots this label can come from: the same Amazon listing (part #) and the same shipment
+  function invRcnItemsFor(L) { return invRcnMine().filter(function(o) { return invRcnU(o.x.forPart || o.x.partNum) === invRcnU(L.part) && invRcnShips(o.x).indexOf(String(L.shipment || '').trim()) >= 0; }); }
+  window.invRcnLoad = function() {
+    var sh = {}; invRcnMine().forEach(function(o) { invRcnShips(o.x).forEach(function(s) { sh[s] = 1; }); });
+    var k = Object.keys(sh); if (!k.length) { RCN.data = null; invRcnRender(); return Promise.resolve(); }
+    return wFetch(W + '/awd/recount?shipment=' + encodeURIComponent(k.join('|'))).then(function(r) { return r.json(); })
+      .then(function(d) { if (d && d.ok) RCN.data = d; invRcnRender(); }).catch(function() { invRcnRender(); });
+  };
+  function invRcnLabelState(l) {
+    var D = RCN.data || {}, r = (D.rows || []).filter(function(x) { return x.sscc === l.sscc; })[0], p = (D.onPallet || {})[l.sscc];
+    if (r && r.status === 'done') return { done: true, html: '✅ done by ' + ckE(r.by) + ' · PALLET ' + ckE(r.pallet) };
+    if (p) return { done: true, html: '✅ on PALLET ' + ckE(p.pallet) + ' (' + ckE(p.by || '') + ')' };
+    if (r && r.status === 'working') return { busy: true, html: '🔧 ' + ckE(r.by) + ' is on it' };
+    return { html: '⬜ to do' };
+  }
+  function invRcnRender() {
+    var el = g('inv-rcn-list'); if (!el) return;
+    var mine = invRcnMine();
+    if (!mine.length) { el.innerHTML = '<div class="inv-rcn-empty" style="color:var(--text3)">No ✂ RECOUNT spots on your list. In 📦 AWD Shipment, put the ✂ recount items on the Pull List — they come here, not to the Stock Out Pull List.</div>'; return; }
+    var labels = (RCN.data && RCN.data.labels) || [], todo = 0, done = 0;
+    var html = mine.map(function(o) {
+      var x = o.x, sh = invRcnShips(x), L = labels.filter(function(l) { return invRcnU(l.part) === invRcnU(x.forPart || x.partNum) && sh.indexOf(l.shipment) >= 0; });
+      var st = x.submitted ? '<span style="color:var(--green);font-weight:700">✅ box taken (Stock Out sent)</span>'
+        : x.submitError ? '<span style="color:var(--red);font-weight:700">⚠ Stock Out not sent — ' + ckE(x.submitError) + ' <button type="button" onclick="invRetryPullItem(' + o.i + ')">↻ Send</button></span>'
+        : x._submitting ? '<span style="color:var(--text3)">⏳ sending…</span>' : '<span style="color:var(--text3)">⬜ box not opened yet</span>';
+      var rows = L.map(function(l) { var s = invRcnLabelState(l); if (s.done) done++; else todo++;
+        return '<div class="inv-rcn-lab" style="font-size:12px;padding:2px 0;' + (RCN.cur && RCN.cur.sscc === l.sscc ? 'font-weight:800;color:#A16207' : '') + '">Box ' + ckE(l.seq) + ' · ' + ckE(l.units) + ' bag(s) — ' + s.html + '</div>'; }).join('');
+      return '<div class="inv-rcn-item" style="padding:8px;border:1.5px solid var(--border);border-radius:10px;margin-bottom:6px">'
+        + '<div style="font-weight:800">✂ <span style="font-family:var(--mono)">' + ckE(x.partNum) + '</span> @ ' + ckE(x.location) + ' · ' + ckE(x.cases) + ' case(s)</div>'
+        + '<div style="font-size:12px;color:var(--text2)">for ' + ckE(x.forPart || '') + ' · ' + ckE(x.awdShipment || '') + '</div><div style="font-size:12px;margin:3px 0">' + st + '</div>'
+        + (rows || '<div style="font-size:12px;color:var(--text3)">(labels load with ↻ — needs WiFi)</div>')
+        + (!x.submitted && !x._submitting ? '<div style="margin-top:4px;display:flex;gap:6px"><button type="button" onclick="invMarkNoneFound(' + o.i + ');invRcnRender()" style="font-size:11px">✗ None found</button>'
+          + '<button type="button" onclick="invRemoveFromPullList(' + o.i + ');invRcnRender()" style="font-size:11px">✕ off list</button></div>' : '')
+        + '</div>';
+    }).join('');
+    el.innerHTML = '<div class="inv-rcn-tot" style="font-weight:800;margin-bottom:6px">' + done + ' box(es) done · ' + todo + ' to do</div>' + html;
+  }
+  window.invRcnRender = invRcnRender;
+  function invRcnBig(color, h) { return '<div class="inv-rcn-big" style="margin-top:8px;padding:14px;border-radius:12px;font-size:18px;font-weight:900;text-align:center;color:#fff;background:' + color + '">' + h + '</div>'; }
+  function invRcnHead() {
+    var C = RCN.cur; if (!C) return '';
+    return '<div style="padding:8px;border-radius:10px;background:var(--bg3)">🏷 <b>Box ' + ckE(C.box.seq) + '</b> · <b style="font-family:var(--mono)">' + ckE(C.box.part) + '</b> ' + ckE(C.box.name || '')
+      + '<div style="font-size:12px;color:var(--text2)">' + ckE(C.box.shipment || '') + ' · needs <b>' + ckE(C.box.units) + ' bag(s)</b>' + (C.item ? ' · from ' + ckE(C.item.x.partNum) + ' @ ' + ckE(C.item.x.location) : '') + '</div></div>';
+  }
+  function invRcnStep(t) { var st = g('inv-rcn-step'); if (st) st.textContent = t; }
+  function invRcnShow(extra) { var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnHead() + (extra || ''); }
+  function invRcnSend(body) { // every step after the start: saved on the phone with no WiFi, sent once (_requestId)
+    body.sscc = RCN.cur.sscc;
+    return invPost(W + '/awd/recount', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function(r) { return r && r.json ? r.json() : r; }).catch(function() { return { ok: false, error: 'Network error — try again' }; });
+  }
+  function invRcnWrong(what, code, part, why) { if (navigator.vibrate) navigator.vibrate([300, 100, 300]); if (RCN.cur) invRcnSend({ action: 'wrong', what: what, code: code, part: part || '', why: why || '' }); }
+  window.invRcnScan = function(v) {
+    v = String(v || '').trim(); if (!v || RCN.busy) return;
+    var C = RCN.cur, ss = invBcSscc(v);
+    if (ss && C && C.sscc !== ss && C.step !== 'done') { invRcnShow(invRcnBig('var(--red)', '⚠ Finish Box ' + ckE(C.box.seq) + ' first<div style="font-size:13px;font-weight:600">or ↺ Start over to put it back</div>')); return; }
+    if (ss) return invRcnStart(ss);
+    if (!C || C.step === 'done') { invRcnShow('<div style="color:var(--red);font-weight:700">⚠ Scan the AMAZON BOX LABEL first (the big barcode)</div>'); return; }
+    if (C.step === 'outside') return invRcnOutside(v);
+    if (C.step === 'bag') return invRcnBag(v);
+    if (C.step === 'seal') { invRcnShow(invRcnBig('#CA8A04', 'Count the bags, seal the box, then tap ✅ below')); invRcnSealBtns(); return; }
+    if (C.step === 'pallet') return invRcnPallet(v);
+  };
+  function invRcnStart(ss) {
+    var res = g('inv-rcn-res');
+    if (res) res.innerHTML = '<div style="color:var(--text3)">⏳ reading the Amazon label…</div>';
+    RCN.busy = true;
+    // which recount spot(s) it can come from is only known after the label is read → the label first (GET), then the start
+    return wFetch(W + '/awd/label-map?code=' + ss).then(function(r) { return r.json(); }).then(function(d) {
+      var b = d && d.box;
+      if (!b) throw { msg: '⚠ Not one of our Amazon box labels (' + ss + ') — upload the labels in the AWD Planner first' };
+      var L = { part: invRcnU(b.part || b.sku), shipment: b.shipment || '' }, items = invRcnItemsFor(L);
+      if (!items.length) throw { msg: '❌ Box ' + (b.seq || '') + ' (' + L.part + ', ' + L.shipment + ') is NOT on your Scan for Recount list', wrong: true };
+      var it = items.filter(function(o) { return !o.x.submitted; })[0] || items[0];
+      return wFetch(W + '/awd/recount', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start', sscc: ss, loc: it.x.location || '', casePart: it.x.partNum, caseParts: items.map(function(o) { return o.x.partNum; }) }) })
+        .then(function(r) { return r.json(); }).then(function(s) {
+          if (!s || !s.ok) throw { msg: (s && s.done ? '⛔ ' : '⛔ ') + ((s && s.error) || 'Could not start it — WiFi?'), done: s && s.done };
+          Object.keys(s.codes || {}).forEach(function(z) { BXC.codes[z] = { part: s.codes[z], name: (s.box && s.box.name) || '' }; });
+          var row = s.row || {};
+          RCN.cur = { sscc: ss, box: s.box, amz: s.amz && s.amz.need ? s.amz : null, items: items, item: row.case_part ? (items.filter(function(o) { return invRcnU(o.x.partNum) === invRcnU(row.case_part); })[0] || it) : null,
+            step: row.sealed_at ? 'pallet' : row.bag_at ? 'seal' : row.outside_at ? 'bag' : 'outside' };
+          invRcnGo();
+        });
+    }).catch(function(e) {
+      RCN.cur = null; if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+      if (res) res.innerHTML = invRcnBig('var(--red)', ckE((e && e.msg) || 'Could not read the label — WiFi? Try again'));
+      invRcnStep('1️⃣ Scan the AMAZON BOX LABEL you have in your hand');
+    }).then(function() { RCN.busy = false; invRcnRender(); });
+  }
+  function invRcnGo(extra) {
+    var C = RCN.cur;
+    if (C.step === 'outside') { invRcnStep('2️⃣ Scan the OUTSIDE BOX (our case) — ' + C.items.map(function(o) { return o.x.partNum + ' @ ' + o.x.location; }).join(' or ')); invRcnShow(extra); }
+    else if (C.step === 'bag') { invRcnStep('3️⃣ OPEN the box — scan ONE BAG inside'); invRcnShow((extra || '') + (C.amz ? '<div style="margin-top:6px;padding:8px;border-radius:8px;background:#fff7ed;color:#b45309;font-weight:900">🅰 The bags need AMAZON\'s barcode' + (C.amz.fnsku ? ' (' + ckE(C.amz.fnsku) + ')' : '') + ' — scan that one</div>' : '')); }
+    else if (C.step === 'seal') { invRcnStep('4️⃣ Count ' + C.box.units + ' bags into the NEW box, seal it'); invRcnShow((extra || '') + invRcnBig('#CA8A04', 'Put <span style="font-size:30px">' + ckE(C.box.units) + '</span> bag(s) in the new box<div style="font-size:13px;font-weight:600">the rest go back to ' + ckE(C.item ? C.item.x.location : 'the spot') + ' (counted there for the next Stock Out)</div>')); invRcnSealBtns(); }
+    else if (C.step === 'pallet') { invRcnStep('5️⃣ Scan the PALLET you put the box on'); invRcnShow(extra); }
+  }
+  function invRcnSealBtns() {
+    var r = g('inv-rcn-res'), C = RCN.cur; if (!r || !C) return;
+    r.insertAdjacentHTML('beforeend', '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="inv-rcn-sealed" onclick="invRcnSealed(this)" style="flex:2;min-width:180px;padding:14px;border-radius:10px;border:none;background:var(--green);color:#fff;font-weight:900;font-size:15px;cursor:pointer">✅ ' + ckE(C.box.units) + ' bags in, box SEALED</button>'
+      + '<button type="button" class="inv-rcn-short" onclick="invRcnShort()" style="flex:1;min-width:120px;padding:14px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;cursor:pointer">⚠ Not enough bags</button></div>');
+  }
+  function invRcnOutside(v) {
+    var C = RCN.cur; RCN.busy = true;
+    return invBxsPart(v).then(function(p) {
+      var P = p && !p.box ? invRcnU(p.part) : '', hit = P ? C.items.filter(function(o) { return invRcnU(o.x.partNum) === P; })[0] : null;
+      if (!hit) { invRcnWrong('outside', v, P, 'not the box on the list');
+        invRcnShow(invRcnBig('var(--red)', '❌ WRONG BOX' + (P ? ' — this is ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">Take ' + C.items.map(function(o) { return ckE(o.x.partNum) + ' @ ' + ckE(o.x.location); }).join(' or ') + '</div>')); return; }
+      C.item = hit; var x = hit.x;
+      if (!x.submitted && !x._submitting) { // the box leaves the spot now — same Stock Out as ✓ on the Pull List (the extra bags stay on the spot)
+        x.scanVerified = true; x.scanNote = '[RECOUNT: outside box ' + v + ' = ' + P + ', Amazon Box ' + C.box.seq + ']'; x.grabbed = true; x.grabbedAt = new Date().toISOString();
+        invAutoResolveStockoutIfNeeded(x); invSavePullList(); invSubmitOnePullItem(hit.i);
+      }
+      return invRcnSend({ action: 'outside', code: v, part: P, loc: x.location || '' }).then(function(d) {
+        if (d && d.ok === false) { invRcnShow(invRcnBig('var(--red)', ckE(d.error || 'Not saved'))); return; }
+        C.step = 'bag'; invRcnGo(invRcnBig('var(--green)', '✅ RIGHT BOX — ' + ckE(P)));
+      });
+    }).then(function() { RCN.busy = false; invRcnRender(); });
+  }
+  function invRcnBag(v) {
+    var C = RCN.cur, c = String(v).trim().toUpperCase(); RCN.busy = true;
+    var amzOk = !C.amz || (C.amz.fnsku ? c === String(C.amz.fnsku).toUpperCase() : /^X0[0-9A-Z]{8}$/.test(c));
+    var pr = /^X0[0-9A-Z]{8}$/.test(c) && C.amz ? Promise.resolve(amzOk ? { part: C.box.part } : null) : invBxsPart(v);
+    return pr.then(function(p) {
+      var P = p && !p.box ? invRcnU(p.part) : '';
+      if (!P || invRcnPar(P) !== invRcnPar(C.box.part)) { invRcnWrong('bag', v, P, 'not ' + C.box.part);
+        invRcnShow(invRcnBig('var(--red)', '❌ WRONG ITEM in this box' + (P ? ' — ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">It must be ' + ckE(C.box.part) + '. Close it, tell the office.</div>')); return; }
+      if (!amzOk) { invRcnWrong('bag', v, P, 'needs Amazon barcode ' + (C.amz.fnsku || 'X0…'));
+        invRcnShow(invRcnBig('#ea580c', '🏷 These bags have OUR barcode — they need AMAZON\'s (' + ckE(C.amz.fnsku || 'X0…') + ')<div style="font-size:13px;font-weight:600">Label the bags first (♻ Scan for relabeling), then scan one bag again</div>')); return; }
+      return invRcnSend({ action: 'bag', code: v, part: P }).then(function(d) {
+        if (d && d.ok === false) { invRcnShow(invRcnBig('var(--red)', ckE(d.error || 'Not saved'))); return; }
+        C.step = 'seal'; invRcnGo();
+      });
+    }).then(function() { RCN.busy = false; });
+  }
+  window.invRcnSealed = function(btn) {
+    var C = RCN.cur; if (!C || C.step !== 'seal') return; if (btn) btn.disabled = true;
+    invRcnSend({ action: 'sealed', bags: C.box.units }).then(function(d) {
+      if (d && d.ok === false) { if (btn) btn.disabled = false; invRcnShow(invRcnBig('var(--red)', ckE(d.error || 'Not saved'))); invRcnSealBtns(); return; }
+      C.step = 'pallet'; invRcnGo(invRcnBig('var(--green)', '✅ SEALED — ' + ckE(C.box.units) + ' bag(s)'));
+    });
+  };
+  window.invRcnShort = function() {
+    var C = RCN.cur; if (!C) return;
+    invRcnSend({ action: 'release', note: 'NOT ENOUGH BAGS for Box ' + C.box.seq + ' (needs ' + C.box.units + ')' }).then(function() {
+      invFlash('⚠ Box ' + C.box.seq + ': not enough bags — kept in the record, tell the office. The label is free again.', 'warn');
+      RCN.cur = null; invRcnStep('1️⃣ Scan the AMAZON BOX LABEL you have in your hand');
+      var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnBig('var(--red)', '⚠ Not enough bags — Box ' + ckE(C.box.seq) + ' is NOT done. Tell the office.'); window.invRcnLoad();
+    });
+  };
+  function invRcnPallet(v) {
+    var C = RCN.cur, n = invBcPalletNo(v);
+    if (!n) { invRcnWrong('pallet', v, '', 'not a pallet label'); invRcnShow(invRcnBig('var(--red)', '⚠ That is not a PALLET label — scan the pallet (PALLET 3)')); return; }
+    RCN.busy = true;
+    return invRcnSend({ action: 'pallet', pallet: n }).then(function(d) {
+      RCN.busy = false;
+      if (d && d.ok === false) { invRcnShow(invRcnBig('var(--red)', ckE(d.error || 'Not saved'))); return; }
+      var seq = C.box.seq; C.step = 'done';
+      invFlash('✅ Box ' + seq + ' recounted → PALLET ' + n, 'success');
+      invRcnStep('1️⃣ Scan the NEXT AMAZON BOX LABEL');
+      var r = g('inv-rcn-res'); if (r) r.innerHTML = '<div class="inv-rcn-done">' + invRcnBig('var(--green)', '✅ Box ' + ckE(seq) + ' on PALLET ' + n + (d && d.queued ? ' (saved on the phone — sends when WiFi is back)' : '') + '<div style="font-size:13px;font-weight:600">Scan the next Amazon label</div>') + '</div>';
+      RCN.cur = null; window.invRcnLoad();
+    });
+  }
+  window.invRcnReset = function() {
+    var C = RCN.cur, done = function() { RCN.cur = null; RCN.busy = false; invRcnStep('1️⃣ Scan the AMAZON BOX LABEL you have in your hand'); var r = g('inv-rcn-res'); if (r) r.innerHTML = ''; var i = g('inv-rcn-inp'); if (i) try { i.focus(); } catch (e) {} window.invRcnLoad(); };
+    if (C && C.step !== 'done') return invRcnSend({ action: 'release', note: 'started over' }).then(done);
+    done();
+  };
   window.invBoxCheckScan = function(v) {
     v = String(v || '').trim(); if (!v) return;
     var res = g('inv-bc-res'), st = g('inv-bc-step');
@@ -3168,8 +3366,17 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       var need = G.reduce(function(a, x) { return a + x.left; }, 0); r.need[sh] = need;
       if (!G.length) { r.short.push(o.part + ' (🔒 locked plan has no spot for it)'); return; }
       // grabbed / on a Pull List / taken by another phone for THIS shipment → off its locked spots (the same part # first)
+      var spill = [];
       got.forEach(function(x) { if (x.forPart !== o.part || (x.ships || []).indexOf(tag) < 0) return; var c = x.cases || 0;
         G.forEach(function(y) { if (!(c > 0) || !(y.left > 0) || String(y.g.part).toUpperCase().replace(/-+$/, '').replace(/=([^=]*)$/, function(m, t) { return '=' + t.replace(/-+/g, ''); }) !== x.part) return; var u = Math.min(y.left, c); y.left -= u; c -= u;
+          var kk = x.kind === 'list' ? r.onList : r.grabbed; kk[sh] = (kk[sh] || 0) + u; });
+        if (c > 0.0005) spill.push({ x: x, c: c }); });
+      // 🔁 Owner (2026-12-04, "we finished grabbing NEED LABELING — why does it still have 7 labels to grab?"): a grab FOR this part # and this
+      // shipment, of ANOTHER bag of the same item (🔁 Replace — the easier box, or another bag size for a label to cover / rebag) matched no
+      // locked spot, so those spots stayed listed. What is left of it now comes off the spots still open, case for case (the way 🔁 Replace
+      // swaps one box for another) — exact part # grabs above always first, so nothing is counted twice.
+      spill.forEach(function(s) { var x = s.x, c = s.c;
+        G.forEach(function(y) { if (!(c > 0) || !(y.left > 0)) return; var u = Math.min(y.left, c); y.left -= u; c -= u;
           var kk = x.kind === 'list' ? r.onList : r.grabbed; kk[sh] = (kk[sh] || 0) + u; }); });
       // 📦 boxes already checked in Box check → off the locked spots too (the more of grabbed and packed, never both)
       (function() { var q = o.per[si] || {}; if (!(q.units > 0) || !(q.pu > 0)) return;
@@ -3676,7 +3883,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     var ls = function(l) { var m = String(l || '').match(/(\d+)/); return m ? parseInt(m[1]) : 9999; }; // = invLocSort
     if (sorted) invPullList.sort(function(a, b) { return ls(a.location) - ls(b.location) || a.location.localeCompare(b.location) || a.partNum.localeCompare(b.partNum); }); // the same order as one by one
     invPart = keep; invSavePullList(); invRenderPullList(); window.invAwdShipRender();
-    invFlash(n ? '✓ ' + n + ' spot' + (n === 1 ? '' : 's') + ' in ' + area + ' on your Pull List — grab them, bring them to the garage, ✓ Grabbed' : 'Nothing new to add in ' + area, n ? 'success' : 'warn');
+    invFlash(n ? '✓ ' + n + ' spot' + (n === 1 ? '' : 's') + ' in ' + area + (cut === 'extra' ? ' on 🔢 Scan for Recount — scan each Amazon label there (label → box → bag → count → seal → pallet)' : ' on your Pull List — grab them, bring them to the garage, ✓ Grabbed') : 'Nothing new to add in ' + area, n ? 'success' : 'warn');
   };
   // 🏷 Owner (2026-10-30): "for the 'scan or search' I want it able to search for the Amazon label, then system will tell them what to grab
   // and where to grab, we can type in how many label we working on, some of the item might need few boxes … print out the label we was
@@ -4441,6 +4648,11 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     // 📦 Owner (2026-10-17): "30-4-6=100X is a case — when they order 30-4-6=100X we ship a whole case of 30-4-6=10X". A part #
     // set as "sold as a whole case of" (Reorder 📦) → each one asked for = 1 whole case of that part #, picked by the same rules.
     var caseTo = company && d.caseOf && d.caseOf[target] ? String(d.caseOf[target]).toUpperCase() : null;
+    // 🔒 Picking said "still get it" (owner 2026-12-04): the cases a locked Big Company shipment holds here count as free for this report
+    if (fromReport && fromReport.takeHeld && !company) [d.locations, invPart && invPart.locations].forEach(function(L, n) {
+      if (!L || (n === 1 && L === d.locations)) return;
+      L.forEach(function(l) { var h = parseFloat(l.heldCases) || 0; if (h > 0) { l.adjustedCases = (parseFloat(l.adjustedCases) || 0) + h; l.heldTaken = h; l.heldCases = 0; } });
+    });
     try { plan = company ? (caseTo ? invCaseOfPlan(d, target, caseTo, need) : invPlanCompanyPull(target, need)) : invPlanShelvingPull(need); }
     catch (e) { invFlash('Could not pick a spot (' + e.message + ') — choose one below', 'error'); return; }
     if (!plan.takes.length) {
@@ -6568,6 +6780,9 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       // bin — this is the number they need to grab.
       var qty = invStockoutQtyOf(s);
       var qtyBadge = '<span style="font-size:10px;font-weight:700;color:var(--red);background:var(--red-bg);border-radius:10px;padding:2px 7px;flex-shrink:0">Need ' + qty + ' cs</span>' + invStockoutWasHtml(s);
+      qtyBadge += ''
+        // 🔒 Picking chose "still get it" for a case held for Big Company (owner 2026-12-04) — the Pull List may take the held case
+        + (/^take/.test(s.heldChoice || '') ? '<span class="inv-so-takeheld" title="Picking: still get it — the case held for Big Company may be taken" style="font-size:10px;font-weight:700;color:#92400E;background:#fef3c7;border-radius:10px;padding:2px 7px;flex-shrink:0">🔒 OK to take Big Company\'s case' + (s.heldChoice.indexOf(':') > 0 ? ' (' + String(s.heldChoice.slice(s.heldChoice.indexOf(':') + 1).trim()).replace(/[<>&"]/g, '') + ')' : '') + '</span>' : '');
       // One-time click — once used, the headline stops being clickable
       // entirely (not just grayed out) so the same report can't get
       // searched/added to the Pull List a second time by accident.
@@ -6712,7 +6927,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     _invLookupWithFallback(primary, fallback, inp, function(d) {
       if (invMode !== 'out') return;
       if (invStockOutDest !== 'shelving') invSwitchTab('stockout');
-      invMaybeAutoPick(d, { id: s.id, cases: repQty });
+      invMaybeAutoPick(d, { id: s.id, cases: repQty, takeHeld: /^take/.test(s.heldChoice || '') });
     });
 
     // Set AFTER kicking off the lookup(s) above (which reset this exact
@@ -8348,7 +8563,10 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
   // anything else = Shelving, as the items made before dest existed). Each tab shows / clears / retries / saves only its own. What a spot
   // still has free keeps counting BOTH tabs' items (the same boxes on the same shelf — never taken twice).
   function invPullTab(x) { return x && x.dest === 'company' ? 'company' : 'shelving'; }
-  function invPullInTab(x) { return invPullTab(x) === (invStockOutDest === 'company' ? 'company' : 'shelving'); }
+  // 🔢 Owner (2026-12-04): the ✂ RECOUNT items (awdKind 'extra') are worked on 🔢 Scan for Recount, not on Stock Out · Pull List
+  function invPullIsRecount(x) { return !!(x && x.dest === 'company' && x.awdKind === 'extra'); }
+  window.invPullIsRecount = invPullIsRecount;
+  function invPullInTab(x) { return !(x && x.dest === 'company' && x.awdKind === 'extra') /* 🔢 recount → its own tab */ && invPullTab(x) === (invStockOutDest === 'company' ? 'company' : 'shelving'); }
   window.invPullInTab = invPullInTab;
   // 🕕 Owner (2026-10-28): "release it back every day at 6 pm — even when he comes back tomorrow, he needs to 'Put ## on my Pull List' to
   // start". The AWD items not grabbed by 6 PM (New York time) come off this phone's list too (the server does the same for every list and gives
@@ -8374,6 +8592,10 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
   function invRenderPullList() {
     invPullSixPm();
     var mine = invPullList.filter(invPullInTab);
+    // 🔢 the ✂ RECOUNT spots are on their own tab now (owner 2026-12-04) — say where they went
+    var rcH = g('inv-pull-rcn-hint'), rcN = invStockOutDest === 'company' ? invPullList.filter(function(x) { return invPullIsRecount(x) && !x.noneFound && !x.submitted; }).length : 0;
+    if (window.invRcnRender && invStockOutDest === 'company') try { window.invRcnRender(); } catch (e) {}
+    if (rcH) { rcH.style.display = rcN ? 'block' : 'none'; rcH.innerHTML = rcN ? '<div class="inv-pull-rcn-hint" onclick="if(window.invBcoSub)invBcoSub(\'recount\')" style="margin:6px 0;padding:8px 10px;border-radius:9px;background:#fef9c3;color:#854d0e;font-weight:700;cursor:pointer">🔢 ' + rcN + ' ✂ RECOUNT spot' + (rcN === 1 ? ' is' : 's are') + ' on the <u>🔢 Scan for Recount</u> tab →</div>' : ''; }
     invPhotoLoadFor(mine);
     var el = g("inv-pulllist-items");
     var prog = g("inv-pull-progress");
@@ -18608,7 +18830,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
 // 🏢 Stock Out Big Company — its own screen (owner 2026-12-03). inventory.html#bigco (the front-page box → bigco.html → here, or the
 // Inventory tab 🏢 Stock Out Big Company): the Inventory tab bar is hidden, the title says Big Company, and each part is a tab.
 (function() {
-  var KEY = 'inv_bco_sub', SUBS = ['pick', 'awd', 'label', 'item', 'box', 'relabel'];
+  var KEY = 'inv_bco_sub', SUBS = ['pick', 'awd', 'label', 'item', 'box', 'relabel', 'recount'];
   var on = function() { return document.body.classList.contains('inv-bco'); };
   window.invBcoSub = function(k) {
     if (SUBS.indexOf(k) < 0) k = 'pick';
@@ -18616,12 +18838,13 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     SUBS.forEach(function(x) { var b = document.getElementById('bco-sub-' + x); if (b) b.className = 'itab' + (x === k ? ' iactive' : ''); });
     try { sessionStorage.setItem(KEY, k); } catch (e) {}
     if (k === 'awd') { var c = document.getElementById('inv-awdship-card'); if (c && !c.open) c.open = true; } // opens → loads (its own ontoggle)
-    var f = { label: 'inv-amlscan-inp', item: 'inv-bcitem-inp', box: 'inv-bc-inp', pick: 'inv-search-inp', relabel: 'inv-rl-inp' }[k];
+    if (k === 'recount' && typeof window.invRcnLoad === 'function') window.invRcnLoad(); // 🔢 the recount list + who did which label
+    var f = { label: 'inv-amlscan-inp', item: 'inv-bcitem-inp', box: 'inv-bc-inp', pick: 'inv-search-inp', relabel: 'inv-rl-inp', recount: 'inv-rcn-inp' }[k];
     setTimeout(function() { var x = f && document.getElementById(f); if (x && x.offsetParent) try { x.focus(); } catch (e) {} }, 60);
     try { window.scrollTo(0, 0); } catch (e) {}
   };
   // A part hidden for this person in 🧩 Pages & Tabs (its card's check mark under Inventory → Big Company) → its tab is hidden too
-  var CARD = { awd: 'inv-awdship-card', label: 'inv-amlscan-card', item: 'inv-bcitem-card', box: 'inv-boxcheck-card', relabel: 'inv-relabel-card' };
+  var CARD = { awd: 'inv-awdship-card', label: 'inv-amlscan-card', item: 'inv-bcitem-card', box: 'inv-boxcheck-card', relabel: 'inv-relabel-card', recount: 'inv-recount-card' };
   window.invBcoAccess = function() {
     var st = document.getElementById('xf-access-parts'), css = st ? st.textContent : '';
     Object.keys(CARD).forEach(function(k) { var b = document.getElementById('bco-sub-' + k); if (!b) return;
@@ -18663,6 +18886,6 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
   }
 })();
 </script>
-<script src="xf-access.js?v=20261203c"></script>
+<script src="xf-access.js?v=20261204a"></script>
 </body>
 </html>

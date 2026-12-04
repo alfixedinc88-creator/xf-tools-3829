@@ -74,6 +74,11 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
 .stat-sub{font-size:12px;color:var(--gray-500);margin-top:4px}
 .stat.blue .stat-val{color:var(--blue)}.stat.green .stat-val{color:var(--green)}.stat.orange .stat-val{color:var(--orange)}.stat.red .stat-val{color:var(--red)}
 .tw{overflow-x:auto}
+/* 📊 Inventory (owner 2026-12-04): "see all the columns, don't have to scroll" — tighter cells, headers wrap */
+#inv-tbl th{white-space:normal;padding:7px 4px;font-size:10px;letter-spacing:0;line-height:1.25;vertical-align:bottom}
+#inv-tbl td{padding:7px 4px;font-size:12px}
+#inv-tbl td.r{white-space:nowrap}
+#inv-tbl .inv-amzbc,#inv-tbl td.sku{white-space:nowrap}
 /* 📌 Owner (2026-11-30, AWD Planner → Recommendations): "the + Add to the Shipment Builder — I don't see it any more" (it was in the last column,
    off the right edge of the screen) "and when I scroll down I want the SKU / Product row to stay at the top too, so I can see what number is for
    what". The list scrolls in its own box: the header row stays on top, the Action column (+Add / Remove) stays on the right edge. */
@@ -953,13 +958,14 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
 
     <div class="page" id="page-inventory">
       <div class="fbar">
-        <div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="inv-q" placeholder="Search SKU, ASIN, product…" oninput="renderInv()"></div>
-        <select class="fsel" id="inv-f" onchange="renderInv()"><option value="all">All SKUs</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option><option value="good">🟢 Good (&gt;120d)</option><option value="awaiting">⏳ Awaiting WH Stock</option></select>
+        <div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="inv-q" placeholder="Search SKU, ASIN, FNSKU, product…" oninput="renderInv()"></div>
+        <select class="fsel" id="inv-f" onchange="renderInv()"><option value="all">All SKUs</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option><option value="good">🟢 Good (&gt;120d)</option><option value="awaiting">⏳ Awaiting WH Stock</option><option value="amzbc">🏷 Amazon barcode ✅</option><option value="amzq">🏷 Amazon barcode not saved yet (?)</option></select>
         <span style="font-size:12px;color:var(--gray-500)" id="inv-count"></span>
         <div class="mla" style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm" onclick="exportInvCSV()">Export CSV</button></div>
       </div>
       <div class="card"><div class="tw"><table id="inv-tbl"><thead><tr>
         <th>SKU</th><th>Product</th><th>ASIN</th>
+        <th class="inv-amzbc-h" title="✅ = the bags carry AMAZON's barcode (FNSKU) · ☐ = our own UPC. Ticking saves it for every screen: box labels, Stock Out, UPC, Reorder → ⬇ Download sheet for vendor (ASIN on the box, FNSKU on the bag)">🏷 Amazon barcode</th>
         <th id="th-days" class="sort r" onclick="sortInv()">Net Days<span class="sa"></span></th>
         <th class="r">FBA Fulfillable</th>
         <th class="r"><span class="tt">FC Processing<span class="tt-ico">?</span><span class="tt-box">From FBA_Reserve: reserved_fc-processing</span></span></th>
@@ -1649,20 +1655,23 @@ function renderInv(){
   if(!S.loaded)return;
   if(typeof awdBrandLoad==='function'&&typeof _awdBrandP!=='undefined'&&!_awdBrandP)awdBrandLoad(); // 🚫 the brand-approval list, once (owner 2026-12-02: on Inventory too)
   const q=ge('inv-q').value.toLowerCase(),f=ge('inv-f').value;
+  const fnOf=r=>{try{const x=AWD_AMZ_MAP&&typeof bldAmzRec==='function'?bldAmzRec(r.sku):null;return x&&x.fnsku?String(x.fnsku).toLowerCase():'';}catch(e){return '';}}; // 🏷 the FNSKU (X0…) finds it too
   let data=[...S.joined].filter(r=>{
-    if(q&&!r.sku.toLowerCase().includes(q)&&!r.asin.toLowerCase().includes(q)&&!r.name.toLowerCase().includes(q))return false;
+    if(q&&!r.sku.toLowerCase().includes(q)&&!r.asin.toLowerCase().includes(q)&&!r.name.toLowerCase().includes(q)&&!fnOf(r).includes(q))return false;
     if(f==='critical'&&(r.netDays>30||r.netDays>=999))return false;
     if(f==='warning'&&(r.netDays<=30||r.netDays>60||r.netDays>=999))return false;
     if(f==='ok'&&(r.netDays<=60||r.netDays>120||r.netDays>=999))return false;
     if(f==='good'&&r.netDays<=120)return false;
     if(f==='awaiting'){if(r.recSend<=0)return false;if(DISC.skus.has(r.sku.toUpperCase()))return false;if(checkWarehouseStock(r.sku).status!=='awaiting')return false;}
+    // 🏷 Owner (2026-12-04): see every listing with Amazon's barcode (or not saved yet) in one list, to check them on Amazon all at once
+    if(f==='amzbc'||f==='amzq'){const v=typeof bldAmzOn==='function'?bldAmzOn(r.sku,{row:r}):null;if(!v)return false;if(f==='amzbc'&&!v.on)return false;if(f==='amzq'&&v.saved)return false;}
     return true;
   });
   data.sort((a,b)=>invDir==='asc'?a.netDays-b.netDays:b.netDays-a.netDays);
   const th=ge('th-days');th.className='sort r '+(invDir==='asc'?'asc':'desc');
   ge('inv-count').textContent=data.length+' SKU'+(data.length!==1?'s':'');
   const tb=ge('inv-tbody');
-  if(!data.length){tb.innerHTML='<tr><td colspan="16"><div class="empty" style="padding:30px"><div class="ico">🔍</div><h3>No matches</h3></div></td></tr>';return;}
+  if(!data.length){tb.innerHTML='<tr><td colspan="17"><div class="empty" style="padding:30px"><div class="ico">🔍</div><h3>No matches</h3></div></td></tr>';return;}
   tb.innerHTML=data.map(r=>{
     const staged=!!S.shipment[r.sku];
     const actionBtn=staged
@@ -1672,8 +1681,9 @@ function renderInv(){
     const brandTag=brandB.indexOf('awd-brand-tag')>=0?brandB:'',brandBtn=brandTag?'':brandB;
     return`<tr>
     <td class="sku">${brandTag}${r.sku}</td>
-    <td style="font-size:12px;color:var(--gray-600);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.name}">${r.name||'—'}</td>
+    <td style="font-size:12px;color:var(--gray-600);max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.name}">${r.name||'—'}</td>
     <td class="asin">${r.asin||'—'}</td>
+    <td class="inv-amzbc">${typeof bldAmzCell==='function'?bldAmzCell(r.sku,{row:r}):''}</td>
     <td class="r">${db(r.netDays)}</td>
     <td class="r">${fn(r.fbaFul)}</td><td class="r">${fn(r.fcProc)}</td><td class="r">${fn(r.fcTrans)}</td>
     <td class="r">${fn(r.awdAvail)}</td><td class="r">${fn(r.awdReserved)}</td><td class="r">${fn(r.awdOutbound)}</td><td class="r">${fn(r.fbaInb||0)}</td>
@@ -2365,7 +2375,7 @@ function bldAsin(sku,item){ const a=item&&item.row&&item.row.asin; if(a) return 
 // Stock Out Big Company, UPC and the Reorder Planner all read it. Not saved yet = what the box labels would do now, in grey with "?".
 let AWD_AMZ_MAP = null, _awdAmzMapBusy = false;
 function bldAmzRec(sku) {
-  if (!AWD_AMZ_MAP) { if (!_awdAmzMapBusy) { _awdAmzMapBusy = true; Promise.all([awdAmzList(), awdAmzBcSet()]).then(([l, bcs]) => { AWD_AMZ_MAP = { list: l || [], bc: bcs }; _awdAmzMapBusy = false; renderBuilder(); }).catch(() => { _awdAmzMapBusy = false; }); } return null; }
+  if (!AWD_AMZ_MAP) { if (!_awdAmzMapBusy) { _awdAmzMapBusy = true; Promise.all([awdAmzList(), awdAmzBcSet()]).then(([l, bcs]) => { AWD_AMZ_MAP = { list: l || [], bc: bcs }; _awdAmzMapBusy = false; renderBuilder(); if (typeof renderInv === 'function' && S.loaded) renderInv(); /* 🏷 Inventory's column too */ }).catch(() => { _awdAmzMapBusy = false; }); } return null; }
   const n = x => String(x || '').toUpperCase().replace(/\s+/g, '').replace(/-+$/, '');
   return AWD_AMZ_MAP.list.find(x => n(x.sku) === n(sku)) || AWD_AMZ_MAP.list.find(x => n(x.part) === n(sku)) || { sku: n(sku) };
 }
@@ -2395,7 +2405,7 @@ async function bldAmzSave(items) {
 async function bldAmzSet(sku, on) {
   const item = S.shipment[sku];
   if (await bldAmzSave([{ sku, asin: bldAsin(sku, item), amazon: !!on }])) awd_planner_toast('🏷 ' + sku + ': ' + (on ? 'Amazon\'s barcode' : 'our UPC') + ' — saved for every screen');
-  renderBuilder();
+  renderBuilder(); if (typeof renderInv === 'function' && S.loaded) renderInv(); // 🏷 the Inventory tab ticks it too (owner 2026-12-04)
 }
 async function bldAmzSaveAll() {
   const rows = Object.entries(S.shipment).map(([sku, item]) => { const v = bldAmzOn(sku, item); return v && !v.saved ? { sku, asin: bldAsin(sku, item), amazon: v.on } : null; }).filter(Boolean);
@@ -2961,6 +2971,8 @@ const AWD_KINDS = { full: { rank: 1, icon: '✅', title: '1️⃣ ✅ FULL CASE 
   label: { rank: 2, icon: '🏷', title: '2️⃣ 🏷 NEED LABELING — rebag / relabel / cover the label', color: '#EA580C' },
   recount: { rank: 3, icon: '✂', title: '3️⃣ ✂ RECOUNT the quantities — the right part #, not one whole case', color: '#CA8A04' },
   none: { rank: 9, icon: '⚠', title: '⚠ Not on our shelves', color: '#DC2626' } };
+// the group's line printed on each label (owner 2026-12-04)
+const AWD_KIND_LINE = { full: '✅ FULL CASE', label: '🏷 NEED LABELING', recount: '✂ RECOUNT', none: '⚠ NOT ON OUR SHELVES' };
 function awdKindArea(m) { if (/not on our shelves/i.test(m.loc || '')) return '⚠ not on our shelves';
   const K = AWD_KINDS[m.kind]; return (K ? K.icon + ' ' : '') + (String(m.loc || '?').split('=')[0] || '?'); }
 function awdKindOfArea(a) { a = String(a || ''); if (a === 'PREVIOUS PACKED') return 'prev'; return Object.keys(AWD_KINDS).find(k => a.indexOf(AWD_KINDS[k].icon + ' ') === 0) || ''; }
@@ -3321,7 +3333,10 @@ async function awdLabelsDo(file) {
       const head = m.prevKey ? '✅ PREVIOUS PACKED · Box ' + m.seq + ' (on the pallet)' : 'Box ' + m.seq + ' · ' + (m.loc || '') + (need ? ' · ' + need : '');
       // 🏷 the outside box UPC, written (not one more barcode — scanning the box's own barcode in 🔍 Box check matches too)
       const ou = boxUpc[partOf(m.sku)], outUpc = 'Outside box UPC: ' + (ou || '— not on file');
-      return { tpl, outUpc, lines: [head, m.amzLbl && !m.prevKey ? '🅰 AMAZON BARCODE (FNSKU) ON EVERY BAG — not a full case' : '', tpl.label || pi.name || m.sku, pi.qty].concat(m.plan ? awdPlanLines(m.plan) : []).filter(Boolean) }; };
+      // 🗂 Owner (2026-12-04, photo of the printed labels on the table): "put Full Case / Need Labeling / Recount / not on our shelves in the label,
+      // so when they come over they know which one is which and where to grab" — the label's group, at the end of the Box line.
+      const grpL = m.prevKey || typeof AWD_KIND_LINE === 'undefined' ? '' : (AWD_KIND_LINE[/not on our shelves/i.test(m.loc || '') ? 'none' : m.kind] || '');
+      return { tpl, outUpc, lines: [head + (grpL && !/not on our shelves/i.test(head) ? ' · ' + grpL : ''), m.amzLbl && !m.prevKey ? '🅰 AMAZON BARCODE (FNSKU) ON EVERY BAG — not a full case' : '', tpl.label || pi.name || m.sku, pi.qty].concat(m.plan ? awdPlanLines(m.plan) : []).filter(Boolean) }; };
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p), vp1 = page.getViewport({ scale: 1 }), scale = 2.5, vp = page.getViewport({ scale });
       const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
@@ -7966,6 +7981,6 @@ window.saveNewTemplate = async function() {
 </script>
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261203c"></script>
+<script src="xf-access.js?v=20261204a"></script>
 </body>
 </html>

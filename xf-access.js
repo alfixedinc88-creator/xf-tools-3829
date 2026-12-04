@@ -61,6 +61,7 @@ document.addEventListener('input', function (e) {
         { key: 'toprecs', label: '📋 Top Recommendations', sel: '#dash-body .card:has(#rec-top-tbody)' } ] },
       { key: 'inventory', label: 'Inventory', sel: '#tab-inventory', parts: [
         { key: 'export', label: 'Export CSV', sel: '#page-inventory button[onclick="exportInvCSV()"]' },
+        { key: 'amzbc', label: '🏷 Amazon barcode ✅ / ☐ per listing (saved for every screen, the vendor sheet too)', sel: '#page-inventory .inv-amzbc, #page-inventory .inv-amzbc-h' },
         { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '#page-inventory .awd-brand-btn' } ] },
       { key: 'recommendations', label: 'Recommendations', sel: '#tab-recommendations', parts: [
         { key: 'addall', label: 'Add All Visible', sel: '#page-recommendations button[onclick="addAllVisible()"]' } ] },
@@ -131,6 +132,8 @@ document.addEventListener('input', function (e) {
         { key: 'notenough', label: '…⚠ Not enough here (Pull List: how many ARE here → the rest from the closest spot)', sel: '.inv-short-btn' },
         { key: 'bcitem', label: '🔎 Look up an item — what we have, labels, who grabbed it', sel: '#inv-bcitem-card' },
         { key: 'relabel', label: '♻ Scan for relabeling (Amazon label + the box → 💾 Save to print on the UPC Barcodes PC)', sel: '#inv-relabel-card' },
+        { key: 'recount', label: '🔢 Scan for Recount (✂ recount spots: label → outside box → bag → count → seal → pallet, one person per label)', sel: '#inv-recount-card' },
+        { key: 'rcnhint', label: '…🔢 "N recount spots are on Scan for Recount" note on the Pull List', sel: '#inv-pull-rcn-hint' },
         { key: 'bcohist', label: '📜 Big Company history (bottom of the page) — who, when, where, ⏱ how long each grab / shipment took, spot before → after vs SKU Mgr (Admin only)', sel: '#inv-bcohist-card' },
         { key: 'boxcheck', label: '🔍 Box check (scan the box label, then the product)', sel: '#inv-boxcheck-card' },
         { key: 'boxpallets', label: '…📦 Boxes on each PALLET (tally) + 🖨 PALLET labels', sel: '#inv-bc-pallets, #inv-bc-plabels' },
@@ -397,7 +400,9 @@ document.addEventListener('input', function (e) {
       { key: 'listings', label: '🔗 Listings → our SKU', sel: '#ro-tab-listings', parts: [
         { key: 'csv', label: '⬇ CSV', sel: '#ro-panel-listings button[onclick="rlsCsv()"]' },
         { key: 'sameasin', label: '⚡ Same ASIN as FBA', sel: '#rls-asin' },
-        { key: 'save', label: '💾 Save all', sel: '#rls-save' } ] }] },
+        { key: 'save', label: '💾 Save all', sel: '#rls-save' },
+        { key: 'nvmany', label: '☑ NO vendor list: tick all → 🔗 Map the ticked together', sel: '#rvo-nv-mapsel, #rvo-nv-all, .rvo-nv-ck' },
+        { key: 'usetop', label: '✔ Use the top 💡 suggestion for all', sel: '.rls-only button[onclick="rlsUseTop()"]' } ] }] },
     { key: 'sales', file: 'sales.html', name: '📊 Sales Dashboard', needs: 'Mgmt', card: card('sales.html'), tabs: [
       { key: 'overview', label: 'Overview', sel: '#db-tab-overview', parts: [
         { key: 'fresh', label: 'Data freshness', sel: '#db-fresh' },

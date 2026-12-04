@@ -10041,7 +10041,7 @@ console.log('\n🔢 AWD box labels: box N-k numbering, the barcode from the labe
   const big = fonts.filter(([t]) => /^Box 3-2/.test(t)).map(x => x[1])[0] || 0, H = 432 * 2.5;
   // Owner (2026-10-25): the lines are now Box N-k · its spot · the label line (name) · bags × pcs (+ the grab plan on the 1st label).
   check('…one label: big lines under Amazon\'s label (box + its spot · the label line · bags × pcs), the barcode on its side on the right; text at least 3.5% of the label height (was ~2%)',
-    big >= H * 0.035 && texts.includes('Box 3-2 · C1=1-1-1') && texts.includes('10=TEE 1/2') && texts.includes('10 bags × 10 pcs = 100 pcs'), { big, min: H * 0.035, t: texts.slice(0, 10) });
+    big >= H * 0.035 && texts.includes('Box 3-2 · C1=1-1-1 · ✂ RECOUNT') && texts.includes('10=TEE 1/2') && texts.includes('10 bags × 10 pcs = 100 pcs'), { big, min: H * 0.035, t: texts.slice(0, 10) });
 }
 
 // Owner (2026-10-24): "I tried to see the template of 23-2-1=10XA but it was wrong — it said 1=3/4XB, but that listing is 10=3/4XB.
@@ -10322,10 +10322,10 @@ console.log('\n🗺 AWD box labels: the grab plan on the 1st label, each box its
     () => '', () => Promise.reject(new Error('offline')), '', cb => cb(), (c, code) => { codes.push(code); c.width = 300; c.height = 100; }, () => {}, PHOTO);
   await run({ type: 'application/pdf', name: 'labels.pdf', arrayBuffer: async () => new ArrayBuffer(8) });
   const heads = texts.filter(t => /^Box \d+-\d+ · /.test(t));
-  check('8-8-8=10- (4 boxes × 100 pcs = 400 pcs, cases of 300 pcs): the 1st label says GRAB 2 cases (400 pcs): C1=1-1-1 ×1 split into 3 boxes · C2=5-1-1 ×1 open, take 100 pcs (1 box), rest stays; boxes 1–3 say C1=1-1-1, box 4 C2=5-1-1; 9-9-9 (20 pcs = a case) FULL CASE',
+  check('8-8-8=10- (4 boxes × 100 pcs = 400 pcs, cases of 300 pcs) [each Box line ends with its group: ✂ RECOUNT / ✅ FULL CASE — owner 2026-12-04]: the 1st label says GRAB 2 cases (400 pcs): C1=1-1-1 ×1 split into 3 boxes · C2=5-1-1 ×1 open, take 100 pcs (1 box), rest stays; boxes 1–3 say C1=1-1-1, box 4 C2=5-1-1; 9-9-9 (20 pcs = a case) FULL CASE',
     // a long plan is drawn on 2+ lines (owner 2026-10-25: "way too small, no one can read it") — read back in the order drawn, same words
     texts.join(' ').includes('GRAB 2 cases (enough for our 4 boxes): C1=1-1-1: grab 1 case · C2=5-1-1: grab 1 case — take 100 pcs, rest stays') && texts.includes('GRAB 1 case (enough for our 1 box):') && texts.includes('BSMT=1-1-1: grab 1 case') // wording: owner 2026-10-25; the spots on the next line: owner 2026-11-18
-      && heads.slice(0, 4).join('|') === 'Box 4-1 · C1=1-1-1|Box 4-2 · C1=1-1-1|Box 4-3 · C1=1-1-1|Box 4-4 · C2=5-1-1' && texts.filter(t => /^GRAB /.test(t)).length === 2, { heads, grab: texts.filter(t => /^GRAB/.test(t)) });
+      && heads.slice(0, 4).join('|') === 'Box 4-1 · C1=1-1-1 · ✂ RECOUNT|Box 4-2 · C1=1-1-1 · ✂ RECOUNT|Box 4-3 · C1=1-1-1 · ✂ RECOUNT|Box 4-4 · C2=5-1-1 · ✂ RECOUNT' && heads[4] === 'Box 1-1 · BSMT=1-1-1 · ✅ FULL CASE' && texts.filter(t => /^GRAB /.test(t)).length === 2, { heads, grab: texts.filter(t => /^GRAB/.test(t)) });
   // 📐 Owner (2026-11-18): "move that C2=2-1-7: grab 1 case C2=2-1-11 grab 1 case to second line — the words become too small in the same row"
   check('…"GRAB 2 cases (enough for our 4 boxes):" is a line of its own and the spots start on the next line (C1=1-1-1: grab 1 case · C2=5-1-1 …), 2 spots a line',
     texts.includes('GRAB 2 cases (enough for our 4 boxes):') && texts.some(t => /^C1=1-1-1: grab 1 case · C2=5-1-1: grab 1 case/.test(t)) && !texts.some(t => /^GRAB .*\): C/.test(t)), texts.filter(t => /GRAB|grab/.test(t)));
@@ -16503,15 +16503,365 @@ console.log('\n♻ Stock Out Big Company → ♻ Scan for relabeling → 💾 Sa
   await U.upcRlLoad();
   const l0 = uel('upc-rl-list').innerHTML, c0 = uel('upc-rl-count').textContent;
   U.upcRlPrint(7, null); for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0));
-  check('UPC Barcodes PC (📦 Big Company Shipment): "♻ Relabel to print — 1 waiting": 30-3-4=5XX · Box 2-1 · box scanned 30-3-4=5X · TS, 3 labels, 🖨 Print / ✕; 🖨 → 3 Amazon labels (✅ Amazon label → FNSKU X00RELABEL1) in one print, marked printed, kept in the AWD record',
+  check('UPC Barcodes PC (📦 Big Company Shipment): "♻ Relabel to print — 1 waiting": 30-3-4=5XX · Box 2-1 · box scanned 30-3-4=5X · TS, 3 labels, 🖨 Print / ✕; 🖨 → 3 + 1 outside = 4 Amazon labels (✅ Amazon label → FNSKU X00RELABEL1) in one print, marked printed, kept in the AWD record',
     /30-3-4=5XX/.test(l0) && /Box 2-1/.test(l0) && /box scanned 30-3-4=5X/.test(l0) && /3 labels/.test(l0) && /upcRlPrint\(7, this\)/.test(l0) && c0 === '— 1 waiting' && uel('upc-rl-count').textContent === ''
-      && printedL.length === 1 && printedL[0].join() === 'AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1'
+      && printedL.length === 1 && printedL[0].join() === 'AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1' /* 3 bags + 1 for the outside (owner 2026-12-04) */
       && posts.some(p => /\/awd\/relabel$/.test(p[0]) && p[1].id === 7 && p[1].action === 'printed') && posts.some(p => /\/awd\/activity$/.test(p[0]) && /♻ relabel/.test(p[1].detail.what)), { l0: l0.slice(0, 300), printedL, posts });
   check('…the ♻ Scan for relabeling tab on the Big Company screen; the card on the UPC page loads when 📦 Big Company Shipment opens (and every 30 s); both have 🧩 check marks; /awd/relabel is an outbox path (offline: sent once)',
     /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Scan for relabeling/.test(inv) && /body\.inv-bco\[data-bco="relabel"\] #inv-relabel-card \{ display:block !important; \}/.test(inv)
       && /if \(t === 'awd' && typeof upcRlLoad === 'function'\) upcRlLoad\(\);/.test(uh) && /key: 'relabel'[^\n]*sel: '#upc-rl-card'/.test(xa) && /key: 'relabel'[^\n]*sel: '#inv-relabel-card'/.test(xa)
       && /'\/inventory\/stockin-list\/put', '\/awd\/relabel'\]\)/.test(wk), null);
   sq.exec('DELETE FROM awd_relabel');
+}
+
+// Owner (2026-12-04): "AWD Planner → Inventory: search the FBA ASIN and a check box to use Amazon Barcode, so one day I go to our Amazon FBA listings
+// and fix all at the same time; and whatever we save to Amazon barcode, Reorder → Download sheet for Vendor uses the Amazon barcode too".
+console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing → every screen + Reorder\'s vendor sheet');
+{
+  const now = new Date().toISOString();
+  sq.prepare("INSERT OR REPLACE INTO amazon_fba_inventory (sku, fnsku, asin, product_name, afn_listing_exists, updated_at) VALUES (?,?,?,?,?,?)").run('731-1-1=10X', 'X00AWDINV1', 'B0AWDINV01', 'elbow 10 pack', 'Yes', now);
+  sq.prepare("INSERT OR REPLACE INTO amazon_fba_inventory (sku, fnsku, asin, product_name, afn_listing_exists, updated_at) VALUES (?,?,?,?,?,?)").run('731-2-2=5', 'B0AWDINV02', 'B0AWDINV02', 'tee 5 pack', 'Yes', now);
+  const before = await get('/inventory/amazon-barcode'), b2 = (before.list || []).find(x => x.sku === '731-2-2=5');
+  const sv = await post('/inventory/amazon-barcode/choice', { items: [{ sku: '731-2-2=5', asin: 'B0AWDINV02', amazon: true }, { sku: '731-1-1=10X', asin: 'B0AWDINV01', amazon: true }] });
+  const after = await get('/inventory/amazon-barcode'), a2 = (after.list || []).find(x => x.sku === '731-2-2=5'), a1 = (after.list || []).find(x => x.sku === '731-1-1=10X');
+  check('ticked ✅ on 731-2-2=5 (Amazon still has our UPC: FNSKU = ASIN) and 731-1-1=10X → saved (who / when), the list every screen reads says Amazon barcode',
+    b2 && b2.barcode === 'maker' && sv.ok && a2 && a2.barcode === 'amazon' && a2.choice && a2.choice.src === 'saved' && a2.choice.by === 'TS' && a1 && a1.barcode === 'amazon', { b2, a2 });
+  // Reorder → ⬇ Download sheet for vendor: build its Amazon list the same way the page does
+  const { readFileSync: rfAB } = await import('node:fs');
+  const rh = rfAB(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), ah = rfAB(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rfAB(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const a = rh.indexOf("    (ad.list || []).forEach(function (x) { if (x.barcode !== 'amazon' || !x.part"), z = rh.indexOf('  } catch (e) { amzErr', a);
+  const amzBc = new Function('ad', 'var amzBc = {};\n' + rh.slice(a, z) + '\nreturn amzBc;')(after);
+  const amzOf = r => { const L = amzBc[String(r.sku || '').toUpperCase()]; return L && L.length === 1 && L[0].asin && L[0].fnsku ? L[0] : null; };
+  const r1 = amzOf({ sku: '731-1-1=10X' }), r2 = amzOf({ sku: '731-2-2=5' });
+  check('…vendor sheet: 731-1-1=10X (✅ ticked) → box = ASIN B0AWDINV01, bag = FNSKU X00AWDINV1; 731-2-2=5 (✅ ticked, Amazon has no X0… yet) → on the Amazon list, "ASK US FIRST", never the B0… ASIN printed as the bag barcode',
+    r1 && r1.asin === 'B0AWDINV01' && r1.fnsku === 'X00AWDINV1' && !r2 && amzBc['731-2-2=5'] && amzBc['731-2-2=5'][0].fnsku === ''
+      && /'Amazon barcode number not ready yet'/.test(rh) && /no Amazon FNSKU \(X0…\) yet/.test(rh), { amzBc });
+  check('…AWD Planner → Inventory: a 🏷 Amazon barcode column right after ASIN (owner 2026-12-04: "move it next to the ASIN"; every column fits, no scrolling) (the same ✅ / ☐ box as the Shipment Builder, saved for every screen), filters "🏷 Amazon barcode ✅" / "not saved yet (?)", search by SKU / ASIN / FNSKU; a 🧩 check mark',
+    /<th>ASIN<\/th>\s*<th class="inv-amzbc-h"[^>]*>🏷 Amazon barcode<\/th>/.test(ah) && /<td class="asin">\$\{r\.asin\|\|'—'\}<\/td>\s*<td class="inv-amzbc">\$\{typeof bldAmzCell==='function'\?bldAmzCell\(r\.sku,\{row:r\}\):''\}<\/td>/.test(ah)
+      && /<option value="amzbc">🏷 Amazon barcode ✅<\/option><option value="amzq">/.test(ah) && /if\(f==='amzbc'&&!v\.on\)return false;if\(f==='amzq'&&v\.saved\)return false;/.test(ah)
+      && /!fnOf\(r\)\.includes\(q\)/.test(ah) && /placeholder="Search SKU, ASIN, FNSKU, product…"/.test(ah) && /renderBuilder\(\); if \(typeof renderInv === 'function' && S\.loaded\) renderInv\(\);/.test(ah)
+      && /key: 'amzbc'[^\n]*sel: '#page-inventory \.inv-amzbc, #page-inventory \.inv-amzbc-h'/.test(xa) && /#inv-tbl th\{white-space:normal;/.test(ah), null);
+  sq.exec("DELETE FROM amazon_fba_inventory WHERE sku IN ('731-1-1=10X','731-2-2=5'); DELETE FROM amazon_barcode_choice WHERE sku = '731-2-2=5'");
+}
+
+// 🏷 Owner (2026-12-04): "change it to using Amazon barcode only when we click the check box in the 'shipment builder' to the
+// 'amazon label', rest just keep it as our regular UPC code" — the vendor sheet no longer guesses from Amazon's X0… FNSKU.
+{
+  console.log('\n🏷 Reorder vendor sheet: Amazon barcode only for a listing ticked ✅ Amazon in the Shipment Builder');
+  const fsm = await import('node:fs'), rh = fsm.readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  await get('/inventory/amazon-barcode');
+  sq.prepare("INSERT INTO fba_catalog (sku, asin, fnsku, product_name) VALUES ('976-1-1=10', 'B0UNTICK01', 'X00UNTICK1', 'not ticked'), ('976-2-2=10', 'B0TICKED01', 'X00TICKED1', 'ticked'), ('976-3-3=5', 'B0OFFTICK1', 'X00OFFTIC1', 'ticked our UPC')").run();
+  await post('/inventory/amazon-barcode/choice', { items: [{ sku: '976-2-2=10', asin: 'B0TICKED01', amazon: true }, { sku: '976-3-3=5', asin: 'B0OFFTICK1', amazon: false }] });
+  const a = rh.indexOf("var amzBc = {}, amzErr = '';"), z = rh.indexOf('var amzAsk = rows.filter', a);
+  const run = new Function('W', 'wFetch', 'confirm', 'return (async function () { ' + rh.slice(a, z) + ' return { amzBc, amzOf, amzErr }; })();');
+  const out = await run('https://w', async u => ({ json: async () => get(u.replace('https://w', '')) }), () => true);
+  const k = Object.keys(out.amzBc).filter(x => /^976-/.test(x)).sort(), t = out.amzOf({ sku: '976-2-2=10' }) || {};
+  check('…X0… FNSKU but not ticked (976-1-1=10) → our UPC; ticked ✅ Amazon (976-2-2=10) → ASIN B0TICKED01 on the box, FNSKU X00TICKED1 on the bag; ticked ☐ Our UPC (976-3-3=5) → our UPC; no "ASK US FIRST" popup for the unticked ones',
+    !out.amzErr && k.join() === '976-2-2=10' && t.asin === 'B0TICKED01' && t.fnsku === 'X00TICKED1' && !out.amzOf({ sku: '976-1-1=10' }) && !out.amzOf({ sku: '976-3-3=5' }), { k, t, err: out.amzErr });
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '976-%'; DELETE FROM amazon_barcode_choice WHERE sku LIKE '976-%'");
+}
+
+// ☑ Owner (2026-12-04): "I want I can select all to 'map to our part #' that way I can fix it all at same time"
+{
+  console.log('\n☑ NO vendor list: tick all → 🔗 Map the ticked together → Listings → our SKU shows only those, ✔ top 💡 for all');
+  const { readFileSync } = await import('node:fs');
+  const rh = readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('var _rvoNvRes = null'), rh.indexOf('async function rvoCsv() {'));
+  const fn = n => { const a = rh.indexOf('function ' + n + '('); return rh.slice(a, rh.indexOf('\n}\n', a) + 3); };
+  const els = {}, el = id => els[id] || (els[id] = { innerHTML: '', textContent: '', value: '', style: {}, checked: false, disabled: false }), toasts = [], tabs = [];
+  els['rls-status'] = { value: 'todo' }; els['rls-plat'] = { value: '' }; els['rls-sold'] = { checked: false }; els['rls-q'] = { value: 'old search' }; els['rls-sort'] = { value: '30' };
+  const RLS = { loaded: true, pend: {}, groups: [
+    { sku: 'B9-3CJS-ZNTL', status: 'weird', listings: [], soldTotal: 3, sold30: 3, suggestions: [{ part: '43-5-1=10' }] },
+    { sku: 'G6-UBFN-V5Y6', status: 'weird', listings: [], soldTotal: 5, sold30: 5, suggestions: [{ part: '30-3-4=5' }] },
+    { sku: 'IL-S656-S5NL', status: 'weird', listings: [], soldTotal: 9, sold30: 9, suggestions: [] },
+    { sku: 'ZZ-NOT-TICKED', status: 'weird', listings: [], soldTotal: 50, sold30: 50, suggestions: [{ part: '1-1-1=1' }] }] };
+  let renders = 0;
+  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast',
+    src + fn('rlsVisible') + fn('rlsSortFn') + fn('rlsUseTop') + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvAll, rvoNvTick, rvoNvMapSel, rvoNvMap, rlsVisible, rlsUseTop };')(
+    { getElementById: el }, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => { renders++; }, m => toasts.push(m));
+  const noV = ['B9-3CJS-ZNTL', 'G6-UBFN-V5Y6', 'IL-S656-S5NL', 'QB-X0PG-DTKX'].map(s => ({ sku: s, orderUnits: 3 }));
+  const p1 = W.rvoNoVendorAsk(noV, 'JQ'), h = el('rvo-ck-body').innerHTML;
+  const off0 = el('rvo-nv-mapsel').disabled;
+  W.rvoNvAll(true); const lab4 = el('rvo-nv-mapsel').textContent, ck = [0, 1, 2, 3].every(i => el('rvo-nv-ck-' + i).checked);
+  W.rvoNvTick(3, false); el('rvo-nv-ck-3').checked = false; const lab3 = el('rvo-nv-mapsel').textContent, all3 = el('rvo-nv-all').checked;
+  W.rvoNvTick(3, true); W.rvoNvMapSel(); const r1 = await p1;
+  const vis = W.rlsVisible().map(g => g.sku).sort().join();
+  W.rlsUseTop();
+  check('☑ All in the header + a box on every row; "🔗 Map the ticked together (N)" counts them (off at 0); → the window closes (no download), Listings → our SKU (All, search cleared) shows ONLY the ticked part #s (not ZZ-NOT-TICKED)',
+    (h.match(/class="rvo-nv-ck"/g) || []).length === 4 && /id="rvo-nv-all" onchange="rvoNvAll\(this\.checked\)"/.test(h) && /🔗 Map the ticked together \(0\)/.test(h) && (h.match(/class="rvo-nv-map"/g) || []).length === 4
+      && lab4 === '🔗 Map the ticked together (4)' && ck && lab3 === '🔗 Map the ticked together (3)' && all3 === false && r1 === false
+      && tabs.join() === 'listings' && el('rls-q').value === '' && el('rls-status').value === 'all' && RLS.only.length === 4 && vis === 'B9-3CJS-ZNTL,G6-UBFN-V5Y6,IL-S656-S5NL', { lab4, lab3, vis, only: RLS.only });
+  check('…✔ Use the top 💡 suggestion for all fills only the ticked rows that have one (nothing saved until 💾 Save all); a single 🔗 Map clears the "only" list',
+    RLS.pend['B9-3CJS-ZNTL'] === '43-5-1=10' && RLS.pend['G6-UBFN-V5Y6'] === '30-3-4=5' && !('IL-S656-S5NL' in RLS.pend) && !('ZZ-NOT-TICKED' in RLS.pend) && /✔ 2 filled in/.test(toasts[toasts.length - 1])
+      && (W.rvoNoVendorAsk(noV, 'JQ'), W.rvoNvMap('B9-3CJS-ZNTL'), RLS.only === null), { pend: RLS.pend, toasts });
+  check('…the banner on Listings → our SKU: "Only the N part # ticked", ✔ Use the top 💡 suggestion for all, ✕ Show every listing, and the ticked part #s not found in the listings in orange',
+    /Only the <b>' \+ RLS\.only\.length \+ '<\/b> part # ticked in the NO vendor list/.test(rh) && /onclick="rlsUseTop\(\)">✔ Use the top 💡 suggestion for all/.test(rh) && /onclick="RLS\.only=null;rlsRender\(\)">✕ Show every listing/.test(rh) && /⚠ Not found in the listings \('/.test(rh), null);
+}
+
+// 🧭 Owner (2026-12-04, order XF1651): "it was same items, why it say wrong item?" — the order needs 202-4-13=1 ×10 (not its own SKU Mgr row),
+// Veeqo's bin was the shelf spot "C1=1-3-11"; the picker scanned a 202-4-13=10XX bag (840428935832) → "❌ WRONG ITEM", "→ shelf C1".
+{
+  console.log('\n🧭 Picking by scan: an order SKU with a shelf spot as its Veeqo bin → its family is the part #, not the shelf');
+  const { readFileSync } = await import('node:fs');
+  const ph = readFileSync(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  await get('/ship/package?pick=1&tracking=NONE0');
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('975-4-13','hose adapter','975-4-13=10XX','C1=1-3-11',3,100)").run();
+  sq.prepare("INSERT INTO upc (sku, base_sku, inside_upc, outside_upc) VALUES ('975-4-13=10XX','975-4-13','840428975832','')").run();
+  sq.prepare('INSERT INTO ship_manifest_log (date, tracking, line_items) VALUES (?,?,?)').run(nyToday, '9300120787713703975689', JSON.stringify([{ s: '975-4-13=1', q: 10, b: 'C1=1-3-11' }]));
+  sq.prepare('INSERT INTO ship_manifest_log (date, tracking, line_items) VALUES (?,?,?)').run(nyToday, '9300120787713703975690', JSON.stringify([{ s: '1=TEE 1/2', q: 1, b: '975-2-3' }]));
+  const d = await get('/ship/package?pick=1&tracking=9300120787713703975689'), it = (d.items || [])[0] || {};
+  const d2 = await get('/ship/package?pick=1&tracking=9300120787713703975690'), it2 = (d2.items || [])[0] || {};
+  check('server: 975-4-13=1 with bin "C1=1-3-11" → family 975-4-13 (not "C1"), its shelf spot and the =10XX bag\'s barcode come with it; a part # bin (975-2-3 for "1=TEE 1/2") is still the family',
+    it.parent === '975-4-13' && (it.pickSpots || []).some(s => s.location === 'C1=1-3-11') && (it.codes || {})['840428975832'] === '975-4-13=10XX' && it2.parent === '975-2-3', { it, p2: it2.parent });
+  // the phone: the order's line → scan the =10XX bag → ✅ 10 of 10 pcs (was ❌ WRONG ITEM)
+  const a = ph.indexOf('function psPksPack('), z = ph.indexOf('var PS_PKS_AREAS');
+  const b0 = ph.indexOf('function psPksLines('), b1 = ph.indexOf('// one scan at the shelf');
+  const c0 = ph.indexOf('function psPksItem('), c1 = ph.indexOf('\n}\n', c0) + 3;
+  const msgs = []; let after = 0;
+  const env = new Function('window', '_psSkuMultiplier', 'psPksMsg', 'psPksBuzz', 'psPksSay', 'psPksRender', 'psPksAfter', '_psAlEsc', 'fetch', 'PS_WORKER', 'psCredToken', 'psPksSkuPop',
+    ph.slice(a, z) + ph.slice(b0, b1) + ph.slice(c0, c1) + '; var PKS = null; return { set: function (x) { PKS = x; }, psPksLines: psPksLines, psPksItem: psPksItem };')(
+    {}, () => 1, (m, k) => msgs.push([m, k]), () => {}, () => {}, () => {}, () => { after++; }, x => String(x), () => Promise.reject(new Error('no net')), 'https://w', 't', () => {});
+  const me = { lines: env.psPksLines(d.items), wrong: [] }; env.set(me);
+  env.psPksItem('840428975832'); await new Promise(r => setTimeout(r, 5));
+  const last = (msgs[msgs.length - 1] || [''])[0];
+  check('phone: the order needs 975-4-13=1 ×10 = 10 pcs; the 975-4-13=10XX bag scanned → ✅ 10 of 10 pcs (no ❌ WRONG ITEM)',
+    me.lines[0].need === 10 && me.lines[0].got === 10 && /✅ 975-4-13=1 — 10 of 10 pcs/.test(last) && !me.wrong.length && after === 1, { msgs, line: me.lines[0] });
+  sq.exec("DELETE FROM master_list WHERE base_sku = '975-4-13'; DELETE FROM upc WHERE base_sku = '975-4-13'; DELETE FROM ship_manifest_log WHERE tracking LIKE '93001207877137039756%'");
+}
+
+// 🖨 Owner (2026-12-04, ♻ Scan for relabeling → 25 labels): "it was stick it together, not print it in 25 labels"
+{
+  console.log('\n🖨 UPC page: several labels (♻ Relabel, 📦 AWD bag labels) print one per 2×1 page, not squeezed onto one');
+  const { readFileSync } = await import('node:fs');
+  const uh = readFileSync(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8');
+  const a = uh.indexOf('function upcPrintLabels('), src = uh.slice(a, uh.indexOf('\n}\n', a) + 3);
+  const made = [], byId = {}, timers = [];
+  const mk = tag => { const e = { tagName: tag, style: {}, id: '', className: '', innerHTML: '', textContent: '', parentNode: null }; e.parentNode = { removeChild: () => { delete byId[e.id]; } }; return e; };
+  const doc = { getElementById: id => byId[id] || null, createElement: t => { const e = mk(t); made.push(e); return e; },
+    head: { appendChild: e => { byId[e.id] = e; } }, body: { appendChild: e => { byId[e.id] = e; } } };
+  let printed = 0;
+  new Function('document', 'window', 'setTimeout', src + '; upcPrintLabels(["<svg>1</svg>", "<svg>2</svg>", "<svg>3</svg>"]);')(doc, { print: () => { printed++; } }, f => timers.push(f));
+  const c = byId['upc-print-container'], pg = byId['upc-print-page'], css = (pg || {}).textContent || '';
+  timers.shift()();
+  check('3 labels → the container flows (class upc-print-multi: block, not fixed / one page), @page 2in × 1in no margins, a page break after each label but the last; printed once',
+    c && c.className === 'upc-print-multi' && c.innerHTML === '<svg>1</svg><svg>2</svg><svg>3</svg>' && /@page \{ size: 2in 1in; margin: 0; \}/.test(css)
+      && /#upc-print-container\.upc-print-multi \{ display: block !important; position: static !important;/.test(css)
+      && /upc-print-multi > svg \{[^}]*height: 1in !important;[^}]*page-break-after: always;/.test(css) && /upc-print-multi > svg:last-child \{ break-after: auto; page-break-after: auto; \}/.test(css) && printed === 1, { css, cls: c && c.className });
+  check('…one-label prints (🖨️ Print Label, 🚫 Do Not Separate) keep their own container as before (no upc-print-multi)',
+    /window\.upcPrintDNS = function\(\) \{[\s\S]{0,900}container\.id  = 'upc-print-container';/.test(uh) && (uh.match(/upc-print-multi/g) || []).length === 5, null);
+}
+
+// ➕🅰 Owner (2026-12-04): "they need 25 labels, print 26, so they can put one outside to scan it later into the pallet … make sure if we
+// check 'Amazon label', when label coming out have to be Amazon barcode labels, not our UPC barcode"
+{
+  console.log('\n♻ Relabel to print: the bags + 1 for the outside; ✅ Amazon label → only Amazon FNSKU labels (never our UPC by mistake)');
+  const { readFileSync } = await import('node:fs');
+  const uh = readFileSync(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8');
+  const ua = uh.indexOf('// ♻ Relabel to print (owner 2026-12-03)'), uz = uh.indexOf('</script>', ua);
+  const box = {};
+  const U = new Function('wFetch', 'document', 'window', 'loadJsBarcode', 'upcPrintLabels', 'upcLabelSvg', 'upcFnskuSvg', 'upcEsc', 'UPC_W', 'setInterval', 'setTimeout', 'alert', 'BOX',
+    'var _upcAwd = null; function upcAwdBox(c) { _upcAwd = BOX[c] || null; return Promise.resolve(); }\n' + uh.slice(ua, uz) + '; return { upcRlLabels: upcRlLabels, upcRlRender: upcRlRender, UPC_RL: UPC_RL };')(
+    () => Promise.resolve({ json: () => ({ ok: true }) }), { getElementById: () => null }, {}, cb => cb(), () => {}, u => 'UPC:' + u, f => 'AMZ:' + f, v => String(v), 'https://w', () => {}, () => {}, () => {}, box);
+  const base = { shipment: 'S', seq: '1-1', part: '974-1-1=10', units: 25, upc: '840000000017', name: 'n', amzKnown: true };
+  box.A = Object.assign({}, base, { fnsku: 'X00AMZ0001', amz: true, amzWant: true });
+  box.U = Object.assign({}, base, { fnsku: 'X00AMZ0002', amz: false, amzWant: false });
+  box.N = Object.assign({}, base, { fnsku: '', amz: false, amzWant: true });
+  box.W = Object.assign({}, base, { fnsku: 'X00AMZ0003', amz: true, amzWant: true, amzKnown: false });
+  const job = s => ({ sscc: s, part: '974-1-1=10', seq: '1-1', qty: 25 });
+  const A = await U.upcRlLabels(job('A')), Un = await U.upcRlLabels(job('U')), N = await U.upcRlLabels(job('N')), Wi = await U.upcRlLabels(job('W'));
+  check('25 bags → 26 labels (25 + 1 for the outside of the box); ✅ Amazon label → 26 × Amazon FNSKU X00AMZ0001, no UPC; not ticked → 26 × our UPC',
+    A.n === 26 && A.labels.length === 26 && A.labels.every(x => x === 'AMZ:X00AMZ0001') && Un.n === 26 && Un.labels.every(x => x === 'UPC:840000000017'), { A: A.n, U: Un.n });
+  check('…✅ Amazon label but no Amazon FNSKU found → NOT printed (says why), never our UPC; the Amazon-label choice could not be read → NOT printed',
+    !N.labels && /✅ Amazon label, but no Amazon FNSKU/.test(N.error) && !Wi.labels && /could not check if it uses the 🅰 Amazon label/.test(Wi.error), { N, Wi });
+  check('…the list says "25 labels + 1 outside = 26"; the box look-up keeps what was chosen (amzWant) and whether it was read (amzKnown)',
+    /\+ 1 outside = ' \+ \(\(parseInt\(j\.qty, 10\) \|\| 0\) \+ 1\)/.test(uh) && /_upcAwd\.amzWant = amzOn; _upcAwd\.amzKnown = !!am;/.test(uh), null);
+}
+
+// Owner (2026-12-04, photo: Stock Out Reports → "Nothing free to grab for 30-3-6: 1 case(s) on the shelves, 🔒 1 held for Big Company (locked
+// shipment STAR-…)"): "if it is locked for Big Company, stop it on the Picking and give the option 'still getting it' / 'save it for Big
+// Company' / 'exit', so when they see me they can ask me to figure out what to do".
+console.log('\n🔒 Picking → No Inventory: every case left held for Big Company → stop: 🟢 still get it / 🔒 save it for Big Company / ✕ exit');
+{
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('931-3-6','copper stub out elbow','931-3-6=150','C2=4-1-1',1,150)").run();
+  await post('/awd/lock', { shipment: 'STAR-HELD1', lines: [{ forPart: '931-3-6=150', sku: '931-3-6=150-', boxes: 1, grabs: [{ loc: 'C2=4-1-1', part: '931-3-6=150', n: 1, pcs: 150, used: 150, exact: true, labels: 1 }] }] });
+  const ck = await post('/ship/stock-check', { items: [{ sku: '25=1/2F19 OUT 8', bin: '931-3-6' }] }), h = ck.results && ck.results[0];
+  check('stock check: 931-3-6 has 1 case, held for the locked STAR-HELD1 → heldOnly { total 1, held 1, free 0, ships [STAR-HELD1] } (not "No Stock Found")',
+    h && !h.noStockFound && h.heldOnly && h.heldOnly.total === 1 && h.heldOnly.held === 1 && h.heldOnly.free === 0 && h.heldOnly.ships.join() === 'STAR-HELD1', h);
+  const t = await post('/ship/stockout', { tracking: '9334610990370324730501', orderNum: 'HELD-1', sku: '25=1/2F19 OUT 8', binLocation: '931-3-6', initials: 'MG', quantity: 1, heldChoice: 'take', heldFor: 'STAR-HELD1' });
+  const sv = await post('/ship/stockout', { tracking: '9334610990370324730502', orderNum: 'HELD-2', sku: '25=1/2F19 OUT 8', binLocation: '931-3-6', initials: 'MG', quantity: 1, heldChoice: 'save', heldFor: 'STAR-HELD1' });
+  const so = await get('/inventory/stockouts?status=open'), ns = await get('/ship/nostock?date=all');
+  const soL = Object.values(so).find(v => Array.isArray(v)) || [], nsL = Object.values(ns).find(v => Array.isArray(v)) || [];
+  const a = soL.find(x => x.orderNum === 'HELD-1'), b = nsL.find(x => x.orderNum === 'HELD-2');
+  check('🟢 still get it → Stock Out Reports with "take: STAR-HELD1"; 🔒 save it → 🚫 No Stock Found (order set aside) with "save: STAR-HELD1" (who kept)',
+    t.ok && !t.noStockFound && t.heldChoice === 'take' && sv.ok && sv.noStockFound && sv.heldChoice === 'save' && a && a.heldChoice === 'take: STAR-HELD1' && a.reportedBy === 'MG'
+      && b && b.heldChoice === 'save: STAR-HELD1' && !soL.some(x => x.orderNum === 'HELD-2'), { t, sv, a, b });
+  // Picking: the pop-up (stand-in page)
+  const { readFileSync: rfH } = await import('node:fs');
+  const ph = rfH(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), ih = rfH(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('function _psHeldGate(selected, results, go, exit) {'), ph.indexOf('function _psShowNostockConfirmModal('));
+  const els = {}, toasts = [];
+  const mkEl = () => { const el = { style: {}, innerHTML: '', _btns: [], querySelectorAll() { return (el.innerHTML.match(/data-k="(\w+)"/g) || []).map(m => { const k = m.slice(8, -1); return { getAttribute: () => k, set onclick(f) { el._btns.push([k, f]); } }; }); } }; return el; };
+  const doc = { getElementById: id => els[id] || null, createElement: () => mkEl(), body: { appendChild(n) { els['ps-held-overlay'] = n; } } };
+  const G = new Function('document', '_psAlEsc', '_psToast', '_psSpeakAlert', src + '; return _psHeldGate;')(doc, v => String(v), (m, k) => toasts.push(m), () => {});
+  const sel = () => [{ ctx: { bin: '931-3-6', sku: '25=1/2F19 OUT 8' }, qty: 1 }, { ctx: { bin: '8-8-8', sku: '8-8-8=10' }, qty: 2 }];
+  const res = [{ heldOnly: { total: 1, held: 1, free: 0, ships: ['STAR-HELD1'] } }, { noStockFound: false }];
+  let went = 0, exited = 0; const S1 = sel(); G(S1, res, () => went++, () => exited++);
+  const html = els['ps-held-overlay'].innerHTML, press = k => els['ps-held-overlay']._btns.filter(x => x[0] === k).pop()[1]();
+  check('…Picking stops: "🔒 Held for Big Company — STOP", 931-3-6 × 1 cs, all held for STAR-HELD1; 🟢 Still get it / 🔒 Save it for Big Company / ✕ Exit',
+    /Held for Big Company — STOP/.test(html) && /931-3-6/.test(html) && /STAR-HELD1/.test(html) && /Still get it/.test(html) && /Save it for Big Company/.test(html) && /✕ Exit/.test(html) && went === 0, html.slice(0, 200));
+  press('exit');
+  const S2 = sel(); G(S2, res, () => went++, () => exited++); press('take');
+  const S3 = sel(); G(S3, res, () => went++, () => exited++); press('save');
+  let plain = 0; G(sel(), [{}, {}], () => plain++, () => {});
+  check('…✕ Exit → nothing sent, "put the label aside and ask"; 🟢 → that item reported "take" (STAR-HELD1), the other item as before; 🔒 → "save"; nothing held → no pop-up',
+    exited === 1 && /put the label aside and ask/.test(toasts[0]) && went === 2 && S2[0].heldChoice === 'take' && S2[0].heldFor === 'STAR-HELD1' && !S2[1].heldChoice && S3[0].heldChoice === 'save' && plain === 1, { toasts, S2, S3 });
+  check('…the report sends heldChoice; Inventory\'s report card says "🔒 OK to take Big Company\'s case", and its Pull List may take the held case (Shelving only)',
+    /heldChoice: s\.heldChoice \|\| undefined, heldFor: s\.heldFor \|\| undefined/.test(ph) && /🔒 OK to take Big Company/.test(ih) && /invMaybeAutoPick\(d, \{ id: s\.id, cases: repQty, takeHeld: \/\^take\/\.test\(s\.heldChoice \|\| ''\) \}\);/.test(ih)
+      && /if \(fromReport && fromReport\.takeHeld && !company\)/.test(ih), null);
+  await post('/awd/lock', { unlock: 'STAR-HELD1' });
+  sq.exec("DELETE FROM awd_lock WHERE shipment = 'STAR-HELD1'; DELETE FROM master_list WHERE base_sku = '931-3-6'; DELETE FROM ship_stockout_log WHERE order_num LIKE 'HELD-%'; DELETE FROM ship_nostock_log WHERE order_num LIKE 'HELD-%'");
+}
+
+// Owner (2026-12-04): "Stock Out Big Company → AWD shipments ready: we finished grabbing NEED LABELING, why does it still have 7 labels to grab?"
+// A LOCKED shipment counted a grab only on a spot of the exact same part #; another bag of the same item (🔁 Replace / another bag size to cover
+// the label) never came off, so its spots stayed.
+console.log('\n🔁 AWD shipments ready (locked): another bag of the same item grabbed for it comes off its spots too');
+{
+  const { readFileSync: rfLK } = await import('node:fs');
+  const ih = rfLK(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  function invAwdFromLock(o, ships, got, sis) {'), ih.indexOf('  // 📦 Owner (2026-10-31): boxes already checked in Box check'));
+  const DK = p => String(p).toUpperCase();
+  const AWDS = { locks: { 'STAR-LK1': { lines: [{ forPart: '40-1-1=5XX', grabs: [{ loc: 'C1=1-1-1', part: '40-1-1=5X', n: 2, pcs: 100, exact: false, how: 'cover the label' }, { loc: 'C3=2-2-2', part: '40-1-1=5X', n: 1, pcs: 100, exact: false, how: 'cover the label' }] }] } } };
+  const F = new Function('AWDS', 'invAwdTag', 'invAwdArea', src + '; return invAwdFromLock;')(AWDS, x => String(x).toUpperCase(), l => String(l).split('=')[0]);
+  const o = { part: '40-1-1=5XX', name: 'elbow', per: { 0: { units: 30, boxes: 3 } } }, ships = [{ shipment: 'STAR-LK1' }];
+  const r0 = F(o, ships, [], [0]);
+  const r1 = F(o, ships, [{ part: '40-1-1=5X', forPart: '40-1-1=5XX', cases: 1, ships: ['STAR-LK1'], kind: 'grabbed' }, { part: '40-1-1=5', forPart: '40-1-1=5XX', cases: 2, ships: ['STAR-LK1'], kind: 'grabbed' }], [0]);
+  const r2 = F(o, ships, [{ part: '40-1-1=5', forPart: '40-1-1=5XX', cases: 1, ships: ['STAR-LK1'], kind: 'grabbed' }, { part: '40-1-1=10', forPart: '31-1-1=10', cases: 5, ships: ['STAR-LK1'], kind: 'grabbed' }, { part: '40-1-1=5', forPart: '40-1-1=5XX', cases: 4, ships: ['STAR-OTHER'], kind: 'grabbed' }], [0]);
+  const left = r => r.takes.reduce((a, t) => a + t.cases, 0);
+  check('locked 40-1-1=5XX needs 3 cases of 40-1-1=5X (NEED LABELING): nothing grabbed → 3 left; 1 × =5X (exact) + 2 × =5 (🔁 another bag of the same item) → all grabbed, nothing left; a grab for another part # or another shipment never counts',
+    left(r0) === 3 && left(r1) === 0 && r1.grabbed['STAR-LK1'] === 3 && r1.allGot === true && left(r2) === 2 && r2.grabbed['STAR-LK1'] === 1, { r0: left(r0), r1: [left(r1), r1.grabbed], r2: [left(r2), r2.grabbed] });
+}
+
+// Owner (2026-12-04, photo of the printed Amazon labels on the table): "put Full Case / Need Labeling / Recount / not on our shelves in the label,
+// so when they come over they know which one is which and where to grab".
+console.log('\n🏷 AWD box labels: each label says its group — ✅ FULL CASE / 🏷 NEED LABELING / ✂ RECOUNT / ⚠ NOT ON OUR SHELVES');
+{
+  const { readFileSync: rfKG } = await import('node:fs');
+  const ah = rfKG(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const K = new Function(ah.slice(ah.indexOf('const AWD_KIND_LINE = '), ah.indexOf('\n', ah.indexOf('const AWD_KIND_LINE = '))) + '; return AWD_KIND_LINE;')();
+  check('the 4 groups, short and big: ✅ FULL CASE · 🏷 NEED LABELING · ✂ RECOUNT · ⚠ NOT ON OUR SHELVES; at the end of the "Box N-k · spot" line (not PREVIOUS PACKED)',
+    K.full === '✅ FULL CASE' && K.label === '🏷 NEED LABELING' && K.recount === '✂ RECOUNT' && K.none === '⚠ NOT ON OUR SHELVES'
+      && /lines: \[head \+ \(grpL && !\/not on our shelves\/i\.test\(head\) \? ' · ' \+ grpL : ''\),/.test(ah) && /const grpL = m\.prevKey \|\| typeof AWD_KIND_LINE === 'undefined' \? '' : \(AWD_KIND_LINE\[\/not on our shelves\/i\.test\(m\.loc \|\| ''\) \? 'none' : m\.kind\] \|\| ''\);/.test(ah), K);
+}
+
+// Owner (2026-12-04): "the recount items — don't put them on the Stock Out Pull List any more, move them to Scan for Recount: scan the label in hand,
+// match it to the list, scan the outside box (match?), open it, scan the inside bag, tell them how many bags, they count them into the new box, seal
+// it, scan the pallet, then the next label. Two or 3 people on the same shipment: if someone already did that label, nobody can redo it."
+console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → outside box → bag → N bags, sealed → pallet; one person per label, done = done');
+{
+  sq.exec('DROP TABLE IF EXISTS awd_recount; DROP TABLE IF EXISTS awd_recount_log');
+  await get('/awd/label-map?code=301952611628570001'); // the label tables
+  try { sq.exec('ALTER TABLE awd_label_map ADD COLUMN kind TEXT'); } catch (e) {} // (the worker may have added it already)
+}
+{
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  ins.run('301952611628570001', 'STAR-RC', '30-3-4=5XX-', '30-3-4=5XX', '1-1', 6, 'C2=1-1-1', 0, '', '2026-12-04T10:00:00Z', 'TS');
+  ins.run('301952611628570002', 'STAR-RC', '30-3-4=5XX-', '30-3-4=5XX', '1-2', 6, 'C2=1-1-1', 0, '', '2026-12-04T10:00:00Z', 'TS');
+  ins.run('301952611628570003', 'STAR-RC', '31-1-1=5X-', '31-1-1=5X', '2-1', 4, 'C2=1-1-2', 0, '', '2026-12-04T10:00:00Z', 'TS');
+  const scans0 = sq.prepare("SELECT COUNT(*) n FROM awd_box_scan WHERE shipment = 'STAR-RC'").get().n;
+  const pkTok = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+  const postPK = async (p, b) => (await (await call(p, { method: 'POST', headers: { 'X-Cred-Token': pkTok, 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json());
+  const S1 = '301952611628570001';
+  const early = await post('/awd/recount', { action: 'outside', sscc: S1, part: '30-3-4=50' });
+  const st = await post('/awd/recount', { action: 'start', sscc: S1, loc: 'C2=1-1-1', casePart: '30-3-4=50' });
+  const busy = await postPK('/awd/recount', { action: 'start', sscc: S1 });
+  const notMine = await postPK('/awd/recount', { action: 'outside', sscc: S1, part: '30-3-4=50' });
+  const bagFirst = await post('/awd/recount', { action: 'bag', sscc: S1, part: '30-3-4=5X' });
+  const out = await post('/awd/recount', { action: 'outside', sscc: S1, part: '30-3-4=50', code: '30-3-4=50', loc: 'C2=1-1-1' });
+  const badBag = await post('/awd/recount', { action: 'bag', sscc: S1, part: '31-1-1=5X', code: 'x' });
+  const bag = await post('/awd/recount', { action: 'bag', sscc: S1, part: '30-3-4=5X', code: '840000000099' });
+  const palFirst = await post('/awd/recount', { action: 'pallet', sscc: S1, pallet: 3 });
+  const short = await post('/awd/recount', { action: 'sealed', sscc: S1, bags: 5 });
+  const seal = { action: 'sealed', sscc: S1, bags: 6, _requestId: 'rcn-seal-1' };
+  const sl1 = await post('/awd/recount', seal), sl2 = await post('/awd/recount', seal);
+  const pal = await post('/awd/recount', { action: 'pallet', sscc: S1, pallet: 3 });
+  const again = await post('/awd/recount', { action: 'start', sscc: S1 }), againPK = await postPK('/awd/recount', { action: 'start', sscc: S1 });
+  const G = await get('/awd/recount?sscc=' + S1), L = await get('/awd/recount?shipment=STAR-RC');
+  const sc = sq.prepare("SELECT kind, pallet, note, by_user FROM awd_box_scan WHERE sscc = ? ORDER BY id").all(S1);
+  check('server: a step before the label is refused; start → the label is TS\'s (PK gets "being recounted by TS", can\'t do its steps); bag before the outside box refused; a bag of another item (31-1-1) refused; the pallet before sealing refused; 5 bags for a 6-bag box refused',
+    early.ok === false && st.ok && st.box.units === 6 && st.box.seq === '1-1' && st.row.by_user === 'TS' && busy.ok === false && busy.busy && /being recounted by TS/.test(busy.error)
+      && notMine.ok === false && /not you/.test(notMine.error) && bagFirst.ok === false && /OUTSIDE box first/.test(bagFirst.error) && out.ok
+      && badBag.ok === false && /not 30-3-4=5XX/.test(badBag.error) && bag.ok && bag.units === 6 && palFirst.ok === false && /seal the box first/.test(palFirst.error)
+      && short.ok === false && /exactly 6 bag/.test(short.error), { early, st: st.row, busy, notMine, bagFirst, badBag, palFirst, short });
+  check('…6 bags sealed (sent twice from the phone = kept once) → PALLET 3 → done; nobody can start it again (TS or PK: "already DONE — recounted by TS, on PALLET 3")',
+    sl1.ok && sl2.ok && pal.ok && pal.pallet === 3 && pal.onPallet === 1 && G.row.status === 'done' && G.row.pallet === 3 && G.row.bags === 6 && G.row.case_part === '30-3-4=50'
+      && again.ok === false && again.done && /already DONE — recounted by TS, on PALLET 3/.test(again.error) && againPK.ok === false && againPK.done, { sl1, pal, G: G.row, again });
+  check('…every step kept with who / when (start, outside box, the wrong bag, inside bag, sealed, pallet); 🔍 Box check → PALLET shows it on PALLET 3 like any other box ("🔢 RECOUNT ✓ 6 bag(s) from 30-3-4=50 @ C2=1-1-1")',
+    G.log.map(x => x.step).join() === 'start,outside box,inside bag,sealed,pallet' && G.log.every(x => x.by === 'TS' && x.at)
+      && sc.length === 2 && sc[0].kind === 'split' && sc[1].kind === 'pallet' && sc[1].pallet === 3 && /RECOUNT ✓ 6 bag\(s\) from 30-3-4=50 @ C2=1-1-1/.test(sc[1].note)
+      && L.ok && L.onPallet[S1].pallet === 3 && L.labels.length === 3 && L.rows.length === 1 && scans0 === 0, { log: G.log, sc });
+  // a label left half-done: the same person carries on; release frees it (kept in the log)
+  const S2 = '301952611628570002';
+  const a1 = await postPK('/awd/recount', { action: 'start', sscc: S2 }), a2 = await postPK('/awd/recount', { action: 'outside', sscc: S2, part: '30-3-4=50' });
+  const a3 = await postPK('/awd/recount', { action: 'start', sscc: S2 }), tsBusy = await post('/awd/recount', { action: 'start', sscc: S2 });
+  const rel = await postPK('/awd/recount', { action: 'release', sscc: S2, note: 'NOT ENOUGH BAGS' }), tsNow = await post('/awd/recount', { action: 'start', sscc: S2 });
+  const G2 = await get('/awd/recount?sscc=' + S2);
+  check('…PK starts Box 1-2, closes the phone, scans it again → carries on at the bag step (outside box kept); TS can\'t take it; PK frees it (⚠ Not enough bags, kept in the log) → TS can start it',
+    a1.ok && a2.ok && a3.ok && a3.row.outside_at && tsBusy.ok === false && tsBusy.busy && rel.ok && tsNow.ok && tsNow.row.by_user === 'TS' && !tsNow.row.outside_at
+      && G2.log.map(x => x.step).join() === 'start,outside box,resume,freed,start' && /NOT ENOUGH BAGS/.test(G2.log[3].detail), G2.log);
+  await post('/awd/recount', { action: 'release', sscc: S2 });
+
+  // the phone: the real worker behind it (wFetch / the outbox → the worker)
+  const { readFileSync: rfRC } = await import('node:fs');
+  const inv = rfRC(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfRC(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8'), wk = rfRC(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const a = inv.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'), z = inv.indexOf('  window.invBoxCheckScan = function(v) {');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {}, insertAdjacentHTML(w, h) { this.innerHTML += h; } });
+  const flash = [], submitted = [], toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H }));
+  const pull = [
+    { partNum: '30-3-4=50', location: 'C2=1-1-1', cases: 1, dest: 'company', forPart: '30-3-4=5XX', awdShipment: 'STAR-RC', awdKind: 'extra' },
+    { partNum: '23-2-3=2', location: 'A1=1-1-1', cases: 1, dest: 'company', forPart: '23-2-3=2', awdShipment: 'STAR-RC', awdKind: 'full' }];
+  const codes = { '30-3-4=50': { part: '30-3-4=50' }, '31-1-1=50': { part: '31-1-1=50' }, '840000000099': { part: '30-3-4=5X' }, '840000000077': { part: '31-1-1=5X' } };
+  const isRc = x => !!(x && x.dest === 'company' && x.awdKind === 'extra');
+  const W = {}, BXC = { codes: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'invPullIsRecount', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBxsPart', 'BXC', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'invBcPalletNo', 'navigator', inv.slice(a, z))(
+    W, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, isRc, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); b._requestId = 'ph-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(codes[c] || null), BXC, () => {}, () => {}, i => { submitted.push(i); pull[i].submitted = true; }, () => {}, () => {},
+    (m, k) => flash.push([m, k]), v => { const m = /^(?:PALLET|PLT)[\s\-#:]*(\d{1,3})$/i.exec(String(v || '').trim()); return m ? parseInt(m[1], 10) : 0; }, {});
+  const tick = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setTimeout(r, 0)); };
+  await W.invRcnLoad(); await tick();
+  const list0 = el('inv-rcn-list').innerHTML;
+  await W.invRcnScan('30-3-4=50'); const r0 = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan(S1); await tick(); const rDone = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('301952611628570003'); await tick(); const rOff = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan(S2); await tick(); const s1 = el('inv-rcn-step').textContent;
+  await W.invRcnScan('301952611628570003'); await tick(); const rMid = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('31-1-1=50'); await tick(); const rWrongBox = el('inv-rcn-res').innerHTML, subA = submitted.length;
+  await W.invRcnScan('30-3-4=50'); await tick(); const s2 = el('inv-rcn-step').textContent, rRight = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('840000000077'); await tick(); const rWrongBag = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('840000000099'); await tick(); const s3 = el('inv-rcn-step').textContent, rSeal = el('inv-rcn-res').innerHTML;
+  W.invRcnSealed(null); await tick(); const s4 = el('inv-rcn-step').textContent;
+  await W.invRcnScan('LOC-1'); await tick(); const rNotPal = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('PALLET 4'); await tick(); const rPal = el('inv-rcn-res').innerHTML, s5 = el('inv-rcn-step').textContent, list1 = el('inv-rcn-list').innerHTML;
+  const G3 = await get('/awd/recount?sscc=' + S2);
+  check('phone: the list = only the ✂ recount spot (30-3-4=50 @ C2=1-1-1, its 3 Amazon boxes: Box 1-1 ✅ done by TS · PALLET 3); a box before a label → "Scan the AMAZON BOX LABEL first"; Box 1-1 again → ⛔ already DONE; a label not on my recount list (31-1-1) → ❌ NOT on your list',
+    /30-3-4=50/.test(list0) && !/23-2-3=2/.test(list0) && /Box 1-1 · 6 bag\(s\) — ✅ done by TS · PALLET 3/.test(list0) && /Scan the AMAZON BOX LABEL first/.test(r0)
+      && /already DONE — recounted by TS/.test(rDone) && /NOT on your Scan for Recount list/.test(rOff), { list0: list0.slice(0, 600), r0, rDone, rOff });
+  check('…Box 1-2: 2️⃣ outside box → another label mid-way = "Finish Box 1-2 first"; 31-1-1=50 → ❌ WRONG BOX (no Stock Out); 30-3-4=50 → ✅ RIGHT BOX, that spot\'s Stock Out sent (same as ✓ on the Pull List) → 3️⃣ one bag: 31-1-1=5X → ❌ WRONG ITEM; 30-3-4=5X → "Put 6 bag(s) in the new box" + ✅ 6 bags in, box SEALED',
+    /2️⃣ Scan the OUTSIDE BOX/.test(s1) && /Finish Box 1-2 first/.test(rMid) && /WRONG BOX — this is 31-1-1=50/.test(rWrongBox) && subA === 0
+      && submitted.join() === '0' && pull[0].scanVerified && /\[RECOUNT: outside box 30-3-4=50 = 30-3-4=50, Amazon Box 1-2\]/.test(pull[0].scanNote) && /RIGHT BOX/.test(rRight) && /3️⃣/.test(s2)
+      && /WRONG ITEM in this box — 31-1-1=5X/.test(rWrongBag) && /4️⃣ Count 6 bags/.test(s3) && /font-size:30px">6</.test(rSeal) && /✅ 6 bags in, box SEALED/.test(rSeal), { s1, rMid, rWrongBox, s2, rWrongBag, s3 });
+  check('…sealed → 5️⃣ PALLET: a location → "not a PALLET label"; PALLET 4 → ✅ Box 1-2 on PALLET 4, "Scan the NEXT label"; server: done by TS on PALLET 4, the wrong box / wrong bag kept in its log',
+    /5️⃣ Scan the PALLET/.test(s4) && /not a PALLET label/.test(rNotPal) && /✅ Box 1-2 on PALLET 4/.test(rPal) && /NEXT AMAZON BOX LABEL/.test(s5)
+      && G3.row.status === 'done' && G3.row.pallet === 4 && G3.row.by_user === 'TS' && G3.log.filter(x => /^wrong/.test(x.step)).length >= 3
+      && /Box 1-2 · 6 bag\(s\) — ✅ done by TS · PALLET 4/.test(list1), { s4, rPal, log: G3.log.map(x => x.step) });
+  // the Pull List: ✂ recount items are no longer on the Stock Out Pull List — a note says where they went
+  check('…✂ RECOUNT items (kind extra) are not on the Stock Out Pull List any more (a note "N ✂ RECOUNT spots are on the 🔢 Scan for Recount tab"); ✂ Put on the Pull List says "on 🔢 Scan for Recount"; the 🔢 tab (only its card shows); 🧩 check marks; /awd/recount is an outbox path (offline: sent once)',
+    /function invPullInTab\(x\) \{ return !\(x && x\.dest === 'company' && x\.awdKind === 'extra'\) /.test(inv) && /function invPullIsRecount\(x\) \{ return !!\(x && x\.dest === 'company' && x\.awdKind === 'extra'\); \}/.test(inv)
+      && /RECOUNT spot' \+ \(rcN === 1 \? ' is' : 's are'\) \+ ' on the <u>🔢 Scan for Recount<\/u> tab/.test(inv) && /cut === 'extra' \? ' on 🔢 Scan for Recount/.test(inv)
+      && /id="bco-sub-recount" onclick="invBcoSub\('recount'\)">🔢 Scan for Recount/.test(inv) && /body\.inv-bco\[data-bco="recount"\] #inv-recount-card \{ display:block !important; \}/.test(inv)
+      && /key: 'recount'[^\n]*sel: '#inv-recount-card'/.test(xa) && /key: 'rcnhint'[^\n]*sel: '#inv-pull-rcn-hint'/.test(xa) && /OUTBOX_PATHS\.add\('\/awd\/recount'\)/.test(wk), null);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');

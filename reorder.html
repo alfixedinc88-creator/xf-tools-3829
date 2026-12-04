@@ -5917,24 +5917,30 @@ async function rvoSheetBlob(lines) {
 // the vendor file was a plain browser box (nothing to click). Now each part # has 🔗 Map to our part # (Listings → our SKU, searched for it —
 // a listing's own SKU like "2 Q-3/4P CAPW1C" belongs under one of our part #s) and ✏️ Set vendor (our own part # with no vendor yet).
 // ⬇ Download anyway / Cancel as before. After a fix: 🧾 Calculate again so the order reads it.
+// ☑ Owner (2026-12-04): "I want I can select all to 'map to our part #', that way I can fix it all at same time" — tick boxes (☑ All in the
+// header) + 🔗 Map the ticked together → Listings → our SKU shows ONLY those part #s, with ✔ Use the top 💡 suggestion for all, then 💾 Save all once.
 var _rvoNvRes = null;
+var _rvoNvList = [], _rvoNvSel = {};
 function rvoNoVendorAsk(noV, v) {
   return new Promise(function (res) {
-    _rvoNvRes = res; v = escHtml(v);
+    _rvoNvRes = res; v = escHtml(v); _rvoNvList = noV.map(function (r) { return String(r.sku || ''); }); _rvoNvSel = {};
     var ours = function (s) { return /^\d+(-\d+)+(&\d+)?C?(=[0-9A-Z]+)?$/i.test(String(s || '').trim()); };
     var b = function (bg, fg) { return 'border:1.5px solid ' + fg + ';background:' + bg + ';color:' + fg + ';border-radius:7px;padding:3px 9px;font-size:12px;font-weight:700;cursor:pointer;margin-right:4px'; };
     document.getElementById('rvo-ck-title').textContent = '⚠ ' + noV.length + ' part # need ordering but have NO vendor';
     document.getElementById('rvo-ck-body').innerHTML = '<div style="font-size:13px;margin-bottom:8px">⚠ These part # need ordering but have NO vendor — they are NOT in ' + v + '\'s file (or any vendor\'s). Fix them here: '
       + '<b>🔗 Map to our part #</b> when it is a listing\'s own SKU (not our part #), <b>✏️ Set vendor</b> when it is our part # with no vendor. Then 🧾 Calculate again.</div>'
       + '<div style="max-height:55vh;overflow:auto;border:1px solid var(--border);border-radius:8px"><table class="rvo-nv" style="font-size:12.5px;border-collapse:collapse;width:100%"><thead style="position:sticky;top:0;background:var(--bg3)"><tr>'
+      + '<th style="padding:6px 4px 6px 8px;width:1%"><label style="white-space:nowrap;cursor:pointer;font-size:11px"><input type="checkbox" id="rvo-nv-all" onchange="rvoNvAll(this.checked)"> All</label></th>'
       + ['Part # / SKU', 'Units', 'Description', ''].map(function (x) { return '<th style="text-align:left;padding:6px 8px">' + x + '</th>'; }).join('') + '</tr></thead><tbody>'
-      + noV.map(function (r) { var s = String(r.sku || ''), q = escHtml(s).replace(/'/g, "\\'"), o = ours(s);
-        return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 8px;font-family:var(--mono);font-weight:700;white-space:nowrap">' + escHtml(s)
+      + noV.map(function (r, i) { var s = String(r.sku || ''), q = escHtml(s).replace(/'/g, "\\'"), o = ours(s);
+        return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 4px 5px 8px"><input type="checkbox" class="rvo-nv-ck" id="rvo-nv-ck-' + i + '" onchange="rvoNvTick(' + i + ',this.checked)"></td>'
+          + '<td style="padding:5px 8px;font-family:var(--mono);font-weight:700;white-space:nowrap">' + escHtml(s)
           + '<div style="font-family:inherit;font-size:10.5px;font-weight:400;color:' + (o ? 'var(--text3)' : '#b45309') + '">' + (o ? 'our part # format' : 'not our part # — map it') + '</div></td>'
           + '<td style="padding:5px 8px;text-align:right">' + fmtU(rvoQty(r)) + '</td><td style="padding:5px 8px;color:var(--text2);max-width:320px">' + escHtml(r.description || '') + '</td>'
           + '<td style="padding:5px 8px;white-space:nowrap"><button class="rvo-nv-map" onclick="rvoNvMap(\'' + q + '\')" style="' + b(o ? 'var(--bg)' : '#2563EB', o ? '#2563EB' : '#fff') + (o ? '' : ';border-color:#2563EB') + '">🔗 Map to our part #</button>'
           + '<button class="rvo-nv-vendor" onclick="rvoPartOpen(\'' + q + '\')" style="' + b(o ? '#B45309' : 'var(--bg)', o ? '#fff' : '#B45309') + (o ? ';border-color:#B45309' : '') + '">✏️ Set vendor</button></td></tr>'; }).join('')
-      + '</tbody></table></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">'
+      + '</tbody></table></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap">'
+      + '<button id="rvo-nv-mapsel" class="btn" disabled onclick="rvoNvMapSel()" style="font-size:12px;border-color:#2563EB;color:#2563EB;font-weight:700;margin-right:auto">🔗 Map the ticked together (0)</button>'
       + '<button class="btn btn-secondary" style="font-size:12px" onclick="rvoNvDone(false)">Cancel</button>'
       + '<button class="btn btn-primary" style="font-size:12px" onclick="rvoNvDone(true)">⬇ Download ' + v + '\'s file anyway</button></div>';
     document.getElementById('rvo-check').style.display = 'flex';
@@ -5942,8 +5948,27 @@ function rvoNoVendorAsk(noV, v) {
 }
 function rvoNvDone(ok) { document.getElementById('rvo-check').style.display = 'none'; var r = _rvoNvRes; _rvoNvRes = null; if (r) r(!!ok); }
 // 🔗 → 🔗 Listings → our SKU, searched for this SKU (every status, so a mapped one shows too); type the right part # there and 💾 Save
-function rvoNvMap(sku) {
+function rvoNvTick(i, on) {
+  if (on) _rvoNvSel[i] = 1; else delete _rvoNvSel[i];
+  var n = Object.keys(_rvoNvSel).length, b = document.getElementById('rvo-nv-mapsel'), all = document.getElementById('rvo-nv-all');
+  if (b) { b.disabled = !n; b.textContent = '🔗 Map the ticked together (' + n + ')'; }
+  if (all) all.checked = n === _rvoNvList.length && n > 0;
+}
+function rvoNvAll(on) {
+  _rvoNvList.forEach(function (s, i) { var c = document.getElementById('rvo-nv-ck-' + i); if (c) c.checked = !!on; if (on) _rvoNvSel[i] = 1; else delete _rvoNvSel[i]; });
+  rvoNvTick(-1, false);
+}
+function rvoNvMapSel() {
+  var skus = Object.keys(_rvoNvSel).map(function (i) { return _rvoNvList[i]; }).filter(Boolean); if (!skus.length) return;
   rvoNvDone(false);
+  RLS.only = skus.map(function (s) { return s.trim().toUpperCase(); });
+  var q = document.getElementById('rls-q'), st = document.getElementById('rls-status');
+  if (q) q.value = ''; if (st) st.value = 'all';
+  roTab('listings'); if (RLS.loaded) rlsRender();
+  showToast('🔗 ' + skus.length + ' part # here together: type our part # (or ✔ Use the 💡 suggestion) for each, then 💾 Save all once — then 🧾 Reorder → Calculate again');
+}
+function rvoNvMap(sku) {
+  rvoNvDone(false); RLS.only = null;
   var q = document.getElementById('rls-q'), st = document.getElementById('rls-status');
   if (q) q.value = sku; if (st) st.value = 'all';
   roTab('listings'); if (RLS.loaded) rlsRender();
@@ -5974,14 +5999,21 @@ async function rvoCsv() {
   // columns. 2+ such listings (different FNSKUs) on one part # are not guessed: our UPCs stay and the line says to ask.
   var amzBc = {}, amzErr = '';
   try { var ad = await (await wFetch(W + '/inventory/amazon-barcode')).json(); if (!ad || !ad.ok) throw new Error((ad && ad.error) || 'not loaded');
-    (ad.list || []).forEach(function (x) { if (x.barcode !== 'amazon' || !x.part) return; var o = amzBc[String(x.part).toUpperCase()] = amzBc[String(x.part).toUpperCase()] || [];
-      if (!o.some(function (y) { return y.fnsku === x.fnsku; })) o.push({ fnsku: x.fnsku, asin: x.asin, sku: x.sku }); });
+    // ✅ Owner (2026-12-04): only a listing ticked ✅ Amazon in AWD → Shipment Builder (saved choice) gets Amazon's barcode on the
+    // vendor sheet; every other part # (an X0 FNSKU guess, the old list, not ticked yet) keeps our regular UPC.
+    // (AWD Planner → 📊 Inventory's 🏷 Amazon barcode box saves the same choice.)
+    (ad.list || []).forEach(function (x) { if (x.barcode !== 'amazon' || !x.part || !(x.choice && x.choice.src === 'saved' && x.choice.amazon)) return; var o = amzBc[String(x.part).toUpperCase()] = amzBc[String(x.part).toUpperCase()] || [];
+      // 🏷 the bag gets Amazon's FNSKU only when Amazon has one (X0…): a listing ✅ ticked but not changed on Amazon yet has none — its line
+      // says to ask, never a B0… ASIN printed as the bag barcode (owner 2026-12-04)
+      var fx = /^X0/i.test(x.fnsku || '') ? x.fnsku : '';
+      if (!o.some(function (y) { return y.fnsku === fx; })) o.push({ fnsku: fx, asin: x.asin, sku: x.sku }); });
   } catch (e) { amzErr = e.message || 'error'; }
   if (amzErr && !confirm('⚠ Could not check which part #s need Amazon\'s barcode (' + amzErr + ').\nTheir boxes / bags would get our UPC, not the ASIN / FNSKU.\n\nOK = download anyway.')) return;
   var amzOf = function (r) { var L = amzBc[String(r.sku || '').toUpperCase()]; return L && L.length === 1 && L[0].asin && L[0].fnsku ? L[0] : null; };
+  var amzWhy = function (L) { return L.length > 1 ? L.length + ' Amazon listings (FNSKU ' + L.map(function (x) { return x.fnsku || '?'; }).join(' / ') + ')' : !L[0].asin ? 'no ASIN on record' : 'no Amazon FNSKU (X0…) yet — set it to Amazon barcode in Seller Central, then 🏷 Listings → 🔄 Check live'; };
   var amzAsk = rows.filter(function (r) { var L = amzBc[String(r.sku || '').toUpperCase()]; return L && !amzOf(r); });
   if (amzAsk.length && !confirm('🏷 ' + amzAsk.length + ' part # need Amazon\'s barcode but can\'t be put on the sheet by itself (they keep our UPC):\n\n' + amzAsk.slice(0, 20).map(function (r) {
-      var L = amzBc[String(r.sku).toUpperCase()]; return r.sku + ' — ' + (L.length > 1 ? L.length + ' Amazon listings: FNSKU ' + L.map(function (x) { return x.fnsku; }).join(' / ') : 'no ASIN on record'); }).join('\n')
+      var L = amzBc[String(r.sku).toUpperCase()]; return r.sku + ' — ' + amzWhy(L); }).join('\n')
     + '\n\nOK = download anyway (the line says to ask which).')) return;
   // 🔢 Owner (2026-10-17): "if the UPC codes are not right, we are going to have a lot of issues when we receive" — say which first.
   var upcBad = rows.filter(function (r) { return !amzOf(r) && (/SWAPPED|not a real UPC|NO outside box UPC|are the same code/.test(r.upcWarn || '') || !r.outsideUpc); });
@@ -6028,7 +6060,7 @@ async function rvoCsv() {
     String(r.note || '').split(' · ').filter(function (x) { return /^⚠/.test(x); }).forEach(function (x) { notes.push(x); });
     var amz = amzOf(r), amzL = amzBc[String(r.sku || '').toUpperCase()];
     if (amz) notes.unshift('AMAZON BARCODE: outside box = ASIN ' + amz.asin + ', every inside bag = FNSKU ' + amz.fnsku + ' (Amazon label) - NOT our UPC');
-    else if (amzL) notes.unshift('ASK US FIRST: needs Amazon barcode - ' + (amzL.length > 1 ? amzL.length + ' Amazon listings (FNSKU ' + amzL.map(function (x) { return x.fnsku; }).join(' / ') + ')' : 'no ASIN on record') + ', which label to print?');
+    else if (amzL) notes.unshift('ASK US FIRST: needs Amazon barcode - ' + (amzL.length > 1 ? amzL.length + ' Amazon listings (FNSKU ' + amzL.map(function (x) { return x.fnsku; }).join(' / ') + ')' : !amzL[0].asin ? 'no ASIN on record' : 'Amazon barcode number not ready yet') + ', which label to print?');
     lines.push([cell(r.urgent ? 'URGENT - ship in the FIRST container' : ''), cell(r.sku), upcCell(amz ? amz.asin : r.outsideUpc), upcCell(amz ? amz.fnsku : r.insideUpc), cell(r.description), pcs, cases, box || '',
       pr != null ? pr : '', line != null ? line.toFixed(2) : '', cell(pr != null && r.priceAt ? String(r.priceAt).slice(0, 10) : ''), cell(notes.join(' · ')), cell(r.asin || '')].concat(chCells(r)));
   });
@@ -6113,6 +6145,7 @@ function rlsVisible() {
   return RLS.groups.filter(function (g) {
     if (st === 'todo' ? g.status === 'mapped' : st !== 'all' && g.status !== st) return false;
     if (pl && !g.listings.some(function (l) { return l.platform === pl; })) return false;
+    if (RLS.only && RLS.only.indexOf(String(g.sku || '').trim().toUpperCase()) === -1 && RLS.only.indexOf(String(g.readAs || '').trim().toUpperCase()) === -1) return false;
     if (onlySold && !g.soldTotal) return false;
     if (q && (g.sku + ' ' + g.readAs + ' ' + g.listings.map(function (l) { return l.listingId + ' ' + l.title + ' ' + l.asin; }).join(' ')).toUpperCase().indexOf(q) === -1) return false;
     return true;
@@ -6136,6 +6169,15 @@ function rlsRender() {
   var rows = rlsVisible(), gi = function (g) { return RLS.groups.indexOf(g); };
   var sold = rows.reduce(function (a, g) { return a + (g.soldTotal || 0); }, 0);
   var h = '<div style="font-size:12px;color:var(--text3);margin-bottom:6px"><b>' + fmt0(rows.length) + '</b> SKU' + (rows.length === 1 ? '' : 's') + ' · <b>' + fmt0(rows.reduce(function (a, g) { return a + g.listings.length; }, 0)) + '</b> listings · <b>' + fmt0(sold) + '</b> units sold on these listings in the last ' + (RLS.days || 365) + ' days (<b>' + fmt0(rows.reduce(function (a, g) { return a + (g.sold30 || 0); }, 0)) + '</b> in the last 30)' + (document.getElementById('rls-status').value === 'mapped' ? ' (counted under the part # they\'re mapped to — check they\'re right)' : '') + '. Most sold in ' + ((document.getElementById('rls-sort') || {}).value || '30') + ' days first; no sales last.</div>';
+  if (RLS.only) { // ☑ the part #s ticked in the NO vendor window, together
+    var found = {}; rows.forEach(function (g) { found[String(g.sku || '').trim().toUpperCase()] = 1; found[String(g.readAs || '').trim().toUpperCase()] = 1; });
+    var miss = RLS.only.filter(function (s) { return !found[s]; });
+    h = '<div class="rls-only" style="margin-bottom:8px;padding:8px 10px;border:1.5px solid #2563EB;background:#EFF6FF;border-radius:8px;font-size:12.5px">🔗 Only the <b>' + RLS.only.length + '</b> part # ticked in the NO vendor list'
+      + ' <button class="btn" style="font-size:11.5px;padding:2px 8px;border-color:#16a34a;color:#16a34a;font-weight:700" onclick="rlsUseTop()">✔ Use the top 💡 suggestion for all</button>'
+      + ' <button class="btn btn-secondary" style="font-size:11.5px;padding:2px 8px" onclick="RLS.only=null;rlsRender()">✕ Show every listing</button>'
+      + '<div style="color:var(--text3);margin-top:3px">Check each one, then 💾 Save all once — then 🧾 Reorder → Calculate again.</div>'
+      + (miss.length ? '<div style="color:#b45309;margin-top:3px">⚠ Not found in the listings (' + miss.length + '): ' + miss.map(escHtml).join(', ') + ' — fix these with ✏️ Set vendor (in 🧾 Reorder).</div>' : '') + '</div>' + h;
+  }
   if (!rows.length) { document.getElementById('rls-wrap').innerHTML = h + '<div style="padding:16px;color:var(--green);font-weight:700">✓ Nothing here.</div>'; rlsBar(); return; }
   h += '<table style="border-collapse:collapse;width:100%;min-width:980px;font-size:12px"><thead><tr style="background:var(--bg3)">'
     + '<th style="padding:6px 8px;text-align:left;width:190px">SKU on the listing</th><th style="padding:6px 8px;text-align:left">Listing(s) — open to check</th><th style="padding:6px 8px;text-align:right;width:110px" title="Units sold (listing orders): last 30 days · 90 days · 365 days">Sold<div style="font-weight:400;font-size:10.5px">30 d · 90 d · 365 d</div></th>'
@@ -6171,6 +6213,11 @@ function rlsRender() {
   if (rows.length > RLS.show) h += '<button class="btn btn-secondary" style="margin-top:8px;font-size:12px" onclick="RLS.show+=300;rlsRender()">Show more (' + fmt0(rows.length - RLS.show) + ' left)</button>';
   document.getElementById('rls-wrap').innerHTML = h;
   rlsBar();
+}
+// ✔ every row on screen (the ticked ones) that has no fix yet takes its top 💡 suggestion — nothing saved until 💾 Save all
+function rlsUseTop() {
+  var n = 0; rlsVisible().forEach(function (g) { var sg = (g.suggestions || [])[0]; if (g.sku && sg && RLS.pend[g.sku] == null && g.status !== 'mapped') { RLS.pend[g.sku] = sg.part; n++; } });
+  rlsRender(); showToast(n ? '✔ ' + n + ' filled in from 💡 — check them, then 💾 Save all' : 'Nothing to fill in (no 💡 suggestion, or already filled)');
 }
 function rlsEdit(i, v, redraw) {
   var g = RLS.groups[i]; if (!g) return;
@@ -6950,6 +6997,6 @@ function salesToast(msg, type) {
 })();
 </script>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261203c"></script>
+<script src="xf-access.js?v=20261204a"></script>
 </body>
 </html>
