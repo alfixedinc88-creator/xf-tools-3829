@@ -5933,14 +5933,19 @@ async function rvoCsv() {
   try { var ad = await (await wFetch(W + '/inventory/amazon-barcode')).json(); if (!ad || !ad.ok) throw new Error((ad && ad.error) || 'not loaded');
     // ✅ Owner (2026-12-04): only a listing ticked ✅ Amazon in AWD → Shipment Builder (saved choice) gets Amazon's barcode on the
     // vendor sheet; every other part # (an X0 FNSKU guess, the old list, not ticked yet) keeps our regular UPC.
+    // (AWD Planner → 📊 Inventory's 🏷 Amazon barcode box saves the same choice.)
     (ad.list || []).forEach(function (x) { if (x.barcode !== 'amazon' || !x.part || !(x.choice && x.choice.src === 'saved' && x.choice.amazon)) return; var o = amzBc[String(x.part).toUpperCase()] = amzBc[String(x.part).toUpperCase()] || [];
-      if (!o.some(function (y) { return y.fnsku === x.fnsku; })) o.push({ fnsku: x.fnsku, asin: x.asin, sku: x.sku }); });
+      // 🏷 the bag gets Amazon's FNSKU only when Amazon has one (X0…): a listing ✅ ticked but not changed on Amazon yet has none — its line
+      // says to ask, never a B0… ASIN printed as the bag barcode (owner 2026-12-04)
+      var fx = /^X0/i.test(x.fnsku || '') ? x.fnsku : '';
+      if (!o.some(function (y) { return y.fnsku === fx; })) o.push({ fnsku: fx, asin: x.asin, sku: x.sku }); });
   } catch (e) { amzErr = e.message || 'error'; }
   if (amzErr && !confirm('⚠ Could not check which part #s need Amazon\'s barcode (' + amzErr + ').\nTheir boxes / bags would get our UPC, not the ASIN / FNSKU.\n\nOK = download anyway.')) return;
   var amzOf = function (r) { var L = amzBc[String(r.sku || '').toUpperCase()]; return L && L.length === 1 && L[0].asin && L[0].fnsku ? L[0] : null; };
+  var amzWhy = function (L) { return L.length > 1 ? L.length + ' Amazon listings (FNSKU ' + L.map(function (x) { return x.fnsku || '?'; }).join(' / ') + ')' : !L[0].asin ? 'no ASIN on record' : 'no Amazon FNSKU (X0…) yet — set it to Amazon barcode in Seller Central, then 🏷 Listings → 🔄 Check live'; };
   var amzAsk = rows.filter(function (r) { var L = amzBc[String(r.sku || '').toUpperCase()]; return L && !amzOf(r); });
   if (amzAsk.length && !confirm('🏷 ' + amzAsk.length + ' part # need Amazon\'s barcode but can\'t be put on the sheet by itself (they keep our UPC):\n\n' + amzAsk.slice(0, 20).map(function (r) {
-      var L = amzBc[String(r.sku).toUpperCase()]; return r.sku + ' — ' + (L.length > 1 ? L.length + ' Amazon listings: FNSKU ' + L.map(function (x) { return x.fnsku; }).join(' / ') : 'no ASIN on record'); }).join('\n')
+      var L = amzBc[String(r.sku).toUpperCase()]; return r.sku + ' — ' + amzWhy(L); }).join('\n')
     + '\n\nOK = download anyway (the line says to ask which).')) return;
   // 🔢 Owner (2026-10-17): "if the UPC codes are not right, we are going to have a lot of issues when we receive" — say which first.
   var upcBad = rows.filter(function (r) { return !amzOf(r) && (/SWAPPED|not a real UPC|NO outside box UPC|are the same code/.test(r.upcWarn || '') || !r.outsideUpc); });
@@ -5987,7 +5992,7 @@ async function rvoCsv() {
     String(r.note || '').split(' · ').filter(function (x) { return /^⚠/.test(x); }).forEach(function (x) { notes.push(x); });
     var amz = amzOf(r), amzL = amzBc[String(r.sku || '').toUpperCase()];
     if (amz) notes.unshift('AMAZON BARCODE: outside box = ASIN ' + amz.asin + ', every inside bag = FNSKU ' + amz.fnsku + ' (Amazon label) - NOT our UPC');
-    else if (amzL) notes.unshift('ASK US FIRST: needs Amazon barcode - ' + (amzL.length > 1 ? amzL.length + ' Amazon listings (FNSKU ' + amzL.map(function (x) { return x.fnsku; }).join(' / ') + ')' : 'no ASIN on record') + ', which label to print?');
+    else if (amzL) notes.unshift('ASK US FIRST: needs Amazon barcode - ' + (amzL.length > 1 ? amzL.length + ' Amazon listings (FNSKU ' + amzL.map(function (x) { return x.fnsku; }).join(' / ') + ')' : !amzL[0].asin ? 'no ASIN on record' : 'Amazon barcode number not ready yet') + ', which label to print?');
     lines.push([cell(r.urgent ? 'URGENT - ship in the FIRST container' : ''), cell(r.sku), upcCell(amz ? amz.asin : r.outsideUpc), upcCell(amz ? amz.fnsku : r.insideUpc), cell(r.description), pcs, cases, box || '',
       pr != null ? pr : '', line != null ? line.toFixed(2) : '', cell(pr != null && r.priceAt ? String(r.priceAt).slice(0, 10) : ''), cell(notes.join(' · ')), cell(r.asin || '')].concat(chCells(r)));
   });
@@ -6909,6 +6914,6 @@ function salesToast(msg, type) {
 })();
 </script>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261203c"></script>
+<script src="xf-access.js?v=20261204a"></script>
 </body>
 </html>
