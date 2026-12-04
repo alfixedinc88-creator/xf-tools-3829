@@ -65,6 +65,14 @@ The vendor's own CIPL / detailed packing list can also be imported as it is (the
      column in the Order template.
      - Template made from it: Cases = `Cases`, Master Carton (pcs) = `Pieces per Case (original box)`, Qty = pieces ÷
        pack size (left empty when that is not a whole number of bags — the cartons count anyway).
+   - **JQ #1 proforma invoice** (`JQ_Price_Quotation_10_27_2026_2_2.xlsx`, order no. XFJQ2026006, 2026-12-04): one tab
+     `总单`, title block on top, header on row 15 — `Ln · PICTURE · JQ ITEM NO. · X Part # · Out Side Box UPC CODE · 特殊打包
+     (packing note, e.g. "10个打包1大包", sometimes "1箱装400个" = pcs per carton) · 内箱袋子UPC CODE (inside bag UPC) ·
+     Description · ORDER Q'TY (pieces) · FOB PRICE (per piece) · Total · Remarks`, a `TOTAL` row, then bank info. Item No.
+     and Description only on a product's first row. Part #s can carry a trailing space or a lower-case `x`. NO cartons
+     column: it was the vendor's copy of the 10-21 order (same 102 lines and pieces + 4 new lines), so its Cases / Master
+     Carton came from that order and the 4 new lines went in by Qty. Import it with the SAME Title as the order it
+     confirms (merge), never a new Title, or the pieces count twice.
    - **JQ #1 "what's left" sheet** (`11-20大柜装剩下货清单.xlsx`, `JQ_Price_Quotation_….xlsx`, 2026-12-04), for 📋 What's left →
      ⬆ Compare with the vendor's sheet: tab `总单`, header on row 15 — `Ln · PICTURE · JQ ITEM NO. · X Part # · Out Side Box
      UPC CODE · 特殊打包 · 内箱袋子UPC CODE · Description · ORDER Q'TY · FOB PRICE · Total · Remarks`, a `TOTAL` row, bank info
