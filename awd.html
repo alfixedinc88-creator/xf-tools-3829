@@ -2971,6 +2971,8 @@ const AWD_KINDS = { full: { rank: 1, icon: '✅', title: '1️⃣ ✅ FULL CASE 
   label: { rank: 2, icon: '🏷', title: '2️⃣ 🏷 NEED LABELING — rebag / relabel / cover the label', color: '#EA580C' },
   recount: { rank: 3, icon: '✂', title: '3️⃣ ✂ RECOUNT the quantities — the right part #, not one whole case', color: '#CA8A04' },
   none: { rank: 9, icon: '⚠', title: '⚠ Not on our shelves', color: '#DC2626' } };
+// the group's line printed on each label (owner 2026-12-04)
+const AWD_KIND_LINE = { full: '✅ FULL CASE', label: '🏷 NEED LABELING', recount: '✂ RECOUNT', none: '⚠ NOT ON OUR SHELVES' };
 function awdKindArea(m) { if (/not on our shelves/i.test(m.loc || '')) return '⚠ not on our shelves';
   const K = AWD_KINDS[m.kind]; return (K ? K.icon + ' ' : '') + (String(m.loc || '?').split('=')[0] || '?'); }
 function awdKindOfArea(a) { a = String(a || ''); if (a === 'PREVIOUS PACKED') return 'prev'; return Object.keys(AWD_KINDS).find(k => a.indexOf(AWD_KINDS[k].icon + ' ') === 0) || ''; }
@@ -3331,7 +3333,10 @@ async function awdLabelsDo(file) {
       const head = m.prevKey ? '✅ PREVIOUS PACKED · Box ' + m.seq + ' (on the pallet)' : 'Box ' + m.seq + ' · ' + (m.loc || '') + (need ? ' · ' + need : '');
       // 🏷 the outside box UPC, written (not one more barcode — scanning the box's own barcode in 🔍 Box check matches too)
       const ou = boxUpc[partOf(m.sku)], outUpc = 'Outside box UPC: ' + (ou || '— not on file');
-      return { tpl, outUpc, lines: [head, m.amzLbl && !m.prevKey ? '🅰 AMAZON BARCODE (FNSKU) ON EVERY BAG — not a full case' : '', tpl.label || pi.name || m.sku, pi.qty].concat(m.plan ? awdPlanLines(m.plan) : []).filter(Boolean) }; };
+      // 🗂 Owner (2026-12-04, photo of the printed labels on the table): "put Full Case / Need Labeling / Recount / not on our shelves in the label,
+      // so when they come over they know which one is which and where to grab" — the label's group, at the end of the Box line.
+      const grpL = m.prevKey || typeof AWD_KIND_LINE === 'undefined' ? '' : (AWD_KIND_LINE[/not on our shelves/i.test(m.loc || '') ? 'none' : m.kind] || '');
+      return { tpl, outUpc, lines: [head + (grpL && !/not on our shelves/i.test(head) ? ' · ' + grpL : ''), m.amzLbl && !m.prevKey ? '🅰 AMAZON BARCODE (FNSKU) ON EVERY BAG — not a full case' : '', tpl.label || pi.name || m.sku, pi.qty].concat(m.plan ? awdPlanLines(m.plan) : []).filter(Boolean) }; };
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p), vp1 = page.getViewport({ scale: 1 }), scale = 2.5, vp = page.getViewport({ scale });
       const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
