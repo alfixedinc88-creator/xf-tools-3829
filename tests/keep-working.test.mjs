@@ -16703,5 +16703,115 @@ console.log('\n🏷 AWD box labels: each label says its group — ✅ FULL CASE 
       && /lines: \[head \+ \(grpL && !\/not on our shelves\/i\.test\(head\) \? ' · ' \+ grpL : ''\),/.test(ah) && /const grpL = m\.prevKey \|\| typeof AWD_KIND_LINE === 'undefined' \? '' : \(AWD_KIND_LINE\[\/not on our shelves\/i\.test\(m\.loc \|\| ''\) \? 'none' : m\.kind\] \|\| ''\);/.test(ah), K);
 }
 
+// Owner (2026-12-04): "the recount items — don't put them on the Stock Out Pull List any more, move them to Scan for Recount: scan the label in hand,
+// match it to the list, scan the outside box (match?), open it, scan the inside bag, tell them how many bags, they count them into the new box, seal
+// it, scan the pallet, then the next label. Two or 3 people on the same shipment: if someone already did that label, nobody can redo it."
+console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → outside box → bag → N bags, sealed → pallet; one person per label, done = done');
+{
+  sq.exec('DROP TABLE IF EXISTS awd_recount; DROP TABLE IF EXISTS awd_recount_log');
+  await get('/awd/label-map?code=301952611628570001'); // the label tables
+  try { sq.exec('ALTER TABLE awd_label_map ADD COLUMN kind TEXT'); } catch (e) {} // (the worker may have added it already)
+}
+{
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  ins.run('301952611628570001', 'STAR-RC', '30-3-4=5XX-', '30-3-4=5XX', '1-1', 6, 'C2=1-1-1', 0, '', '2026-12-04T10:00:00Z', 'TS');
+  ins.run('301952611628570002', 'STAR-RC', '30-3-4=5XX-', '30-3-4=5XX', '1-2', 6, 'C2=1-1-1', 0, '', '2026-12-04T10:00:00Z', 'TS');
+  ins.run('301952611628570003', 'STAR-RC', '31-1-1=5X-', '31-1-1=5X', '2-1', 4, 'C2=1-1-2', 0, '', '2026-12-04T10:00:00Z', 'TS');
+  const scans0 = sq.prepare("SELECT COUNT(*) n FROM awd_box_scan WHERE shipment = 'STAR-RC'").get().n;
+  const pkTok = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+  const postPK = async (p, b) => (await (await call(p, { method: 'POST', headers: { 'X-Cred-Token': pkTok, 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json());
+  const S1 = '301952611628570001';
+  const early = await post('/awd/recount', { action: 'outside', sscc: S1, part: '30-3-4=50' });
+  const st = await post('/awd/recount', { action: 'start', sscc: S1, loc: 'C2=1-1-1', casePart: '30-3-4=50' });
+  const busy = await postPK('/awd/recount', { action: 'start', sscc: S1 });
+  const notMine = await postPK('/awd/recount', { action: 'outside', sscc: S1, part: '30-3-4=50' });
+  const bagFirst = await post('/awd/recount', { action: 'bag', sscc: S1, part: '30-3-4=5X' });
+  const out = await post('/awd/recount', { action: 'outside', sscc: S1, part: '30-3-4=50', code: '30-3-4=50', loc: 'C2=1-1-1' });
+  const badBag = await post('/awd/recount', { action: 'bag', sscc: S1, part: '31-1-1=5X', code: 'x' });
+  const bag = await post('/awd/recount', { action: 'bag', sscc: S1, part: '30-3-4=5X', code: '840000000099' });
+  const palFirst = await post('/awd/recount', { action: 'pallet', sscc: S1, pallet: 3 });
+  const short = await post('/awd/recount', { action: 'sealed', sscc: S1, bags: 5 });
+  const seal = { action: 'sealed', sscc: S1, bags: 6, _requestId: 'rcn-seal-1' };
+  const sl1 = await post('/awd/recount', seal), sl2 = await post('/awd/recount', seal);
+  const pal = await post('/awd/recount', { action: 'pallet', sscc: S1, pallet: 3 });
+  const again = await post('/awd/recount', { action: 'start', sscc: S1 }), againPK = await postPK('/awd/recount', { action: 'start', sscc: S1 });
+  const G = await get('/awd/recount?sscc=' + S1), L = await get('/awd/recount?shipment=STAR-RC');
+  const sc = sq.prepare("SELECT kind, pallet, note, by_user FROM awd_box_scan WHERE sscc = ? ORDER BY id").all(S1);
+  check('server: a step before the label is refused; start → the label is TS\'s (PK gets "being recounted by TS", can\'t do its steps); bag before the outside box refused; a bag of another item (31-1-1) refused; the pallet before sealing refused; 5 bags for a 6-bag box refused',
+    early.ok === false && st.ok && st.box.units === 6 && st.box.seq === '1-1' && st.row.by_user === 'TS' && busy.ok === false && busy.busy && /being recounted by TS/.test(busy.error)
+      && notMine.ok === false && /not you/.test(notMine.error) && bagFirst.ok === false && /OUTSIDE box first/.test(bagFirst.error) && out.ok
+      && badBag.ok === false && /not 30-3-4=5XX/.test(badBag.error) && bag.ok && bag.units === 6 && palFirst.ok === false && /seal the box first/.test(palFirst.error)
+      && short.ok === false && /exactly 6 bag/.test(short.error), { early, st: st.row, busy, notMine, bagFirst, badBag, palFirst, short });
+  check('…6 bags sealed (sent twice from the phone = kept once) → PALLET 3 → done; nobody can start it again (TS or PK: "already DONE — recounted by TS, on PALLET 3")',
+    sl1.ok && sl2.ok && pal.ok && pal.pallet === 3 && pal.onPallet === 1 && G.row.status === 'done' && G.row.pallet === 3 && G.row.bags === 6 && G.row.case_part === '30-3-4=50'
+      && again.ok === false && again.done && /already DONE — recounted by TS, on PALLET 3/.test(again.error) && againPK.ok === false && againPK.done, { sl1, pal, G: G.row, again });
+  check('…every step kept with who / when (start, outside box, the wrong bag, inside bag, sealed, pallet); 🔍 Box check → PALLET shows it on PALLET 3 like any other box ("🔢 RECOUNT ✓ 6 bag(s) from 30-3-4=50 @ C2=1-1-1")',
+    G.log.map(x => x.step).join() === 'start,outside box,inside bag,sealed,pallet' && G.log.every(x => x.by === 'TS' && x.at)
+      && sc.length === 2 && sc[0].kind === 'split' && sc[1].kind === 'pallet' && sc[1].pallet === 3 && /RECOUNT ✓ 6 bag\(s\) from 30-3-4=50 @ C2=1-1-1/.test(sc[1].note)
+      && L.ok && L.onPallet[S1].pallet === 3 && L.labels.length === 3 && L.rows.length === 1 && scans0 === 0, { log: G.log, sc });
+  // a label left half-done: the same person carries on; release frees it (kept in the log)
+  const S2 = '301952611628570002';
+  const a1 = await postPK('/awd/recount', { action: 'start', sscc: S2 }), a2 = await postPK('/awd/recount', { action: 'outside', sscc: S2, part: '30-3-4=50' });
+  const a3 = await postPK('/awd/recount', { action: 'start', sscc: S2 }), tsBusy = await post('/awd/recount', { action: 'start', sscc: S2 });
+  const rel = await postPK('/awd/recount', { action: 'release', sscc: S2, note: 'NOT ENOUGH BAGS' }), tsNow = await post('/awd/recount', { action: 'start', sscc: S2 });
+  const G2 = await get('/awd/recount?sscc=' + S2);
+  check('…PK starts Box 1-2, closes the phone, scans it again → carries on at the bag step (outside box kept); TS can\'t take it; PK frees it (⚠ Not enough bags, kept in the log) → TS can start it',
+    a1.ok && a2.ok && a3.ok && a3.row.outside_at && tsBusy.ok === false && tsBusy.busy && rel.ok && tsNow.ok && tsNow.row.by_user === 'TS' && !tsNow.row.outside_at
+      && G2.log.map(x => x.step).join() === 'start,outside box,resume,freed,start' && /NOT ENOUGH BAGS/.test(G2.log[3].detail), G2.log);
+  await post('/awd/recount', { action: 'release', sscc: S2 });
+
+  // the phone: the real worker behind it (wFetch / the outbox → the worker)
+  const { readFileSync: rfRC } = await import('node:fs');
+  const inv = rfRC(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfRC(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8'), wk = rfRC(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const a = inv.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'), z = inv.indexOf('  window.invBoxCheckScan = function(v) {');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {}, insertAdjacentHTML(w, h) { this.innerHTML += h; } });
+  const flash = [], submitted = [], toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H }));
+  const pull = [
+    { partNum: '30-3-4=50', location: 'C2=1-1-1', cases: 1, dest: 'company', forPart: '30-3-4=5XX', awdShipment: 'STAR-RC', awdKind: 'extra' },
+    { partNum: '23-2-3=2', location: 'A1=1-1-1', cases: 1, dest: 'company', forPart: '23-2-3=2', awdShipment: 'STAR-RC', awdKind: 'full' }];
+  const codes = { '30-3-4=50': { part: '30-3-4=50' }, '31-1-1=50': { part: '31-1-1=50' }, '840000000099': { part: '30-3-4=5X' }, '840000000077': { part: '31-1-1=5X' } };
+  const isRc = x => !!(x && x.dest === 'company' && x.awdKind === 'extra');
+  const W = {}, BXC = { codes: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'invPullIsRecount', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBxsPart', 'BXC', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'invBcPalletNo', 'navigator', inv.slice(a, z))(
+    W, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, isRc, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); b._requestId = 'ph-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(codes[c] || null), BXC, () => {}, () => {}, i => { submitted.push(i); pull[i].submitted = true; }, () => {}, () => {},
+    (m, k) => flash.push([m, k]), v => { const m = /^(?:PALLET|PLT)[\s\-#:]*(\d{1,3})$/i.exec(String(v || '').trim()); return m ? parseInt(m[1], 10) : 0; }, {});
+  const tick = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setTimeout(r, 0)); };
+  await W.invRcnLoad(); await tick();
+  const list0 = el('inv-rcn-list').innerHTML;
+  await W.invRcnScan('30-3-4=50'); const r0 = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan(S1); await tick(); const rDone = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('301952611628570003'); await tick(); const rOff = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan(S2); await tick(); const s1 = el('inv-rcn-step').textContent;
+  await W.invRcnScan('301952611628570003'); await tick(); const rMid = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('31-1-1=50'); await tick(); const rWrongBox = el('inv-rcn-res').innerHTML, subA = submitted.length;
+  await W.invRcnScan('30-3-4=50'); await tick(); const s2 = el('inv-rcn-step').textContent, rRight = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('840000000077'); await tick(); const rWrongBag = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('840000000099'); await tick(); const s3 = el('inv-rcn-step').textContent, rSeal = el('inv-rcn-res').innerHTML;
+  W.invRcnSealed(null); await tick(); const s4 = el('inv-rcn-step').textContent;
+  await W.invRcnScan('LOC-1'); await tick(); const rNotPal = el('inv-rcn-res').innerHTML;
+  await W.invRcnScan('PALLET 4'); await tick(); const rPal = el('inv-rcn-res').innerHTML, s5 = el('inv-rcn-step').textContent, list1 = el('inv-rcn-list').innerHTML;
+  const G3 = await get('/awd/recount?sscc=' + S2);
+  check('phone: the list = only the ✂ recount spot (30-3-4=50 @ C2=1-1-1, its 3 Amazon boxes: Box 1-1 ✅ done by TS · PALLET 3); a box before a label → "Scan the AMAZON BOX LABEL first"; Box 1-1 again → ⛔ already DONE; a label not on my recount list (31-1-1) → ❌ NOT on your list',
+    /30-3-4=50/.test(list0) && !/23-2-3=2/.test(list0) && /Box 1-1 · 6 bag\(s\) — ✅ done by TS · PALLET 3/.test(list0) && /Scan the AMAZON BOX LABEL first/.test(r0)
+      && /already DONE — recounted by TS/.test(rDone) && /NOT on your Scan for Recount list/.test(rOff), { list0: list0.slice(0, 600), r0, rDone, rOff });
+  check('…Box 1-2: 2️⃣ outside box → another label mid-way = "Finish Box 1-2 first"; 31-1-1=50 → ❌ WRONG BOX (no Stock Out); 30-3-4=50 → ✅ RIGHT BOX, that spot\'s Stock Out sent (same as ✓ on the Pull List) → 3️⃣ one bag: 31-1-1=5X → ❌ WRONG ITEM; 30-3-4=5X → "Put 6 bag(s) in the new box" + ✅ 6 bags in, box SEALED',
+    /2️⃣ Scan the OUTSIDE BOX/.test(s1) && /Finish Box 1-2 first/.test(rMid) && /WRONG BOX — this is 31-1-1=50/.test(rWrongBox) && subA === 0
+      && submitted.join() === '0' && pull[0].scanVerified && /\[RECOUNT: outside box 30-3-4=50 = 30-3-4=50, Amazon Box 1-2\]/.test(pull[0].scanNote) && /RIGHT BOX/.test(rRight) && /3️⃣/.test(s2)
+      && /WRONG ITEM in this box — 31-1-1=5X/.test(rWrongBag) && /4️⃣ Count 6 bags/.test(s3) && /font-size:30px">6</.test(rSeal) && /✅ 6 bags in, box SEALED/.test(rSeal), { s1, rMid, rWrongBox, s2, rWrongBag, s3 });
+  check('…sealed → 5️⃣ PALLET: a location → "not a PALLET label"; PALLET 4 → ✅ Box 1-2 on PALLET 4, "Scan the NEXT label"; server: done by TS on PALLET 4, the wrong box / wrong bag kept in its log',
+    /5️⃣ Scan the PALLET/.test(s4) && /not a PALLET label/.test(rNotPal) && /✅ Box 1-2 on PALLET 4/.test(rPal) && /NEXT AMAZON BOX LABEL/.test(s5)
+      && G3.row.status === 'done' && G3.row.pallet === 4 && G3.row.by_user === 'TS' && G3.log.filter(x => /^wrong/.test(x.step)).length >= 3
+      && /Box 1-2 · 6 bag\(s\) — ✅ done by TS · PALLET 4/.test(list1), { s4, rPal, log: G3.log.map(x => x.step) });
+  // the Pull List: ✂ recount items are no longer on the Stock Out Pull List — a note says where they went
+  check('…✂ RECOUNT items (kind extra) are not on the Stock Out Pull List any more (a note "N ✂ RECOUNT spots are on the 🔢 Scan for Recount tab"); ✂ Put on the Pull List says "on 🔢 Scan for Recount"; the 🔢 tab (only its card shows); 🧩 check marks; /awd/recount is an outbox path (offline: sent once)',
+    /function invPullInTab\(x\) \{ return !\(x && x\.dest === 'company' && x\.awdKind === 'extra'\) /.test(inv) && /function invPullIsRecount\(x\) \{ return !!\(x && x\.dest === 'company' && x\.awdKind === 'extra'\); \}/.test(inv)
+      && /RECOUNT spot' \+ \(rcN === 1 \? ' is' : 's are'\) \+ ' on the <u>🔢 Scan for Recount<\/u> tab/.test(inv) && /cut === 'extra' \? ' on 🔢 Scan for Recount/.test(inv)
+      && /id="bco-sub-recount" onclick="invBcoSub\('recount'\)">🔢 Scan for Recount/.test(inv) && /body\.inv-bco\[data-bco="recount"\] #inv-recount-card \{ display:block !important; \}/.test(inv)
+      && /key: 'recount'[^\n]*sel: '#inv-recount-card'/.test(xa) && /key: 'rcnhint'[^\n]*sel: '#inv-pull-rcn-hint'/.test(xa) && /OUTBOX_PATHS\.add\('\/awd\/recount'\)/.test(wk), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
