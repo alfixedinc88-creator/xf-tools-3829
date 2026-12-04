@@ -25112,7 +25112,10 @@ async function shipPackageCheck(url, env) {
     const partNum = exact.length ? up(exact[0].part_num) : '';
     const name = (src.find(x => x.name) || {}).name || '';
     const pcs = await _psPiecesPerCase(env, bin, sku).catch(() => 0);
-    const parent = partNum ? mlParent(partNum) : (bin || mlParent(sku));
+    // 🧭 Owner (2026-12-04, order XF1651: needs 202-4-13=1, scanned a 202-4-13=10XX bag → "❌ WRONG ITEM", "→ shelf C1"): an order SKU that is
+    // not its own SKU Mgr row took the Veeqo bin as its family — and that bin was a shelf spot ("C1=1-3-11" → "C1"), not a part #. A bin is
+    // the family only when it IS a part # family (23-2-3, 24-2-1&2); a shelf spot → the order SKU's own part # (202-4-13).
+    const parent = partNum ? mlParent(partNum) : (bin && _psIsFamilyCode(bin) ? bin : mlParent(sku));
     const spots = src.filter(x => parseFloat(x.cases) > 0 && x.location).slice(0, 8)
       .map(x => ({ location: up(x.location), cases: parseFloat(x.cases) || 0, partNum: up(x.part_num), pcs: parseFloat(x.units_per_case) || 0 }));
     const upcs = partNum ? await d1All(env, 'SELECT sku, inside_upc, outside_upc FROM upc WHERE UPPER(TRIM(sku)) = ? LIMIT 5', [partNum]).catch(() => []) : [];
