@@ -28,6 +28,14 @@ Reorder → 📜 Rules (no double count) shows the same rules on the page.
    not touched.
 9. **Everything reads the same lines.** The Reorder Planner, 📊 Stock Levels and SKU Mgr's 🚢 incoming all use them:
    what to order = sales need − SKU Mgr − FBA − on the water − still owed.
+10. **✗ Clear** (owner 2026-12-04, 📋 What's left → ⬆ Compare with the vendor's sheet → ❌ "On our list but NOT on the
+    vendor's sheet"). After asking the vendor, a ❌ line can be cleared so our list matches the manufacturer: its still owed
+    goes to 0 (one `reorder_cleared` row per clear, in 📜 History with who, why and before → after). The order's What's left
+    shows it as "✗ cleared" and **ordered = shipped + cleared + still owed**. **↩ Put back** makes it still owed again.
+    - Only the units the page showed are cleared. A line that changed since the compare, or a second click, is refused.
+    - The same order sheet imported again keeps **ordered − shipped − cleared**, so it never comes back by itself.
+    - What containers took off the line is not touched. Importing that container again or 🗑 Removing it puts back
+      only what the container took, never the cleared pieces. 🗑 Removing the whole order closes its clears.
 
 **Where to check:**
 - Reorder → 📋 Still with the vendor: ordered − shipped = still owed ✓, by vendor, with order and ship dates.
@@ -36,6 +44,7 @@ Reorder → 📜 Rules (no double count) shows the same rules on the page.
 - 📊 Stock Levels (✅ adds up to SKU Mgr + Reorder).
 - Every import, take and receive is in Reorder → 📜 History.
 
-Code: `reorderIncomingTake`, `reorderCatalogImport` (subtracts `reorder_take` when an order is re-imported),
+Code: `reorderIncomingTake`, `reorderCatalogImport` (subtracts `reorder_take` and `reorder_cleared` when an order is re-imported),
+`reorderOrderClear` (✗ Clear / ↩ Put back),
 `reorderPutBackTakes`, `/reorder/fix/incoming-receive`, `reorderOrdersStatus`, `inventoryStockOverview`.
 Checks: the "Orders and containers" block in `tests/keep-working.test.mjs`.

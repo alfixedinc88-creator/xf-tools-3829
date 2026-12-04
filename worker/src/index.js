@@ -2936,6 +2936,11 @@ async function reorderFixTables(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_take (from_title TEXT NOT NULL, to_title TEXT NOT NULL, part TEXT NOT NULL,
     units REAL NOT NULL, PRIMARY KEY (from_title, to_title, part))`).run();
   await env.DB.prepare('ALTER TABLE reorder_take ADD COLUMN cases REAL').run().catch(() => {});
+  // ✗ Cleared off an order (owner 2026-12-04): a line the vendor's sheet of what they still have does NOT list — taken off
+  // "still owed" so our list matches the manufacturer. One row per clear (kept for the record); undone_at set by ↩ Put back.
+  // An order sheet imported again keeps ordered − shipped − cleared, so a cleared line never comes back by itself.
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_cleared (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, part TEXT NOT NULL,
+    units REAL NOT NULL, cases REAL, file TEXT, reason TEXT, by_user TEXT, at TEXT, undone_at TEXT, undone_by TEXT)`).run();
   // When an order was first imported (never moves on re-import) — its place in line for FIFO.
   await env.DB.prepare('ALTER TABLE reorder_title ADD COLUMN created_at TEXT').run().catch(() => {});
   await env.DB.prepare('UPDATE reorder_title SET created_at = updated_at WHERE created_at IS NULL').run().catch(() => {});
@@ -3083,6 +3088,10 @@ async function reorderCatalogImport(request, env, session) {
   const shippedOff = {}, alreadyShipped = [];
   if (stage === 'production') ((await env.DB.prepare('SELECT part, SUM(units) AS u, SUM(cases) AS c FROM reorder_take WHERE from_title = ? GROUP BY part').bind(title).all()).results || [])
     .forEach(r => { shippedOff[r.part] = { u: r.u || 0, c: r.c }; });
+  // ✗ What was cleared off this order (not on the vendor's sheet) stays off too.
+  const clearedOff = {};
+  if (stage === 'production') ((await env.DB.prepare('SELECT part, SUM(units) AS u FROM reorder_cleared WHERE title = ? AND undone_at IS NULL GROUP BY part').bind(title).all()).results || [])
+    .forEach(r => { clearedOff[r.part] = r.u || 0; });
   // 💲 Price per piece from this file → the vendor sheet (catalog) keeps the
   // newest price; each change goes to reorder_price_history.
   const oldPrice = {}; Object.keys(priceWas).forEach(k => { oldPrice[k] = priceWas[k].price; });
@@ -3117,9 +3126,9 @@ async function reorderCatalogImport(request, env, session) {
       else noCaseQty.push({ part, cases: num(r.cases), row: t(r.src_rows || r.row) });
     }
     let cs = num(r.cases);
-    if (title && q > 0 && shippedOff[part] && shippedOff[part].u > 0) {
-      const sh = shippedOff[part].u, left = q - sh;
-      alreadyShipped.push({ part, ordered: q, shipped: sh, left: Math.max(0, left) });
+    if (title && q > 0 && ((shippedOff[part] && shippedOff[part].u > 0) || clearedOff[part] > 0)) {
+      const sh = shippedOff[part] ? shippedOff[part].u || 0 : 0, cl = clearedOff[part] || 0, left = q - sh - cl;
+      alreadyShipped.push(Object.assign({ part, ordered: q, shipped: sh, left: Math.max(0, left) }, cl > 0 ? { cleared: cl } : {}));
       if (left <= 1e-9) { stmts.push(env.DB.prepare('DELETE FROM reorder_incoming WHERE title = ? AND part = ?').bind(title, part)); q = 0; }
       else { if (Number.isFinite(cs) && cs > 0) cs = Math.round(cs * left / q * 100) / 100; q = left; }
     }
@@ -3273,24 +3282,27 @@ async function reorderOrdersStatus(env) {
   const orders = (await env.DB.prepare(`SELECT title, created_at, updated_at FROM reorder_title WHERE stage = 'production'`).all()).results || [];
   const inc = (await env.DB.prepare(`SELECT title, part, qty, vendor FROM reorder_incoming`).all()).results || [];
   const takes = (await env.DB.prepare('SELECT from_title, to_title, part, units FROM reorder_take').all()).results || [];
+  const clears = (await env.DB.prepare('SELECT id, title, part, units, file, by_user, at FROM reorder_cleared WHERE undone_at IS NULL ORDER BY id').all()).results || [];
   const stage = {}, tDate = {}; ((await env.DB.prepare('SELECT title, stage, created_at, updated_at FROM reorder_title').all()).results || []).forEach(r => { stage[r.title] = r.stage; tDate[r.title] = reorderOrderDate(r.title, r.created_at || r.updated_at); });
   const onWay = new Set(inc.map(r => r.title));
   const vendorOf = {}; inc.forEach(r => { if (r.vendor) vendorOf[r.title] = reorderVendorName(r.vendor); });
   const out = [];
   for (const o of orders) {
-    const L = {}, line = p => (L[p] = L[p] || { part: p, pack: reorderExtractPackSize(p), left: 0, shipped: 0, by: {} });
+    const L = {}, line = p => (L[p] = L[p] || { part: p, pack: reorderExtractPackSize(p), left: 0, shipped: 0, cleared: 0, clears: [], by: {} });
     inc.filter(r => r.title === o.title).forEach(r => { line(r.part).left += r.qty || 0; });
     const cont = {};
     takes.filter(t => t.from_title === o.title).forEach(t => { const l = line(t.part); l.shipped += t.units || 0; l.by[t.to_title] = (l.by[t.to_title] || 0) + (t.units || 0);
       const c = cont[t.to_title] = cont[t.to_title] || { title: t.to_title, date: tDate[t.to_title] && tDate[t.to_title] !== '9999-12-31' ? tDate[t.to_title] : '', units: 0, pcs: 0, status: onWay.has(t.to_title) ? 'on the way' : 'received' }; c.units += t.units || 0; c.pcs += (t.units || 0) * l.pack; });
-    const lines = Object.values(L).map(l => ({ part: l.part, pack: l.pack, ordered: l.left + l.shipped, shipped: l.shipped, left: l.left,
-      orderedPcs: (l.left + l.shipped) * l.pack, shippedPcs: l.shipped * l.pack, leftPcs: l.left * l.pack, by: l.by })).sort((a, c) => a.part.localeCompare(c.part));
+    // ✗ cleared off the order (not on the vendor's sheet of what they still have): ordered = shipped + cleared + still owed.
+    clears.filter(c => c.title === o.title).forEach(c => { const l = line(c.part); l.cleared += c.units || 0; l.clears.push({ id: c.id, units: c.units, pcs: (c.units || 0) * l.pack, file: c.file || '', by: c.by_user || '', at: c.at || '' }); });
+    const lines = Object.values(L).map(l => ({ part: l.part, pack: l.pack, ordered: l.left + l.shipped + l.cleared, shipped: l.shipped, cleared: l.cleared, left: l.left,
+      orderedPcs: (l.left + l.shipped + l.cleared) * l.pack, shippedPcs: l.shipped * l.pack, clearedPcs: l.cleared * l.pack, leftPcs: l.left * l.pack, clears: l.clears, by: l.by })).sort((a, c) => a.part.localeCompare(c.part));
     if (!lines.length) continue; // removed / never had lines
     const sum = k => lines.reduce((a, l) => a + l[k], 0);
     const vendor = vendorOf[o.title] || Object.keys(cont).map(k => vendorOf[k]).find(Boolean) || '';
     out.push({ title: o.title, orderDate: reorderOrderDate(o.title, o.created_at || o.updated_at), vendor, parts: lines.length,
-      partsLeft: lines.filter(l => l.left > 1e-9).length, ordered: sum('ordered'), shipped: sum('shipped'), left: sum('left'),
-      orderedPcs: sum('orderedPcs'), shippedPcs: sum('shippedPcs'), leftPcs: sum('leftPcs'),
+      partsLeft: lines.filter(l => l.left > 1e-9).length, ordered: sum('ordered'), shipped: sum('shipped'), cleared: sum('cleared'), left: sum('left'),
+      orderedPcs: sum('orderedPcs'), shippedPcs: sum('shippedPcs'), clearedPcs: sum('clearedPcs'), leftPcs: sum('leftPcs'),
       fullyShipped: !lines.some(l => l.left > 1e-9), containers: Object.values(cont), lines });
   }
   // Description of each line, read-only — same sources as the 📋 Import
@@ -3420,6 +3432,61 @@ async function reorderOrderCompare(request, env, session) {
     + `${lines.filter(l => l.status === 'differ').length} different, ${lines.filter(l => l.status === 'notOnVendor').length} not on the vendor's sheet, ${lines.filter(l => l.status === 'notOurs').length} not in our system`
     + (notCounted.length ? `, ${notCounted.length} not counted` : '') + ' (nothing changed)');
   return _roResp({ ok: true, title, vendor, orders: [...orders].sort(), lines, notCounted, totals });
+}
+// POST /reorder/fix/order-clear { lines:[{ order, part, units }], file, reason } — ✗ Clear (owner 2026-12-04: "something I can
+// click to make it clear on our listing, so we can match it up to our manufacturer"): a line still owed on our 🏭 order that the
+// vendor's sheet of what they still have does NOT list comes off "still owed" (units → 0). Each clear is kept (reorder_cleared)
+// and in 🕘 History with before → after; the order's What's left shows it as "✗ cleared" (ordered = shipped + cleared + still
+// owed). Shipped units (reorder_take) are not touched. `units` must still be what the page showed — a line that changed since
+// the compare is refused (compare again), so a double click never clears twice.
+// POST { undo: id } — ↩ Put back: the cleared units go back on the order as still owed.
+async function reorderOrderClear(request, env, session) {
+  await reorderFixTables(env);
+  const b = await request.json().catch(() => ({}));
+  const who = _roWho(session), now = new Date().toISOString(), r3 = x => Math.round(x * 1000) / 1000, num = v => parseFloat(String(v == null ? '' : v).replace(/,/g, ''));
+  const owedOf = async t => r3(((await env.DB.prepare('SELECT COALESCE(SUM(qty), 0) AS u FROM reorder_incoming WHERE title = ?').bind(t).first()) || {}).u || 0);
+  const isOrder = async t => { const st = await env.DB.prepare('SELECT stage FROM reorder_title WHERE title = ?').bind(t).first(); return !!(st && st.stage === 'production'); };
+  if (b.undo != null) {
+    const c = await env.DB.prepare('SELECT * FROM reorder_cleared WHERE id = ?').bind(parseInt(b.undo, 10) || 0).first();
+    if (!c || c.undone_at) return _roResp({ ok: false, error: c ? 'Already put back' : 'Not found' }, 400);
+    if (!(await isOrder(c.title))) return _roResp({ ok: false, error: `"${c.title}" is not an open 🏭 order any more` }, 400);
+    const before = await owedOf(c.title), line = await env.DB.prepare('SELECT qty, cases FROM reorder_incoming WHERE title = ? AND part = ?').bind(c.title, c.part).first();
+    const vendor = line ? null : ((await env.DB.prepare("SELECT vendor FROM reorder_incoming WHERE title = ? AND vendor != '' LIMIT 1").bind(c.title).first()) || {}).vendor || '';
+    await env.DB.batch([
+      line ? env.DB.prepare('UPDATE reorder_incoming SET qty = ?, cases = ?, updated_at = ? WHERE title = ? AND part = ?')
+        .bind(r3((line.qty || 0) + c.units), c.cases != null ? r3((line.cases || 0) + c.cases) : line.cases, now, c.title, c.part)
+        : env.DB.prepare('INSERT INTO reorder_incoming (title, part, qty, vendor, updated_at, raw_part, src_rows, cases) VALUES (?,?,?,?,?,?,?,?)')
+          .bind(c.title, c.part, c.units, vendor, now, c.part, 'put back (was ✗ cleared)', c.cases),
+      env.DB.prepare('UPDATE reorder_cleared SET undone_at = ?, undone_by = ? WHERE id = ? AND undone_at IS NULL').bind(now, who, c.id)]);
+    const after = await owedOf(c.title), pcs = r3(c.units * reorderExtractPackSize(c.part));
+    await reorderLog(env, who, 'incoming-line', c.part, `↩ Put back ${c.part} on order "${c.title}": ${c.units} units (${pcs} pcs) still owed again (it was ✗ cleared ${String(c.at || '').slice(0, 10)} by ${c.by_user || '?'})`
+      + ` · "${c.title}" ${before} → ${after} units`);
+    return _roResp({ ok: true, undone: c.id, title: c.title, part: c.part, units: c.units, before, after });
+  }
+  const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 500), file = String(b.file || '').slice(0, 80), reason = String(b.reason || '').trim().slice(0, 150);
+  const cleared = [], refused = [], before = {}, after = {};
+  for (const l of lines) {
+    const title = String(l.order || '').trim(), part = String(l.part || '').trim(), units = r3(num(l.units));
+    if (!title || !part) { refused.push({ order: title, part, why: 'order and part # needed' }); continue; }
+    if (!(await isOrder(title))) { refused.push({ order: title, part, why: 'not an open 🏭 order' }); continue; }
+    const row = await env.DB.prepare('SELECT qty, cases FROM reorder_incoming WHERE title = ? AND part = ?').bind(title, part).first();
+    if (!row || !(row.qty > 1e-9)) { refused.push({ order: title, part, why: 'nothing still owed on this order (already cleared?)' }); continue; }
+    if (!(Math.abs(row.qty - units) < 0.001)) { refused.push({ order: title, part, why: `still owed is now ${r3(row.qty)} units, not ${units} — compare again` }); continue; }
+    if (!(title in before)) before[title] = await owedOf(title);
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO reorder_cleared (title, part, units, cases, file, reason, by_user, at) VALUES (?,?,?,?,?,?,?,?)').bind(title, part, r3(row.qty), row.cases, file, reason, who, now),
+      // The line goes (like an order line fully shipped on re-import); what containers took off it stays, so 🗑 Remove /
+      // importing that container again still puts it back on this order (reorderPutBackTakes re-creates the line).
+      env.DB.prepare('DELETE FROM reorder_incoming WHERE title = ? AND part = ?').bind(title, part)]);
+    const pcs = r3(row.qty * reorderExtractPackSize(part));
+    cleared.push({ order: title, part, units: r3(row.qty), cases: row.cases, pcs });
+    after[title] = await owedOf(title);
+    await reorderLog(env, who, 'incoming-line', part, `✗ Cleared ${part} on order "${title}": ${r3(row.qty)} units${row.cases ? ', ' + row.cases + ' boxes' : ''} (${pcs} pcs) still owed → 0`
+      + ` — not on the vendor's sheet of what they still have${file ? ' (' + file + ')' : ''}${reason ? ' — ' + reason : ''} · "${title}" ${before[title]} → ${after[title]} units (↩ Put back on the order's What's left)`);
+    before[title] = after[title];
+  }
+  const clearedUnits = r3(cleared.reduce((a, c) => a + c.units, 0)), clearedPcs = r3(cleared.reduce((a, c) => a + c.pcs, 0));
+  return _roResp({ ok: true, cleared, refused, clearedUnits, clearedPcs });
 }
 // Run statements in D1 batches of 50 — one call per batch, so a big
 // container (600+ part #s) stays far under the Worker's ~1,000 D1 calls per
@@ -11831,6 +11898,8 @@ const _app = {
         // An order removed: containers that took from it no longer put units back into it.
         const dropped = await env.DB.prepare('SELECT COUNT(*) AS n FROM reorder_take WHERE from_title = ?').bind(title).first();
         if (dropped && dropped.n) await env.DB.prepare('DELETE FROM reorder_take WHERE from_title = ?').bind(title).run();
+        // …and what was ✗ cleared off it is closed, so the same title imported again starts fresh.
+        await env.DB.prepare("UPDATE reorder_cleared SET undone_at = ?, undone_by = 'order removed' WHERE title = ? AND undone_at IS NULL").bind(new Date().toISOString(), title).run().catch(() => {});
         const backBy = {}; back.forEach(p => { backBy[p.from_title] = (backBy[p.from_title] || 0) + (p.units || 0); });
         const backTxt = Object.keys(backBy).map(k => `"${k}" +${Math.round(backBy[k])}`).join(', ');
         await reorderLog(env, _roWho(roCs || session), 'incoming', title, `Removed on-the-way "${title}" (${it.n || 0} part #s, ${Math.round(it.u || 0)} units)${b.reason ? ' — ' + String(b.reason).slice(0, 100) : ''}`
@@ -11857,6 +11926,7 @@ const _app = {
       if (url.pathname === '/reorder/fix/pallets' && method === 'POST') return await reorderSavePallets(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/orders-status' && method === 'GET') return await reorderOrdersStatus(env);
       if (url.pathname === '/reorder/fix/order-compare' && method === 'POST') return await reorderOrderCompare(request, env, roCs || session);
+      if (url.pathname === '/reorder/fix/order-clear' && method === 'POST') return await reorderOrderClear(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/incoming-take' && method === 'POST') return await reorderIncomingTake(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/weights' && method === 'POST') return await reorderFillWeights(request, env, roCs || session);
       if (url.pathname === '/reorder/fix/titles' && method === 'GET') {

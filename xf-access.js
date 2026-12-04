@@ -383,6 +383,7 @@ document.addEventListener('input', function (e) {
         { key: 'onway', label: 'On the way', sel: '#rvo-inc' },
         { key: 'ordered', label: 'Ordered', sel: '#rvo-ord' },
         { key: 'vcompare', label: "⬆ Compare with the vendor's sheet (What's left: what they still have)", sel: '.rvo-vcmp-btn' },
+        { key: 'vclear', label: "✗ Clear ❌ lines not on the vendor's sheet / ↩ Put back (What's left)", sel: '.rvo-vcmp-clr, .rvo-clr-undo' },
         { key: 'history', label: '🕘 History', sel: '#rvo-hist-box' },
         { key: 'fixes', label: '📝 Saved fixes', sel: '#rvo-fixes-box' } ] },
       { key: 'po', label: '📦 PO Cases', sel: '#ro-tab-po', parts: [
