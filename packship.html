@@ -5346,11 +5346,14 @@ window.psLcGrabSubmit = function() {
   fetch(PS_WORKER + '/ship/stock-check', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cred-Token': psCredToken },
     body: JSON.stringify({ items: selected.map(function(x) { return { sku: x.ctx.sku, bin: x.ctx.bin }; }) }) })
     .then(function(r) { return r.json(); }).then(function(cd) {
-      var res = (cd && cd.results) || [], none = [], real = [];
-      selected.forEach(function(x, i) { if (res[i] && res[i].noStockFound) none.push(x); else real.push(x); });
+      var res = (cd && cd.results) || [];
       if (btn) btn.textContent = '⚠ Shelf empty — send checked items to grab';
-      window._psNostockFrom = 'labelcheck';
-      _psShowNostockConfirmModal(selected, real, none, btn, wrap);
+      (typeof _psHeldGate === 'function' ? _psHeldGate : function(a, b, go) { go(); })(selected, res, function() { // 🔒 held for Big Company → asked first (owner 2026-12-04)
+        var none = [], real = [];
+        selected.forEach(function(x, i) { if ((res[i] && res[i].noStockFound) || x.heldChoice === 'save') none.push(x); else real.push(x); });
+        window._psNostockFrom = 'labelcheck';
+        _psShowNostockConfirmModal(selected, real, none, btn, wrap);
+      }, function() { if (btn) btn.disabled = false; });
     }).catch(function(e) { if (btn) { btn.disabled = false; btn.textContent = '⚠ Shelf empty — send checked items to grab'; } _psToast('Stock check failed — ' + e.message, 'err'); });
 };
 
@@ -7351,13 +7354,16 @@ window.psSubmitNoStock = function() {
     body: JSON.stringify({ items: selected.map(function(s){ return { sku: s.ctx.sku, bin: s.ctx.bin }; }) })
   }).then(function(r) { return r.json(); }).then(function(checkData) {
     var checkResults = (checkData && checkData.results) || [];
-    var noStockSel = [], realSel = [];
-    selected.forEach(function(s, i) {
-      var r = checkResults[i];
-      if (r && r.noStockFound) noStockSel.push(s); else realSel.push(s);
-    });
     if (btn) btn.textContent = '⚠ Report Selected as Out of Stock';
-    _psShowNostockConfirmModal(selected, realSel, noStockSel, btn, subEl);
+    // 🔒 every case left held for a locked Big Company shipment → ask first (still get it / save it for Big Company / exit)
+    (typeof _psHeldGate === 'function' ? _psHeldGate : function(a, b, go) { go(); })(selected, checkResults, function() {
+      var noStockSel = [], realSel = [];
+      selected.forEach(function(s, i) {
+        var r = checkResults[i];
+        if ((r && r.noStockFound) || s.heldChoice === 'save') noStockSel.push(s); else realSel.push(s);
+      });
+      _psShowNostockConfirmModal(selected, realSel, noStockSel, btn, subEl);
+    }, function() { if (btn) btn.disabled = false; });
   }).catch(function(e) {
     if (btn) { btn.disabled = false; btn.textContent = '⚠ Report Selected as Out of Stock'; }
     _psToast('Stock check failed — ' + e.message, 'err');
@@ -7373,6 +7379,34 @@ window.psSubmitNoStock = function() {
 // whatever the Confirm/Cancel buttons need since the modal itself has no
 // arguments to pass.
 var _psNostockPending = null;
+// 🔒 Owner (2026-12-04, 30-3-6: Stock Out Reports said "Nothing free to grab … 1 held for Big Company (locked shipment STAR-…)"): "if it is locked
+// for Big Company, stop it on the Picking and give the option: still getting it / save it for Big Company / exit — so when they see me they can ask
+// me to figure out what to do". Every case left held → this pop-up first. Still get it → goes to Stock Out Reports, which may take the held case;
+// Save it → the order is set aside (🚫 No Stock Found, "kept for Big Company"); Exit → nothing sent, the label put aside to ask.
+function _psHeldGate(selected, results, go, exit) {
+  var held = []; selected.forEach(function(s, i) { var r = results[i]; s.heldChoice = null; s.heldFor = null; if (r && r.heldOnly && !r.noStockFound) held.push({ s: s, h: r.heldOnly }); });
+  if (!held.length) return go();
+  var e = _psAlEsc, ov = document.getElementById('ps-held-overlay');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'ps-held-overlay'; ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px'; document.body.appendChild(ov); }
+  var btn = function(k, bg, fg, bd, txt) { return '<button type="button" class="ps-held-btn" data-k="' + k + '" style="width:100%;padding:13px;margin-top:8px;border-radius:10px;border:2px solid ' + bd + ';background:' + bg + ';color:' + fg + ';font-weight:800;font-size:15px;cursor:pointer">' + txt + '</button>'; };
+  ov.innerHTML = '<div style="background:var(--bg2,#fff);border-radius:14px;max-width:440px;width:100%;padding:18px 18px 14px;border:3px solid #b45309">'
+    + '<div style="font-size:18px;font-weight:900;color:#92400E">🔒 Held for Big Company — STOP</div>'
+    + held.map(function(x) { return '<div style="margin-top:8px;padding:9px 10px;border-radius:9px;background:#fef3c7;color:#78350f;font-size:13.5px;line-height:1.45">'
+      + '<b style="font-family:var(--mono)">' + e(x.s.ctx.bin || x.s.ctx.sku) + '</b> × ' + x.s.qty + ' cs — ' + x.h.total + ' case(s) on the shelves, <b>all held</b> for the Big Company shipment <b>' + e((x.h.ships || []).join(', ')) + '</b> (kept for its Amazon labels).</div>'; }).join('')
+    + '<div style="font-size:12.5px;color:var(--text2,#4a5060);margin-top:8px">Not sure? Tap <b>Exit</b>, put the label aside and ask.</div>'
+    + btn('take', '#15803D', '#fff', '#15803D', '🟢 Still get it — take it from the Big Company case')
+    + btn('save', '#fff', '#92400E', '#b45309', '🔒 Save it for Big Company — set this order aside')
+    + btn('exit', '#fff', 'var(--text2,#4a5060)', 'var(--border,#dde0e6)', '✕ Exit — put the label aside, ask first')
+    + '</div>';
+  ov.style.display = 'flex';
+  if (typeof _psSpeakAlert === 'function') try { _psSpeakAlert('Held for Big Company. Please ask before you take it.'); } catch (er) {}
+  ov.querySelectorAll('.ps-held-btn').forEach(function(b) { b.onclick = function() {
+    var k = b.getAttribute('data-k'); ov.style.display = 'none';
+    if (k === 'exit') { _psToast('✕ Nothing sent — put the label aside and ask what to do (held for Big Company)', 'err'); if (exit) exit(); return; }
+    held.forEach(function(x) { x.s.heldChoice = k; x.s.heldFor = (x.h.ships || []).join(', '); });
+    go();
+  }; });
+}
 
 function _psShowNostockConfirmModal(selected, realSel, noStockSel, btn, subEl) {
   _psNostockPending = { selected: selected, realSel: realSel, noStockSel: noStockSel, btn: btn, subEl: subEl };
@@ -7383,7 +7417,7 @@ function _psShowNostockConfirmModal(selected, realSel, noStockSel, btn, subEl) {
       +   '<div style="font-size:14px;font-weight:800;color:var(--red);display:flex;align-items:center;gap:6px">⚠️ Report to Inventory</div>'
       +   '<div style="font-size:11px;color:var(--red);opacity:.85;margin-top:2px">' + realSel.length + ' item' + (realSel.length !== 1 ? 's' : '') + ' — goes to Inventory\'s Stock Out Reports</div>'
       +   '<div style="margin-top:8px;font-family:var(--mono);font-size:12.5px;color:var(--text)">'
-      +     realSel.map(function(s){ return '<div style="padding:2px 0">• ' + (s.ctx.bin || s.ctx.sku) + ' × ' + s.qty + ' cs</div>'; }).join('')
+      +     realSel.map(function(s){ return '<div style="padding:2px 0">• ' + (s.ctx.bin || s.ctx.sku) + ' × ' + s.qty + ' cs' + (s.heldChoice === 'take' ? ' <span style="color:#92400E;font-family:var(--sans);font-weight:700">🔒 still get it (held for Big Company)</span>' : '') + '</div>'; }).join('')
       +   '</div>'
       + '</div>';
   }
@@ -7392,7 +7426,7 @@ function _psShowNostockConfirmModal(selected, realSel, noStockSel, btn, subEl) {
       +   '<div style="font-size:14px;font-weight:800;color:var(--purple);display:flex;align-items:center;gap:6px">🚫 No Stock Found</div>'
       +   '<div style="font-size:11px;color:var(--purple);opacity:.85;margin-top:2px">' + noStockSel.length + ' item' + (noStockSel.length !== 1 ? 's' : '') + ' — already showed empty in our records, nothing new goes to Inventory</div>'
       +   '<div style="margin-top:8px;font-family:var(--mono);font-size:12.5px;color:var(--text)">'
-      +     noStockSel.map(function(s){ return '<div style="padding:2px 0">• ' + (s.ctx.bin || s.ctx.sku) + ' × ' + s.qty + ' cs</div>'; }).join('')
+      +     noStockSel.map(function(s){ return '<div style="padding:2px 0">• ' + (s.ctx.bin || s.ctx.sku) + ' × ' + s.qty + ' cs' + (s.heldChoice === 'save' ? ' <span style="color:#92400E;font-family:var(--sans);font-weight:700">🔒 kept for Big Company</span>' : '') + '</div>'; }).join('')
       +   '</div>'
       + '</div>';
   }
@@ -7438,7 +7472,8 @@ window._psNostockConfirmAccept = function() {
       body: JSON.stringify({
         tracking: s.ctx.tracking, orderNum: s.ctx.orderNum, sku: s.ctx.sku,
         binLocation: s.ctx.bin, quantity: s.qty, initials: psInitials,
-        pickDate: window._psPickNoStockDate || undefined
+        pickDate: window._psPickNoStockDate || undefined,
+        heldChoice: s.heldChoice || undefined, heldFor: s.heldFor || undefined // 🔒 what was chosen for a case held for Big Company
       })
     }).then(function(r) { return r.json(); });
   })).then(function(results) {

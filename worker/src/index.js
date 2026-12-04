@@ -25688,6 +25688,9 @@ async function _ensureShipD1TablesRun(env) {
   await env.DB.prepare('ALTER TABLE ship_nostock_log ADD COLUMN found_location TEXT').run().catch(()=>{});
   await env.DB.prepare('ALTER TABLE ship_nostock_log ADD COLUMN matched_master_list_id INTEGER').run().catch(()=>{});
   await env.DB.prepare('ALTER TABLE ship_nostock_log ADD COLUMN master_list_updated INTEGER').run().catch(()=>{});
+  // 🔒 Owner (2026-12-04): the only cases left were held for a locked Big Company shipment — what Picking chose (take / save) and for which shipment
+  await env.DB.prepare('ALTER TABLE ship_nostock_log ADD COLUMN held_choice TEXT').run().catch(()=>{});
+  await env.DB.prepare('ALTER TABLE ship_stockout_log ADD COLUMN held_choice TEXT').run().catch(()=>{});
   // Optional part # the picker typed in the "Found It" form (see
   // _invFindMasterListRowsForPartNum) — recorded purely for the History
   // view / audit trail, same pattern as found_cases/found_location above.
@@ -26802,16 +26805,35 @@ async function _invFindMasterListRowsForPartNumPrefix(env, prefix) {
 // already known — just set it aside") without writing anything yet.
 // shipReportStockout below re-checks authoritatively at submit time either
 // way, so this is purely for building an accurate confirmation message.
+// 🔒 Owner (2026-12-04, 30-3-6: "Nothing free to grab … 1 held for Big Company (locked shipment STAR-…)" only showed up on Stock Out Reports):
+// the item's part # family (the bin code, else the SKU) → cases in SKU Mgr, how many a locked AWD shipment still holds, and which shipments.
+async function _psHeldInfo(env, bin, sku) {
+  if (!env.DB) return null;
+  const b = String(bin || '').trim().toUpperCase(), s = String(sku || '').trim().toUpperCase();
+  const fam = _psIsFamilyCode(b) ? b : _psIsFamilyCode(s) ? s : ''; if (!fam) return null;
+  try {
+    const rows = (await env.DB.prepare(_PS_FAMILY_SQL('part_num, location, cases')).bind(..._psFamilyParams(fam)).all()).results || [];
+    const H = await awdHeldMap(env); let total = 0, held = 0; const ships = [];
+    rows.forEach(r => { const c = parseFloat(r.cases) || 0; if (c <= 0) return; total += c;
+      const h = H[String(r.part_num || '').toUpperCase() + '|' + spotKey(r.location)]; if (!h || !(h.cases > 0)) return;
+      held += Math.min(c, h.cases); h.ships.forEach(x => { if (!ships.includes(x)) ships.push(x); }); });
+    const r3 = x => Math.round(x * 1000) / 1000;
+    return { code: fam, total: r3(total), held: r3(held), free: r3(Math.max(0, total - held)), ships };
+  } catch (e) { console.error('[Ship] held check failed for', fam, e.message); return null; }
+}
 async function shipStockCheck(request, env) {
   const b = await request.json().catch(() => ({}));
   const items = Array.isArray(b.items) ? b.items : [];
   const results = [];
   for (const it of items) {
     const cases = await _psCheckStockLevel(env, it && it.bin, it && it.sku);
+    const held = cases !== null && cases > 0 ? await _psHeldInfo(env, it && it.bin, it && it.sku) : null;
     results.push({
       sku: (it && it.sku) || '', bin: (it && it.bin) || '',
       cases, noStockFound: cases !== null && cases <= 0,
       piecesPerCase: await _psPiecesPerCase(env, it && it.bin, it && it.sku),
+      // 🔒 every case left is held for a locked Big Company shipment → Picking stops and asks (still get it / save it / exit)
+      heldOnly: held && held.held > 0 && held.free <= 0.001 ? held : null,
     });
   }
   return cors(new Response(JSON.stringify({ ok: true, results }), { headers: { 'Content-Type': 'application/json' } }));
@@ -26883,18 +26905,22 @@ async function shipReportStockout(request, env) {
   const qty = Math.max(1, parseInt(quantity, 10) || 1);
 
   const stockCases = await _psCheckStockLevel(env, binLocation, sku);
-  const noStockFound = stockCases !== null && stockCases <= 0;
+  // 🔒 Owner (2026-12-04): Picking asked first when every case left is held for a locked Big Company shipment —
+  // 'take' = still get it (Stock Out Reports may take the held case), 'save' = keep it for Big Company (this order set aside, No Stock Found list)
+  const hc = b.heldChoice === 'take' || b.heldChoice === 'save' ? b.heldChoice : '';
+  const heldNote = hc ? (hc === 'take' ? 'take' : 'save') + (b.heldFor ? ': ' + String(b.heldFor).slice(0, 120) : '') : null;
+  const noStockFound = (stockCases !== null && stockCases <= 0) || hc === 'save';
 
   if (noStockFound) {
     await env.DB.prepare(
-      `INSERT INTO ship_nostock_log (date, timestamp, tracking, order_num, sku, bin_location, carrier, reported_by, status, quantity)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`
-    ).bind(date, ts, clean, orderNum || '', sku, binLocation || '', carrier, initials.toUpperCase(), qty).run();
+      `INSERT INTO ship_nostock_log (date, timestamp, tracking, order_num, sku, bin_location, carrier, reported_by, status, quantity, held_choice)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`
+    ).bind(date, ts, clean, orderNum || '', sku, binLocation || '', carrier, initials.toUpperCase(), qty, heldNote).run();
   } else {
     await env.DB.prepare(
-      `INSERT INTO ship_stockout_log (date, timestamp, tracking, order_num, sku, bin_location, carrier, reported_by, status, quantity)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`
-    ).bind(date, ts, clean, orderNum || '', sku, binLocation || '', carrier, initials.toUpperCase(), qty).run();
+      `INSERT INTO ship_stockout_log (date, timestamp, tracking, order_num, sku, bin_location, carrier, reported_by, status, quantity, held_choice)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`
+    ).bind(date, ts, clean, orderNum || '', sku, binLocation || '', carrier, initials.toUpperCase(), qty, heldNote).run();
   }
 
   // Take the whole order off today's active picks — see comment above.
@@ -26903,7 +26929,7 @@ async function shipReportStockout(request, env) {
   ).bind(pickDate || date, clean).run();
 
   return cors(new Response(JSON.stringify({
-    ok: true, date, tracking: clean, sku, noStockFound, stockCases,
+    ok: true, date, tracking: clean, sku, noStockFound, stockCases, heldChoice: hc || null,
     removedFromPicks: (del.meta && del.meta.changes) > 0,
   }), { headers: { 'Content-Type': 'application/json' } }));
 }
@@ -27165,6 +27191,7 @@ async function shipGetNostock(url, env) {
     foundPartNum: r.found_part_num || '', foundNote: r.found_note || '',
     autoCreated: !!r.found_auto_created, needsReview: !!r.found_needs_review,
     fixAcknowledged: !!r.fix_acknowledged, fixAckBy: r.fix_ack_by || '', fixAckAt: r.fix_ack_at || '',
+    heldChoice: r.held_choice || '', // 🔒 'save: STAR-…' = kept for Big Company
   }));
   return cors(new Response(JSON.stringify({ ok: true, nostock: out, count: out.length }), {
     headers: { 'Content-Type': 'application/json' }
@@ -27456,6 +27483,7 @@ async function inventoryGetStockouts(url, env) {
     resolvedBy: r.resolved_by || '', resolvedAt: r.resolved_at || '',
     quantity: r.quantity != null ? r.quantity : 1, // pre-quantity-column rows read back as 1
     origQuantity: r.orig_quantity != null ? r.orig_quantity : null, qtyChangedBy: r.qty_changed_by || '', qtyChangedAt: r.qty_changed_at || '',
+    heldChoice: r.held_choice || '', // 🔒 'take: STAR-…' = Picking said still get it (the case held for Big Company may be taken)
   }));
   // Owner (2026-10-29): "as soon as it goes under the Pull List it should disappear from Stock Out Reports". An open report
   // that is on someone's Pull List (not grabbed yet), or in an open 💾 Saved For Later batch, says so (onPull: who / when);
