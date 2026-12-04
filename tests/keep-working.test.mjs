@@ -16463,5 +16463,22 @@ console.log('\n♻ Stock Out Big Company → ♻ Scan for relabeling → 💾 Sa
   sq.exec('DELETE FROM awd_relabel');
 }
 
+// 🏷 Owner (2026-12-04): "change it to using Amazon barcode only when we click the check box in the 'shipment builder' to the
+// 'amazon label', rest just keep it as our regular UPC code" — the vendor sheet no longer guesses from Amazon's X0… FNSKU.
+{
+  console.log('\n🏷 Reorder vendor sheet: Amazon barcode only for a listing ticked ✅ Amazon in the Shipment Builder');
+  const fsm = await import('node:fs'), rh = fsm.readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  await get('/inventory/amazon-barcode');
+  sq.prepare("INSERT INTO fba_catalog (sku, asin, fnsku, product_name) VALUES ('976-1-1=10', 'B0UNTICK01', 'X00UNTICK1', 'not ticked'), ('976-2-2=10', 'B0TICKED01', 'X00TICKED1', 'ticked'), ('976-3-3=5', 'B0OFFTICK1', 'X00OFFTIC1', 'ticked our UPC')").run();
+  await post('/inventory/amazon-barcode/choice', { items: [{ sku: '976-2-2=10', asin: 'B0TICKED01', amazon: true }, { sku: '976-3-3=5', asin: 'B0OFFTICK1', amazon: false }] });
+  const a = rh.indexOf("var amzBc = {}, amzErr = '';"), z = rh.indexOf('var amzAsk = rows.filter', a);
+  const run = new Function('W', 'wFetch', 'confirm', 'return (async function () { ' + rh.slice(a, z) + ' return { amzBc, amzOf, amzErr }; })();');
+  const out = await run('https://w', async u => ({ json: async () => get(u.replace('https://w', '')) }), () => true);
+  const k = Object.keys(out.amzBc).filter(x => /^976-/.test(x)).sort(), t = out.amzOf({ sku: '976-2-2=10' }) || {};
+  check('…X0… FNSKU but not ticked (976-1-1=10) → our UPC; ticked ✅ Amazon (976-2-2=10) → ASIN B0TICKED01 on the box, FNSKU X00TICKED1 on the bag; ticked ☐ Our UPC (976-3-3=5) → our UPC; no "ASK US FIRST" popup for the unticked ones',
+    !out.amzErr && k.join() === '976-2-2=10' && t.asin === 'B0TICKED01' && t.fnsku === 'X00TICKED1' && !out.amzOf({ sku: '976-1-1=10' }) && !out.amzOf({ sku: '976-3-3=5' }), { k, t, err: out.amzErr });
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '976-%'; DELETE FROM amazon_barcode_choice WHERE sku LIKE '976-%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
