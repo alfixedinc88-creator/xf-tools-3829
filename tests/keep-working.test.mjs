@@ -16626,5 +16626,50 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
     /\+ 1 outside = ' \+ \(\(parseInt\(j\.qty, 10\) \|\| 0\) \+ 1\)/.test(uh) && /_upcAwd\.amzWant = amzOn; _upcAwd\.amzKnown = !!am;/.test(uh), null);
 }
 
+// Owner (2026-12-04, photo: Stock Out Reports → "Nothing free to grab for 30-3-6: 1 case(s) on the shelves, 🔒 1 held for Big Company (locked
+// shipment STAR-…)"): "if it is locked for Big Company, stop it on the Picking and give the option 'still getting it' / 'save it for Big
+// Company' / 'exit', so when they see me they can ask me to figure out what to do".
+console.log('\n🔒 Picking → No Inventory: every case left held for Big Company → stop: 🟢 still get it / 🔒 save it for Big Company / ✕ exit');
+{
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('931-3-6','copper stub out elbow','931-3-6=150','C2=4-1-1',1,150)").run();
+  await post('/awd/lock', { shipment: 'STAR-HELD1', lines: [{ forPart: '931-3-6=150', sku: '931-3-6=150-', boxes: 1, grabs: [{ loc: 'C2=4-1-1', part: '931-3-6=150', n: 1, pcs: 150, used: 150, exact: true, labels: 1 }] }] });
+  const ck = await post('/ship/stock-check', { items: [{ sku: '25=1/2F19 OUT 8', bin: '931-3-6' }] }), h = ck.results && ck.results[0];
+  check('stock check: 931-3-6 has 1 case, held for the locked STAR-HELD1 → heldOnly { total 1, held 1, free 0, ships [STAR-HELD1] } (not "No Stock Found")',
+    h && !h.noStockFound && h.heldOnly && h.heldOnly.total === 1 && h.heldOnly.held === 1 && h.heldOnly.free === 0 && h.heldOnly.ships.join() === 'STAR-HELD1', h);
+  const t = await post('/ship/stockout', { tracking: '9334610990370324730501', orderNum: 'HELD-1', sku: '25=1/2F19 OUT 8', binLocation: '931-3-6', initials: 'MG', quantity: 1, heldChoice: 'take', heldFor: 'STAR-HELD1' });
+  const sv = await post('/ship/stockout', { tracking: '9334610990370324730502', orderNum: 'HELD-2', sku: '25=1/2F19 OUT 8', binLocation: '931-3-6', initials: 'MG', quantity: 1, heldChoice: 'save', heldFor: 'STAR-HELD1' });
+  const so = await get('/inventory/stockouts?status=open'), ns = await get('/ship/nostock?date=all');
+  const soL = Object.values(so).find(v => Array.isArray(v)) || [], nsL = Object.values(ns).find(v => Array.isArray(v)) || [];
+  const a = soL.find(x => x.orderNum === 'HELD-1'), b = nsL.find(x => x.orderNum === 'HELD-2');
+  check('🟢 still get it → Stock Out Reports with "take: STAR-HELD1"; 🔒 save it → 🚫 No Stock Found (order set aside) with "save: STAR-HELD1" (who kept)',
+    t.ok && !t.noStockFound && t.heldChoice === 'take' && sv.ok && sv.noStockFound && sv.heldChoice === 'save' && a && a.heldChoice === 'take: STAR-HELD1' && a.reportedBy === 'MG'
+      && b && b.heldChoice === 'save: STAR-HELD1' && !soL.some(x => x.orderNum === 'HELD-2'), { t, sv, a, b });
+  // Picking: the pop-up (stand-in page)
+  const { readFileSync: rfH } = await import('node:fs');
+  const ph = rfH(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), ih = rfH(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('function _psHeldGate(selected, results, go, exit) {'), ph.indexOf('function _psShowNostockConfirmModal('));
+  const els = {}, toasts = [];
+  const mkEl = () => { const el = { style: {}, innerHTML: '', _btns: [], querySelectorAll() { return (el.innerHTML.match(/data-k="(\w+)"/g) || []).map(m => { const k = m.slice(8, -1); return { getAttribute: () => k, set onclick(f) { el._btns.push([k, f]); } }; }); } }; return el; };
+  const doc = { getElementById: id => els[id] || null, createElement: () => mkEl(), body: { appendChild(n) { els['ps-held-overlay'] = n; } } };
+  const G = new Function('document', '_psAlEsc', '_psToast', '_psSpeakAlert', src + '; return _psHeldGate;')(doc, v => String(v), (m, k) => toasts.push(m), () => {});
+  const sel = () => [{ ctx: { bin: '931-3-6', sku: '25=1/2F19 OUT 8' }, qty: 1 }, { ctx: { bin: '8-8-8', sku: '8-8-8=10' }, qty: 2 }];
+  const res = [{ heldOnly: { total: 1, held: 1, free: 0, ships: ['STAR-HELD1'] } }, { noStockFound: false }];
+  let went = 0, exited = 0; const S1 = sel(); G(S1, res, () => went++, () => exited++);
+  const html = els['ps-held-overlay'].innerHTML, press = k => els['ps-held-overlay']._btns.filter(x => x[0] === k).pop()[1]();
+  check('…Picking stops: "🔒 Held for Big Company — STOP", 931-3-6 × 1 cs, all held for STAR-HELD1; 🟢 Still get it / 🔒 Save it for Big Company / ✕ Exit',
+    /Held for Big Company — STOP/.test(html) && /931-3-6/.test(html) && /STAR-HELD1/.test(html) && /Still get it/.test(html) && /Save it for Big Company/.test(html) && /✕ Exit/.test(html) && went === 0, html.slice(0, 200));
+  press('exit');
+  const S2 = sel(); G(S2, res, () => went++, () => exited++); press('take');
+  const S3 = sel(); G(S3, res, () => went++, () => exited++); press('save');
+  let plain = 0; G(sel(), [{}, {}], () => plain++, () => {});
+  check('…✕ Exit → nothing sent, "put the label aside and ask"; 🟢 → that item reported "take" (STAR-HELD1), the other item as before; 🔒 → "save"; nothing held → no pop-up',
+    exited === 1 && /put the label aside and ask/.test(toasts[0]) && went === 2 && S2[0].heldChoice === 'take' && S2[0].heldFor === 'STAR-HELD1' && !S2[1].heldChoice && S3[0].heldChoice === 'save' && plain === 1, { toasts, S2, S3 });
+  check('…the report sends heldChoice; Inventory\'s report card says "🔒 OK to take Big Company\'s case", and its Pull List may take the held case (Shelving only)',
+    /heldChoice: s\.heldChoice \|\| undefined, heldFor: s\.heldFor \|\| undefined/.test(ph) && /🔒 OK to take Big Company/.test(ih) && /invMaybeAutoPick\(d, \{ id: s\.id, cases: repQty, takeHeld: \/\^take\/\.test\(s\.heldChoice \|\| ''\) \}\);/.test(ih)
+      && /if \(fromReport && fromReport\.takeHeld && !company\)/.test(ih), null);
+  await post('/awd/lock', { unlock: 'STAR-HELD1' });
+  sq.exec("DELETE FROM awd_lock WHERE shipment = 'STAR-HELD1'; DELETE FROM master_list WHERE base_sku = '931-3-6'; DELETE FROM ship_stockout_log WHERE order_num LIKE 'HELD-%'; DELETE FROM ship_nostock_log WHERE order_num LIKE 'HELD-%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

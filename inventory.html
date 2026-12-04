@@ -4441,6 +4441,11 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     // 📦 Owner (2026-10-17): "30-4-6=100X is a case — when they order 30-4-6=100X we ship a whole case of 30-4-6=10X". A part #
     // set as "sold as a whole case of" (Reorder 📦) → each one asked for = 1 whole case of that part #, picked by the same rules.
     var caseTo = company && d.caseOf && d.caseOf[target] ? String(d.caseOf[target]).toUpperCase() : null;
+    // 🔒 Picking said "still get it" (owner 2026-12-04): the cases a locked Big Company shipment holds here count as free for this report
+    if (fromReport && fromReport.takeHeld && !company) [d.locations, invPart && invPart.locations].forEach(function(L, n) {
+      if (!L || (n === 1 && L === d.locations)) return;
+      L.forEach(function(l) { var h = parseFloat(l.heldCases) || 0; if (h > 0) { l.adjustedCases = (parseFloat(l.adjustedCases) || 0) + h; l.heldTaken = h; l.heldCases = 0; } });
+    });
     try { plan = company ? (caseTo ? invCaseOfPlan(d, target, caseTo, need) : invPlanCompanyPull(target, need)) : invPlanShelvingPull(need); }
     catch (e) { invFlash('Could not pick a spot (' + e.message + ') — choose one below', 'error'); return; }
     if (!plan.takes.length) {
@@ -6568,6 +6573,9 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       // bin — this is the number they need to grab.
       var qty = invStockoutQtyOf(s);
       var qtyBadge = '<span style="font-size:10px;font-weight:700;color:var(--red);background:var(--red-bg);border-radius:10px;padding:2px 7px;flex-shrink:0">Need ' + qty + ' cs</span>' + invStockoutWasHtml(s);
+      qtyBadge += ''
+        // 🔒 Picking chose "still get it" for a case held for Big Company (owner 2026-12-04) — the Pull List may take the held case
+        + (/^take/.test(s.heldChoice || '') ? '<span class="inv-so-takeheld" title="Picking: still get it — the case held for Big Company may be taken" style="font-size:10px;font-weight:700;color:#92400E;background:#fef3c7;border-radius:10px;padding:2px 7px;flex-shrink:0">🔒 OK to take Big Company\'s case' + (s.heldChoice.indexOf(':') > 0 ? ' (' + String(s.heldChoice.slice(s.heldChoice.indexOf(':') + 1).trim()).replace(/[<>&"]/g, '') + ')' : '') + '</span>' : '');
       // One-time click — once used, the headline stops being clickable
       // entirely (not just grayed out) so the same report can't get
       // searched/added to the Pull List a second time by accident.
@@ -6712,7 +6720,7 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
     _invLookupWithFallback(primary, fallback, inp, function(d) {
       if (invMode !== 'out') return;
       if (invStockOutDest !== 'shelving') invSwitchTab('stockout');
-      invMaybeAutoPick(d, { id: s.id, cases: repQty });
+      invMaybeAutoPick(d, { id: s.id, cases: repQty, takeHeld: /^take/.test(s.heldChoice || '') });
     });
 
     // Set AFTER kicking off the lookup(s) above (which reset this exact
