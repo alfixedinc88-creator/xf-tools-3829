@@ -5931,9 +5931,12 @@ async function rvoCsv() {
   // columns. 2+ such listings (different FNSKUs) on one part # are not guessed: our UPCs stay and the line says to ask.
   var amzBc = {}, amzErr = '';
   try { var ad = await (await wFetch(W + '/inventory/amazon-barcode')).json(); if (!ad || !ad.ok) throw new Error((ad && ad.error) || 'not loaded');
-    (ad.list || []).forEach(function (x) { if (x.barcode !== 'amazon' || !x.part) return; var o = amzBc[String(x.part).toUpperCase()] = amzBc[String(x.part).toUpperCase()] || [];
-      // 🏷 the bag gets Amazon's FNSKU only when Amazon has one (X0…): a listing ✅ ticked (AWD Planner → Inventory / Shipment Builder) but not
-      // changed on Amazon yet has none — its line says to ask, never a B0… ASIN printed as the bag barcode (owner 2026-12-04)
+    // ✅ Owner (2026-12-04): only a listing ticked ✅ Amazon in AWD → Shipment Builder (saved choice) gets Amazon's barcode on the
+    // vendor sheet; every other part # (an X0 FNSKU guess, the old list, not ticked yet) keeps our regular UPC.
+    // (AWD Planner → 📊 Inventory's 🏷 Amazon barcode box saves the same choice.)
+    (ad.list || []).forEach(function (x) { if (x.barcode !== 'amazon' || !x.part || !(x.choice && x.choice.src === 'saved' && x.choice.amazon)) return; var o = amzBc[String(x.part).toUpperCase()] = amzBc[String(x.part).toUpperCase()] || [];
+      // 🏷 the bag gets Amazon's FNSKU only when Amazon has one (X0…): a listing ✅ ticked but not changed on Amazon yet has none — its line
+      // says to ask, never a B0… ASIN printed as the bag barcode (owner 2026-12-04)
       var fx = /^X0/i.test(x.fnsku || '') ? x.fnsku : '';
       if (!o.some(function (y) { return y.fnsku === fx; })) o.push({ fnsku: fx, asin: x.asin, sku: x.sku }); });
   } catch (e) { amzErr = e.message || 'error'; }
