@@ -3168,8 +3168,17 @@ body.inv-bco[data-bco="relabel"] #inv-relabel-card { display:block !important; }
       var need = G.reduce(function(a, x) { return a + x.left; }, 0); r.need[sh] = need;
       if (!G.length) { r.short.push(o.part + ' (🔒 locked plan has no spot for it)'); return; }
       // grabbed / on a Pull List / taken by another phone for THIS shipment → off its locked spots (the same part # first)
+      var spill = [];
       got.forEach(function(x) { if (x.forPart !== o.part || (x.ships || []).indexOf(tag) < 0) return; var c = x.cases || 0;
         G.forEach(function(y) { if (!(c > 0) || !(y.left > 0) || String(y.g.part).toUpperCase().replace(/-+$/, '').replace(/=([^=]*)$/, function(m, t) { return '=' + t.replace(/-+/g, ''); }) !== x.part) return; var u = Math.min(y.left, c); y.left -= u; c -= u;
+          var kk = x.kind === 'list' ? r.onList : r.grabbed; kk[sh] = (kk[sh] || 0) + u; });
+        if (c > 0.0005) spill.push({ x: x, c: c }); });
+      // 🔁 Owner (2026-12-04, "we finished grabbing NEED LABELING — why does it still have 7 labels to grab?"): a grab FOR this part # and this
+      // shipment, of ANOTHER bag of the same item (🔁 Replace — the easier box, or another bag size for a label to cover / rebag) matched no
+      // locked spot, so those spots stayed listed. What is left of it now comes off the spots still open, case for case (the way 🔁 Replace
+      // swaps one box for another) — exact part # grabs above always first, so nothing is counted twice.
+      spill.forEach(function(s) { var x = s.x, c = s.c;
+        G.forEach(function(y) { if (!(c > 0) || !(y.left > 0)) return; var u = Math.min(y.left, c); y.left -= u; c -= u;
           var kk = x.kind === 'list' ? r.onList : r.grabbed; kk[sh] = (kk[sh] || 0) + u; }); });
       // 📦 boxes already checked in Box check → off the locked spots too (the more of grabbed and packed, never both)
       (function() { var q = o.per[si] || {}; if (!(q.units > 0) || !(q.pu > 0)) return;

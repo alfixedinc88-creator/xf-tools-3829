@@ -16671,5 +16671,25 @@ console.log('\n🔒 Picking → No Inventory: every case left held for Big Compa
   sq.exec("DELETE FROM awd_lock WHERE shipment = 'STAR-HELD1'; DELETE FROM master_list WHERE base_sku = '931-3-6'; DELETE FROM ship_stockout_log WHERE order_num LIKE 'HELD-%'; DELETE FROM ship_nostock_log WHERE order_num LIKE 'HELD-%'");
 }
 
+// Owner (2026-12-04): "Stock Out Big Company → AWD shipments ready: we finished grabbing NEED LABELING, why does it still have 7 labels to grab?"
+// A LOCKED shipment counted a grab only on a spot of the exact same part #; another bag of the same item (🔁 Replace / another bag size to cover
+// the label) never came off, so its spots stayed.
+console.log('\n🔁 AWD shipments ready (locked): another bag of the same item grabbed for it comes off its spots too');
+{
+  const { readFileSync: rfLK } = await import('node:fs');
+  const ih = rfLK(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  function invAwdFromLock(o, ships, got, sis) {'), ih.indexOf('  // 📦 Owner (2026-10-31): boxes already checked in Box check'));
+  const DK = p => String(p).toUpperCase();
+  const AWDS = { locks: { 'STAR-LK1': { lines: [{ forPart: '40-1-1=5XX', grabs: [{ loc: 'C1=1-1-1', part: '40-1-1=5X', n: 2, pcs: 100, exact: false, how: 'cover the label' }, { loc: 'C3=2-2-2', part: '40-1-1=5X', n: 1, pcs: 100, exact: false, how: 'cover the label' }] }] } } };
+  const F = new Function('AWDS', 'invAwdTag', 'invAwdArea', src + '; return invAwdFromLock;')(AWDS, x => String(x).toUpperCase(), l => String(l).split('=')[0]);
+  const o = { part: '40-1-1=5XX', name: 'elbow', per: { 0: { units: 30, boxes: 3 } } }, ships = [{ shipment: 'STAR-LK1' }];
+  const r0 = F(o, ships, [], [0]);
+  const r1 = F(o, ships, [{ part: '40-1-1=5X', forPart: '40-1-1=5XX', cases: 1, ships: ['STAR-LK1'], kind: 'grabbed' }, { part: '40-1-1=5', forPart: '40-1-1=5XX', cases: 2, ships: ['STAR-LK1'], kind: 'grabbed' }], [0]);
+  const r2 = F(o, ships, [{ part: '40-1-1=5', forPart: '40-1-1=5XX', cases: 1, ships: ['STAR-LK1'], kind: 'grabbed' }, { part: '40-1-1=10', forPart: '31-1-1=10', cases: 5, ships: ['STAR-LK1'], kind: 'grabbed' }, { part: '40-1-1=5', forPart: '40-1-1=5XX', cases: 4, ships: ['STAR-OTHER'], kind: 'grabbed' }], [0]);
+  const left = r => r.takes.reduce((a, t) => a + t.cases, 0);
+  check('locked 40-1-1=5XX needs 3 cases of 40-1-1=5X (NEED LABELING): nothing grabbed → 3 left; 1 × =5X (exact) + 2 × =5 (🔁 another bag of the same item) → all grabbed, nothing left; a grab for another part # or another shipment never counts',
+    left(r0) === 3 && left(r1) === 0 && r1.grabbed['STAR-LK1'] === 3 && r1.allGot === true && left(r2) === 2 && r2.grabbed['STAR-LK1'] === 1, { r0: left(r0), r1: [left(r1), r1.grabbed], r2: [left(r2), r2.grabbed] });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
