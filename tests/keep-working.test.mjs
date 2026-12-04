@@ -16088,6 +16088,27 @@ console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held
     /if \(invMode === "out" && loc\.heldCases > 0\) pendingBadge \+= " <span class='inv-held-badge'[^\n]*🔒 " \+ loc\.heldCases \+ " held for Big Company"/.test(ih), null);
 }
 
+// Owner (2026-12-04): "12 part # need ordering but have NO vendor — they are NOT in JQ's file … I want I am able to click on those and start to map the SKU"
+console.log('\n🔗 No vendor before the vendor file: each part # → 🔗 Map to our part # / ✏️ Set vendor; ⬇ Download anyway / Cancel as before');
+{
+  const { readFileSync } = await import('node:fs');
+  const rh = readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('var _rvoNvRes = null;'), rh.indexOf('async function rvoCsv() {'));
+  const els = {}, el = id => els[id] || (els[id] = { innerHTML: '', textContent: '', value: '', style: {} }), toasts = [], tabs = [];
+  const RLS = { loaded: false };
+  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast', src + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvMap };')(
+    { getElementById: el }, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => {}, m => toasts.push(m));
+  const noV = [{ sku: '2 Q-3/4P CAPW1C', orderUnits: 3, description: 'cap' }, { sku: '43-5-1=1X', orderUnits: 15 }];
+  const p1 = W.rvoNoVendorAsk(noV, 'JQ'), h = el('rvo-ck-body').innerHTML, open1 = el('rvo-check').style.display;
+  W.rvoNvDone(true); const r1 = await p1;
+  const p2 = W.rvoNoVendorAsk(noV, 'JQ'); W.rvoNvMap('2 Q-3/4P CAPW1C'); const r2 = await p2;
+  check('the list is clickable: each part # has 🔗 Map to our part # and ✏️ Set vendor (a listing SKU "2 Q-3/4P CAPW1C" → map it; 43-5-1=1X = our part # format → set vendor); ⬇ Download JQ\'s file anyway → goes on; 🔗 → Listings → our SKU searched for it (All), the download stops',
+    open1 === 'flex' && el('rvo-check').style.display === 'none' && (h.match(/class="rvo-nv-map"/g) || []).length === 2 && (h.match(/class="rvo-nv-vendor" onclick="rvoPartOpen\(/g) || []).length === 2
+      && /2 Q-3\/4P CAPW1C[\s\S]{0,200}not our part # — map it/.test(h) && /43-5-1=1X[\s\S]{0,200}our part # format/.test(h) && /⬇ Download JQ's file anyway/.test(h)
+      && r1 === true && r2 === false && el('rls-q').value === '2 Q-3/4P CAPW1C' && el('rls-status').value === 'all' && tabs.join() === 'listings' && /Calculate again/.test(toasts[0]), { r1, r2, tabs, toasts });
+  check('…the ⬇ vendor file asks with it (no plain browser box for it any more)', /if \(noV\.length && !\(await rvoNoVendorAsk\(noV, v\)\)\) return;/.test(rh) && !/!confirm\('⚠ ' \+ noV\.length \+ ' part # need ordering/.test(rh), null);
+}
+
 // Owner (2026-12-03): "in the Shipment Builder we click Our UPC → Amazon if we use the Amazon label — if I forget to do it, how can we stop it now?
 // check anything maybe not done yet … when they scan it to put on the pallet, stop it, let them know it was for the Amazon label, make a way to stop it"
 console.log('\n🅰 Box check STOPS a box whose bags need Amazon\'s label: scan one bag (FNSKU) or → packing room; boxes passed before are listed');
