@@ -397,7 +397,9 @@ document.addEventListener('input', function (e) {
       { key: 'listings', label: '🔗 Listings → our SKU', sel: '#ro-tab-listings', parts: [
         { key: 'csv', label: '⬇ CSV', sel: '#ro-panel-listings button[onclick="rlsCsv()"]' },
         { key: 'sameasin', label: '⚡ Same ASIN as FBA', sel: '#rls-asin' },
-        { key: 'save', label: '💾 Save all', sel: '#rls-save' } ] }] },
+        { key: 'save', label: '💾 Save all', sel: '#rls-save' },
+        { key: 'nvmany', label: '☑ NO vendor list: tick all → 🔗 Map the ticked together', sel: '#rvo-nv-mapsel, #rvo-nv-all, .rvo-nv-ck' },
+        { key: 'usetop', label: '✔ Use the top 💡 suggestion for all', sel: '.rls-only button[onclick="rlsUseTop()"]' } ] }] },
     { key: 'sales', file: 'sales.html', name: '📊 Sales Dashboard', needs: 'Mgmt', card: card('sales.html'), tabs: [
       { key: 'overview', label: 'Overview', sel: '#db-tab-overview', parts: [
         { key: 'fresh', label: 'Data freshness', sel: '#db-fresh' },
