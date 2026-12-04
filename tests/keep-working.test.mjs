@@ -10041,7 +10041,7 @@ console.log('\n🔢 AWD box labels: box N-k numbering, the barcode from the labe
   const big = fonts.filter(([t]) => /^Box 3-2/.test(t)).map(x => x[1])[0] || 0, H = 432 * 2.5;
   // Owner (2026-10-25): the lines are now Box N-k · its spot · the label line (name) · bags × pcs (+ the grab plan on the 1st label).
   check('…one label: big lines under Amazon\'s label (box + its spot · the label line · bags × pcs), the barcode on its side on the right; text at least 3.5% of the label height (was ~2%)',
-    big >= H * 0.035 && texts.includes('Box 3-2 · C1=1-1-1') && texts.includes('10=TEE 1/2') && texts.includes('10 bags × 10 pcs = 100 pcs'), { big, min: H * 0.035, t: texts.slice(0, 10) });
+    big >= H * 0.035 && texts.includes('Box 3-2 · C1=1-1-1 · ✂ RECOUNT') && texts.includes('10=TEE 1/2') && texts.includes('10 bags × 10 pcs = 100 pcs'), { big, min: H * 0.035, t: texts.slice(0, 10) });
 }
 
 // Owner (2026-10-24): "I tried to see the template of 23-2-1=10XA but it was wrong — it said 1=3/4XB, but that listing is 10=3/4XB.
@@ -10322,10 +10322,10 @@ console.log('\n🗺 AWD box labels: the grab plan on the 1st label, each box its
     () => '', () => Promise.reject(new Error('offline')), '', cb => cb(), (c, code) => { codes.push(code); c.width = 300; c.height = 100; }, () => {}, PHOTO);
   await run({ type: 'application/pdf', name: 'labels.pdf', arrayBuffer: async () => new ArrayBuffer(8) });
   const heads = texts.filter(t => /^Box \d+-\d+ · /.test(t));
-  check('8-8-8=10- (4 boxes × 100 pcs = 400 pcs, cases of 300 pcs): the 1st label says GRAB 2 cases (400 pcs): C1=1-1-1 ×1 split into 3 boxes · C2=5-1-1 ×1 open, take 100 pcs (1 box), rest stays; boxes 1–3 say C1=1-1-1, box 4 C2=5-1-1; 9-9-9 (20 pcs = a case) FULL CASE',
+  check('8-8-8=10- (4 boxes × 100 pcs = 400 pcs, cases of 300 pcs) [each Box line ends with its group: ✂ RECOUNT / ✅ FULL CASE — owner 2026-12-04]: the 1st label says GRAB 2 cases (400 pcs): C1=1-1-1 ×1 split into 3 boxes · C2=5-1-1 ×1 open, take 100 pcs (1 box), rest stays; boxes 1–3 say C1=1-1-1, box 4 C2=5-1-1; 9-9-9 (20 pcs = a case) FULL CASE',
     // a long plan is drawn on 2+ lines (owner 2026-10-25: "way too small, no one can read it") — read back in the order drawn, same words
     texts.join(' ').includes('GRAB 2 cases (enough for our 4 boxes): C1=1-1-1: grab 1 case · C2=5-1-1: grab 1 case — take 100 pcs, rest stays') && texts.includes('GRAB 1 case (enough for our 1 box):') && texts.includes('BSMT=1-1-1: grab 1 case') // wording: owner 2026-10-25; the spots on the next line: owner 2026-11-18
-      && heads.slice(0, 4).join('|') === 'Box 4-1 · C1=1-1-1|Box 4-2 · C1=1-1-1|Box 4-3 · C1=1-1-1|Box 4-4 · C2=5-1-1' && texts.filter(t => /^GRAB /.test(t)).length === 2, { heads, grab: texts.filter(t => /^GRAB/.test(t)) });
+      && heads.slice(0, 4).join('|') === 'Box 4-1 · C1=1-1-1 · ✂ RECOUNT|Box 4-2 · C1=1-1-1 · ✂ RECOUNT|Box 4-3 · C1=1-1-1 · ✂ RECOUNT|Box 4-4 · C2=5-1-1 · ✂ RECOUNT' && heads[4] === 'Box 1-1 · BSMT=1-1-1 · ✅ FULL CASE' && texts.filter(t => /^GRAB /.test(t)).length === 2, { heads, grab: texts.filter(t => /^GRAB/.test(t)) });
   // 📐 Owner (2026-11-18): "move that C2=2-1-7: grab 1 case C2=2-1-11 grab 1 case to second line — the words become too small in the same row"
   check('…"GRAB 2 cases (enough for our 4 boxes):" is a line of its own and the spots start on the next line (C1=1-1-1: grab 1 case · C2=5-1-1 …), 2 spots a line',
     texts.includes('GRAB 2 cases (enough for our 4 boxes):') && texts.some(t => /^C1=1-1-1: grab 1 case · C2=5-1-1: grab 1 case/.test(t)) && !texts.some(t => /^GRAB .*\): C/.test(t)), texts.filter(t => /GRAB|grab/.test(t)));
@@ -16689,6 +16689,18 @@ console.log('\n🔁 AWD shipments ready (locked): another bag of the same item g
   const left = r => r.takes.reduce((a, t) => a + t.cases, 0);
   check('locked 40-1-1=5XX needs 3 cases of 40-1-1=5X (NEED LABELING): nothing grabbed → 3 left; 1 × =5X (exact) + 2 × =5 (🔁 another bag of the same item) → all grabbed, nothing left; a grab for another part # or another shipment never counts',
     left(r0) === 3 && left(r1) === 0 && r1.grabbed['STAR-LK1'] === 3 && r1.allGot === true && left(r2) === 2 && r2.grabbed['STAR-LK1'] === 1, { r0: left(r0), r1: [left(r1), r1.grabbed], r2: [left(r2), r2.grabbed] });
+}
+
+// Owner (2026-12-04, photo of the printed Amazon labels on the table): "put Full Case / Need Labeling / Recount / not on our shelves in the label,
+// so when they come over they know which one is which and where to grab".
+console.log('\n🏷 AWD box labels: each label says its group — ✅ FULL CASE / 🏷 NEED LABELING / ✂ RECOUNT / ⚠ NOT ON OUR SHELVES');
+{
+  const { readFileSync: rfKG } = await import('node:fs');
+  const ah = rfKG(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const K = new Function(ah.slice(ah.indexOf('const AWD_KIND_LINE = '), ah.indexOf('\n', ah.indexOf('const AWD_KIND_LINE = '))) + '; return AWD_KIND_LINE;')();
+  check('the 4 groups, short and big: ✅ FULL CASE · 🏷 NEED LABELING · ✂ RECOUNT · ⚠ NOT ON OUR SHELVES; at the end of the "Box N-k · spot" line (not PREVIOUS PACKED)',
+    K.full === '✅ FULL CASE' && K.label === '🏷 NEED LABELING' && K.recount === '✂ RECOUNT' && K.none === '⚠ NOT ON OUR SHELVES'
+      && /lines: \[head \+ \(grpL && !\/not on our shelves\/i\.test\(head\) \? ' · ' \+ grpL : ''\),/.test(ah) && /const grpL = m\.prevKey \|\| typeof AWD_KIND_LINE === 'undefined' \? '' : \(AWD_KIND_LINE\[\/not on our shelves\/i\.test\(m\.loc \|\| ''\) \? 'none' : m\.kind\] \|\| ''\);/.test(ah), K);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
