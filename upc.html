@@ -5263,12 +5263,20 @@ function upcFnskuSvg(fnsku, name) {
     + '<text x="203" y="190" font-size="19" font-family="Arial,sans-serif" text-anchor="middle" fill="#000">New</text></svg>';
 }
 // prints the labels one per 2×1 page (same way as 🚫 Do Not Separate)
+// 🖨 Owner (2026-12-04, ♻ Relabel 25 labels): "it was stick it together, not print it in 25 labels" — the print style squeezes the container
+// into ONE page (fixed, full height, flex column), so 25 labels came out as one thin stripe. Now: class upc-print-multi → the container flows
+// (no fixed / flex), each label is its own 2×1 in page (@page 2in × 1in, no margins, a page break after every label but the last).
 function upcPrintLabels(labels) {
   var existing = document.getElementById('upc-print-container'); if (existing) existing.parentNode.removeChild(existing);
-  var c = document.createElement('div'); c.id = 'upc-print-container';
+  var c = document.createElement('div'); c.id = 'upc-print-container'; c.className = 'upc-print-multi';
   c.style.cssText = 'display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:#fff;z-index:99999;';
+  var pg = document.getElementById('upc-print-page'); if (!pg) { pg = document.createElement('style'); pg.id = 'upc-print-page'; (document.head || document.body).appendChild(pg); }
+  pg.textContent = '@page { size: 2in 1in; margin: 0; } @media print { html, body { margin: 0 !important; padding: 0 !important; height: auto !important; }'
+    + ' #upc-print-container.upc-print-multi { display: block !important; position: static !important; width: 2in !important; height: auto !important; }'
+    + ' #upc-print-container.upc-print-multi > svg { display: block !important; width: 2in !important; height: 1in !important; flex: none !important; break-inside: avoid; page-break-inside: avoid; break-after: page; page-break-after: always; }'
+    + ' #upc-print-container.upc-print-multi > svg:last-child { break-after: auto; page-break-after: auto; } }';
   c.innerHTML = labels.join(''); document.body.appendChild(c);
-  setTimeout(function() { window.print(); setTimeout(function() { var x = document.getElementById('upc-print-container'); if (x) x.parentNode.removeChild(x); }, 1000); }, 100);
+  setTimeout(function() { window.print(); setTimeout(function() { var x = document.getElementById('upc-print-container'); if (x) x.parentNode.removeChild(x); var y = document.getElementById('upc-print-page'); if (y && y.parentNode) y.parentNode.removeChild(y); }, 1000); }, 100);
 }
 
 // Restores the manual "type a UPC and print it" feature — reuses the

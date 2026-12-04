@@ -16578,5 +16578,27 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
   sq.exec("DELETE FROM master_list WHERE base_sku = '975-4-13'; DELETE FROM upc WHERE base_sku = '975-4-13'; DELETE FROM ship_manifest_log WHERE tracking LIKE '93001207877137039756%'");
 }
 
+// 🖨 Owner (2026-12-04, ♻ Scan for relabeling → 25 labels): "it was stick it together, not print it in 25 labels"
+{
+  console.log('\n🖨 UPC page: several labels (♻ Relabel, 📦 AWD bag labels) print one per 2×1 page, not squeezed onto one');
+  const { readFileSync } = await import('node:fs');
+  const uh = readFileSync(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8');
+  const a = uh.indexOf('function upcPrintLabels('), src = uh.slice(a, uh.indexOf('\n}\n', a) + 3);
+  const made = [], byId = {}, timers = [];
+  const mk = tag => { const e = { tagName: tag, style: {}, id: '', className: '', innerHTML: '', textContent: '', parentNode: null }; e.parentNode = { removeChild: () => { delete byId[e.id]; } }; return e; };
+  const doc = { getElementById: id => byId[id] || null, createElement: t => { const e = mk(t); made.push(e); return e; },
+    head: { appendChild: e => { byId[e.id] = e; } }, body: { appendChild: e => { byId[e.id] = e; } } };
+  let printed = 0;
+  new Function('document', 'window', 'setTimeout', src + '; upcPrintLabels(["<svg>1</svg>", "<svg>2</svg>", "<svg>3</svg>"]);')(doc, { print: () => { printed++; } }, f => timers.push(f));
+  const c = byId['upc-print-container'], pg = byId['upc-print-page'], css = (pg || {}).textContent || '';
+  timers.shift()();
+  check('3 labels → the container flows (class upc-print-multi: block, not fixed / one page), @page 2in × 1in no margins, a page break after each label but the last; printed once',
+    c && c.className === 'upc-print-multi' && c.innerHTML === '<svg>1</svg><svg>2</svg><svg>3</svg>' && /@page \{ size: 2in 1in; margin: 0; \}/.test(css)
+      && /#upc-print-container\.upc-print-multi \{ display: block !important; position: static !important;/.test(css)
+      && /upc-print-multi > svg \{[^}]*height: 1in !important;[^}]*page-break-after: always;/.test(css) && /upc-print-multi > svg:last-child \{ break-after: auto; page-break-after: auto; \}/.test(css) && printed === 1, { css, cls: c && c.className });
+  check('…one-label prints (🖨️ Print Label, 🚫 Do Not Separate) keep their own container as before (no upc-print-multi)',
+    /window\.upcPrintDNS = function\(\) \{[\s\S]{0,900}container\.id  = 'upc-print-container';/.test(uh) && (uh.match(/upc-print-multi/g) || []).length === 5, null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
