@@ -3257,8 +3257,10 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         + '<div style="font-size:14px;margin-top:2px">' + (b.by ? 'by <b>' + ckE(b.by) + '</b>' : 'by ?') + (b.at ? ' · <b>' + ckE(invBxsWhen(b.at)) + '</b>' : '') + (b.note ? ' · ' + ckE(b.note) : '') + '</div>'
         + '<div class="inv-bxs-dup-tot" style="font-size:14px;font-weight:800;margin-top:3px">' + (tot || '') + '</div>'
         + '<div style="font-size:12px;margin-top:3px">It is counted ONCE — scanning the label again did not add it.</div>'
+        + (b.kind === 'pallet' || b.kind === 'ok' ? '<div class="inv-bxs-dup-two" style="font-size:13px;font-weight:800;margin-top:4px;color:#b91c1c">Is this ANOTHER box with the same label? Two boxes must never carry the same Amazon label (a double print).</div>' : '')
         + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'
         + '<button type="button" class="inv-bxs-dup-ok" onclick="invBxsDupOk()" style="flex:1;min-width:130px;padding:10px;border-radius:9px;border:none;background:var(--green);color:#fff;font-weight:800;cursor:pointer">✓ Correct — leave it</button>'
+        + (b.kind === 'pallet' || b.kind === 'ok' ? '<button type="button" class="inv-bxs-double" onclick="invBxsDouble(' + k + ')" style="flex:1 1 100%;padding:10px;border-radius:9px;border:none;background:#b91c1c;color:#fff;font-weight:900;cursor:pointer">🛑 It\'s ANOTHER box with this label (double label)</button>' : '')
         + '<button type="button" class="inv-bxs-dup-redo" onclick="invBxsRedo(' + k + ')" style="flex:1;min-width:130px;padding:10px;border-radius:9px;border:2px solid #d97706;background:var(--bg);color:#92400e;font-weight:800;cursor:pointer">🔁 Scan it again / other pallet</button>'
         + (b.kind === 'pallet' ? '<button type="button" class="inv-bxs-off" onclick="invBxsOff(' + k + ')" style="flex:1 1 100%;padding:10px;border-radius:9px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:800;cursor:pointer">📤 Take it OFF the pallet (a mistake — e.g. only half a case needed)</button>' : '')
         + '</div></div>';
@@ -3274,6 +3276,13 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     }).catch(function() { if (BXS === S && S.cur === k) invBxsRender(html('📶 PALLET ' + ckE(pn) + ' total not loaded (no WiFi?)')); });
   }
   window.invBxsDupOk = function() { if (!BXS) return; invBxsNext(); invBxsRender(); };
+  // 🛑 a second box carries a copy of an Amazon label already used (owner 2026-12-05) → never put on a pallet; kept in the record (Box check: ❌ DOUBLE LABEL)
+  window.invBxsDouble = function(k) {
+    var S = BXS, b = S && S.boxes[k]; if (!b) return;
+    invPost(W + '/inventory/box-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: b.sscc, product: 'DOUBLE LABEL', labelPart: b.part || S.part, productPart: '', ok: false, at: new Date().toISOString() }) }).catch(function() {});
+    if (navigator.vibrate) navigator.vibrate([400, 120, 400]);
+    invBxsNext(); invBxsRender(invBcBig('var(--red)', '🛑 DOUBLE LABEL — Box ' + ckE(b.seq) + ' is already ' + (b.kind === 'pallet' ? 'on PALLET ' + ckE(b.pallet) : 'labeled') + '<div style="font-size:14px;font-weight:700;margin-top:4px">Take this label OFF this second box. Do NOT put it on a pallet. Set the box aside and tell the office — kept in the record.</div>'));
+  };
   // 📤 Owner (2026-10-28): "some box I put on pallet 2 by mistake — I want to be able to take it out; e.g. 31-1-2=10XX only needs about half a
   // case, I thought it was a full case; I have to take it out and reprint that Amazon label". Kept on the server (who / when / which pallet /
   // why); the box is then NOT on a pallet (listed with 🖨 reprint in the AWD Planner) and is scanned again like a new one.
@@ -3385,10 +3394,14 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     // ⚡ owner 2026-12-05 ("it takes a while to pick it up"): every box is sent at the same time (each its own record, each sent once through the
     // phone outbox) — not one after another; the pallet's count = the highest the server said
     var hi = function(d) { if (d && (!last || (d.onPallet || 0) >= (last.onPallet || 0))) last = d; };
-    Promise.all(L.map(function(b) { return invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(function(d) { hi(d); b.kind = 'pallet'; b.pallet = n; }); })).then(function() {
+    var dbl = []; // 🛑 one Amazon label = one box: the server refuses a label already on ANOTHER pallet (owner 2026-12-05: double labels)
+    Promise.all(L.map(function(b) { return invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(function(d) {
+      if (d && d.ok === false && d.double) { dbl.push({ b: b, d: d }); return; } hi(d); b.kind = 'pallet'; b.pallet = n; }); })).then(function() {
       var left = S.boxes.filter(invBxsWaiting).length;
       BXS = null; var res = g('inv-bc-res'), st = g('inv-bc-step');
-      if (res) res.innerHTML = invBcBig('var(--green)', '✅ ' + L.length + ' box' + (L.length === 1 ? '' : 'es') + ' of ' + ckE(S.sku) + ' on PALLET ' + n + (last && last.onPallet ? '<div style="font-size:14px;font-weight:700">PALLET ' + n + ' now has ' + last.onPallet + ' box' + (last.onPallet === 1 ? '' : 'es') + '</div>' : (last && last.queued ? '<div style="font-size:13px">📶 saved on the phone — sends when WiFi is back</div>' : ''))
+      if (dbl.length) { L = L.filter(function(b) { return !dbl.some(function(x) { return x.b === b; }); }); if (navigator.vibrate) navigator.vibrate([400, 120, 400, 120, 400]); }
+      if (res) res.innerHTML = (dbl.length ? invBcBig('var(--red)', '🛑 DOUBLE LABEL — NOT put on PALLET ' + n + ':' + dbl.map(function(x) { return '<div style="font-size:14px;font-weight:700">Box ' + ckE(x.b.seq) + ' — this Amazon label is already on PALLET ' + ckE(x.d.onPallet) + ' (' + ckE(x.d.by || '?') + ')</div>'; }).join('')
+          + '<div style="font-size:13px;font-weight:600;margin-top:4px">One label = one box. Take that label OFF this box, set the box aside, tell the office.</div>') : '') + invBcBig('var(--green)', '✅ ' + L.length + ' box' + (L.length === 1 ? '' : 'es') + ' of ' + ckE(S.sku) + ' on PALLET ' + n + (last && last.onPallet ? '<div style="font-size:14px;font-weight:700">PALLET ' + n + ' now has ' + last.onPallet + ' box' + (last.onPallet === 1 ? '' : 'es') + '</div>' : (last && last.queued ? '<div style="font-size:13px">📶 saved on the phone — sends when WiFi is back</div>' : ''))
         + (left ? '<div style="font-size:13px;font-weight:600">⏸ ' + left + ' more of ' + ckE(S.sku) + ' saved for later</div>' : ''));
       if (st) st.textContent = '1️⃣ Scan the next AMAZON BOX LABEL'; var i = g('inv-bc-inp'); if (i) i.focus(); invBcPallets();
       if (S.after) { var nx = S.after; setTimeout(function() { window.invBxsStart(nx); }, 900); } // the other SKU's label scanned before the pallet
@@ -3408,8 +3421,10 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     if (!n) { invFlash('That is not a PALLET label — scan PALLET 1, 2, 3… (or ✕ Not now)', 'error'); if (navigator.vibrate) navigator.vibrate([200, 80, 200]); return; }
     BXC.bulk = null; var last = null;
     var hi = function(d) { if (d && (!last || (d.onPallet || 0) >= (last.onPallet || 0))) last = d; }; // ⚡ all at once (owner 2026-12-05)
-    Promise.all(L.map(function(b) { return invBcKeep(b.sscc, { shipment: BXC.ship || '', seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(hi); })).then(function() {
+    var dbl = []; // 🛑 a label already on another pallet is refused (double label, owner 2026-12-05)
+    Promise.all(L.map(function(b) { return invBcKeep(b.sscc, { shipment: BXC.ship || '', seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(function(d) { if (d && d.ok === false && d.double) dbl.push({ b: b, d: d }); else hi(d); }); })).then(function() {
       var res = g('inv-bc-res'), st = g('inv-bc-step');
+      if (dbl.length) { L = L.filter(function(b) { return !dbl.some(function(x) { return x.b === b; }); }); invFlash('🛑 DOUBLE LABEL — not put on PALLET ' + n + ': ' + dbl.map(function(x) { return 'Box ' + x.b.seq + ' (already on PALLET ' + x.d.onPallet + ')'; }).join(', ') + ' — take that label off, tell the office', 'error'); }
       if (res) res.innerHTML = invBcBig('var(--green)', '✅ ' + L.length + ' box' + (L.length === 1 ? '' : 'es') + ' on PALLET ' + n + (last && last.onPallet ? '<div style="font-size:14px;font-weight:700">PALLET ' + n + ' now has ' + last.onPallet + ' box' + (last.onPallet === 1 ? '' : 'es') + '</div>' : ''));
       if (st) st.textContent = '1️⃣ Scan the next AMAZON BOX LABEL'; invBcPallets();
     });
