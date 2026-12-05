@@ -4599,6 +4599,11 @@ async function reorderVendorOrder(env, url) {
       const pick = (...v) => { for (const x of v) if (x != null && String(x).trim() !== '') return String(x).trim(); return ''; };
       const row = {
         sku: t.sku, baseSku: b, fbaSku: t.fbaSku, packSize: ps,
+        // 🅰 Owner (2026-12-05): "I want to see which FBA listing it comes from; if not from an FBA listing, map it to order another SKU" —
+        // why this part # is ordered: its FBA listing (name / ASIN), 🏬 our shelves next to an FBA listing, or no FBA listing (the pack most
+        // orders are in, or 📦 the "order it as" set for the part).
+        src: t.fbaSku ? { kind: 'fba', name: t.fbaName || '', asin: t.asin || '' } : t.shelfPack ? { kind: 'shelf', perMonth: t.shelfPack.unitsPerMonth, fbaPacks: t.shelfPack.fbaPacks || [] }
+          : t.onePack ? { kind: 'nofba', orderAs: t.onePack.set ? t.sku : '', by: t.onePack.set ? t.onePack.set.by || '' : '', mostSold: t.onePack.set ? t.onePack.set.mostSold || '' : t.sku } : null,
         from: [...(fromMap[t.sku] || [])],
         asin: pick(fx.asin, t.asin, ct.asin, asinOf[t.sku], ...[...(fromMap[t.sku] || [])].map(r => asinOf[r])),
         description: pick(fx.description, ct.description, sm.name, bo.name, prodName[b], t.fbaName, amzName[t.sku]),

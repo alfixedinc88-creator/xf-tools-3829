@@ -16916,5 +16916,25 @@ console.log('\n📦 Reorder: a part with no FBA listing → "order it as =10" (s
   sq.exec("DELETE FROM ebay_sales_weekly WHERE sku LIKE '218-1-1%'; DELETE FROM master_list WHERE base_sku = '218-1-1'");
 }
 
+// Owner (2026-12-05, the UPC problem list on ⬇ Download sheet for vendor): "I want to see which FBA listing it came from; if it was not from an
+// FBA listing, I want to give that SKU a map, to tell the system next time to order some other SKU if that's not for the FBA listing".
+console.log('\n🅰 Vendor download UPC list: "Ordered for" — its FBA listing (name · ASIN ↗), or not FBA → 📦 Order as… another pack size');
+{
+  const { readFileSync: rfSR } = await import('node:fs');
+  const rh = rfSR(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), wk = rfSR(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('function rvoUpcSrcHtml(r) {'), rh.indexOf('function rvoUpcFixAsk(list) {'));
+  const F = new Function('escHtml', src + '; return rvoUpcSrcHtml;')(v => v.replace(/</g, '&lt;')); // like the page's: text only (a number broke it)
+  const a = F({ sku: '33-5-3=10X', fbaSku: true, src: { kind: 'fba', name: 'Brass tee 10 pack', asin: 'B0TEST1234' } });
+  const b = F({ sku: '27-2-6=2', src: { kind: 'nofba', orderAs: '', mostSold: '27-2-6=2' } });
+  const c = F({ sku: '23-3-2=25', src: { kind: 'nofba', orderAs: '23-3-2=25', by: 'TS' } });
+  const d = F({ sku: '30-4-1=5XX', src: { kind: 'shelf', perMonth: 12 } });
+  check('FBA → "🅰 FBA listing 33-5-3=10X · Brass tee 10 pack · B0TEST1234 ↗" (Amazon link); no FBA → "No FBA listing — the pack most orders are in" + 📦 Order as…; already set → "📦 23-3-2=25 ✓ — change"; our shelves → 🏬 + 📦 Order as…',
+    /🅰 FBA listing/.test(a) && /Brass tee 10 pack/.test(a) && /amazon\.com\/dp\/B0TEST1234/.test(a) && !/Order as/.test(a)
+      && /No FBA listing/.test(b) && /the pack most orders are in/.test(b) && /onclick="rvoOrderPack\(this\.dataset\.p, this\.dataset\.c, this\)">📦 Order as…/.test(b)
+      && /set to order as 23-3-2=25 \(TS\)/.test(c) && /📦 23-3-2=25 ✓ — change/.test(c) && /🏬 Our shelves/.test(d) && /📦 Order as…/.test(d), { a, b, c, d });
+  check('…the server sends it on every vendor row (src: fba / shelf / nofba + order-as); the list has the "Ordered for" column',
+    /src: t\.fbaSku \? \{ kind: 'fba', name: t\.fbaName \|\| '', asin: t\.asin \|\| '' \} : t\.shelfPack \?/.test(wk) && /<th style="text-align:left;padding:4px">Ordered for<\/th>/.test(rh) && /' \+ rvoUpcSrcHtml\(r\) \+ '/.test(rh), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
