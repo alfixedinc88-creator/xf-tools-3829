@@ -2682,7 +2682,10 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       if (B.prev) throw { msg: '✅ Box ' + L.seq + ' is PREVIOUS PACKED — nothing to grab (scan it onto its pallet in 🔍 Box check)', L: L };
       var tab = PK_TAB[L.lkind];
       if (tab && tab !== m) throw { msg: '↪ Box ' + L.seq + ' is a ' + ({ full: '✅ FULL CASE', label: '🏷 NEED LABELING', recount: '✂ RECOUNT' }[L.lkind] || L.lkind) + ' label — use ' + PK_TABN[tab], tab: tab, L: L };
-      if (me.kind === 'pallet') throw { msg: '⛔ Box ' + L.seq + ' is already on PALLET ' + me.pallet + ' (' + (me.by || '?') + ', ' + (me.at ? xfrFmtT(me.at) : '') + ') — nobody can do it again', done: true, L: L };
+      // 🔎 Owner (2026-12-05, "she never scanned the box or the pallet — how did it get on the pallet?"): say HOW it got there (the record's note:
+      // which tab, which box code was scanned) and let them take it off when it is not right (📤, why kept) — then the label can be done again
+      if (me.kind === 'pallet') throw { msg: '⛔ Box ' + L.seq + ' is already on PALLET ' + me.pallet + ' (' + (me.by || '?') + ', ' + (me.at ? xfrFmtT(me.at) : '') + ') — nobody can do it again', done: true, L: L,
+        why: me.note || '', off: { sscc: ss, pallet: me.pallet, seq: L.seq, shipment: L.shipment, part: L.part } };
       if (m === 'pickrl' && me.kind === 'rebag') throw { msg: '⛔ Box ' + L.seq + ' was already picked for relabeling (' + (me.by || '?') + ', ' + (me.at ? xfrFmtT(me.at) : '') + ') — it is in the packing room', done: true, L: L };
       // the labels of this spot (same part #, shipment, group, spot) not on a pallet / in the packing room yet = the ones in hand
       var grp = (d.boxes || []).filter(function(b) { return !b.prev && (b.loc || '') === L.loc && (!b.lkind || !L.lkind || b.lkind === L.lkind) && b.kind !== 'pallet' && !(m === 'pickrl' && b.kind === 'rebag'); });
@@ -2716,6 +2719,9 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       S.cur = null; invPkStep(m, '1️⃣ Scan an AMAZON BOX LABEL (' + C.grp + ') you are holding');
       if (e && e.L) invPkLog(m, e.done ? 'already done' : 'refused', e.L, { detail: e.msg || '' });
       invPkShow(m, invPkBig(e && e.done ? '#6b7280' : 'var(--red)', ckE((e && e.msg) || 'Could not read the label — WiFi? Try again'))
+        + (e && e.off ? '<div class="inv-pk-why" style="margin-top:6px;padding:8px;border-radius:9px;background:var(--bg3);font-size:13px">🔎 How it got there: <b>' + ckE(e.why || 'no note kept') + '</b>'
+          + '<div style="font-size:12px;color:var(--text2)">' + (/WHOLE BOX/.test(e.why || '') ? 'put on the pallet from 📦 Scan for Whole Box (label → that box code → PALLET)' : /RECOUNT/.test(e.why || '') ? 'from 🔢 Scan for Recount' : 'from 🔍 Box check → PALLET') + ' · every step is in 🕘 History below</div>'
+          + '<button type="button" class="inv-pk-off" onclick="invPkOff(\'' + m + '\',' + JSON.stringify(e.off).replace(/"/g, '&quot;') + ')" style="margin-top:6px;width:100%;padding:11px;border-radius:9px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:900;cursor:pointer">📤 Not right — take it OFF PALLET ' + ckE(e.off.pallet) + ' (then do it again)</button></div>' : '')
         + (e && e.tab ? '<button type="button" class="inv-pk-go" onclick="invBcoSub(\'' + e.tab + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font-weight:900;cursor:pointer">→ ' + PK_TABN[e.tab] + '</button>' : ''));
     }).then(function() { invPkRender(m); });
   }
@@ -2791,6 +2797,18 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         invPkRender(m);
       });
   }
+  // 📤 a box on a pallet that should not be (owner 2026-12-05): off the pallet (the same 📤 as 🔍 Box check — why kept, Admin sees it in History),
+  // then the same label again starts it fresh
+  window.invPkOff = function(m, o) {
+    if (!o || !o.sscc) return;
+    var why = prompt('📤 Take Box ' + o.seq + ' OFF PALLET ' + o.pallet + '?\n\nOnly if it is NOT on that pallet. Why? (kept in the record)', 'not on that pallet — never scanned it'); if (why == null) return;
+    invPost(W + '/awd/box-pallet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sscc: o.sscc, shipment: o.shipment, seq: o.seq, part: o.part, kind: 'off', note: why, at: new Date().toISOString() }) })
+      .then(function(r) { return r && r.json ? r.json() : r; }).then(function(d) {
+        if (d && d.ok === false) { invFlash('Not taken off: ' + (d.error || 'try again'), 'error'); return; }
+        invPkLog(m, 'taken off pallet', { sscc: o.sscc, shipment: o.shipment, seq: o.seq, part: o.part }, { pallet: o.pallet, detail: why });
+        invFlash('📤 Box ' + o.seq + ' taken off PALLET ' + o.pallet + ' — scanning its label again', 'success'); window.invPkScan(m, o.sscc);
+      }).catch(function() { invFlash('Not taken off — WiFi?', 'error'); });
+  };
   window.invPkReset = function(m) {
     var S = PK[m]; if (!S) return; S.cur = null; S.ready = [];
     invPkStep(m, '1️⃣ Scan an AMAZON BOX LABEL (' + PKC[m].grp + ') you are holding'); invPkShow(m, '');
