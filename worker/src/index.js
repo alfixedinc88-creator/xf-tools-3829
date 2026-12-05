@@ -23231,12 +23231,20 @@ async function apxGetItem(env, sku) {
 // parent SKU matches they click Save to print; on the PC (🏷️ UPC Barcodes, the printer there) they open it and print". One row per box saved;
 // GET → { waiting[], printed[] (last 2 days) }; POST { sscc, … } saves (the phone outbox's _requestId: kept once); POST { id, action:
 // 'printed' | 'cancel' } marks it (who / when kept).
-async function awdRelabel(request, url, env, session) {
-  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+async function awdRelabelTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_relabel (id INTEGER PRIMARY KEY AUTOINCREMENT, sscc TEXT, shipment TEXT, seq TEXT, part TEXT, sku TEXT, name TEXT,
     box_code TEXT, box_part TEXT, qty INTEGER, status TEXT DEFAULT 'waiting', by_user TEXT, at TEXT, done_by TEXT, done_at TEXT, note TEXT)`).run();
+  await env.DB.prepare('ALTER TABLE awd_relabel ADD COLUMN started_at TEXT').run().catch(() => {}); // ⏱ the Amazon label scanned → how long to save it (owner 2026-12-05)
+}
+async function awdRelabel(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await awdRelabelTable(env);
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), who = t((session && (session.displayName || session.username)) || '?', 40), now = new Date().toISOString();
   const cols = 'id, sscc, shipment, seq, part, sku, name, box_code AS boxCode, box_part AS boxPart, qty, status, by_user AS by, at, done_by AS doneBy, done_at AS doneAt, note';
+  if (request.method === 'GET' && url.searchParams.get('history')) { // 🕘 who / when / what / how long (owner 2026-12-05)
+    const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), since = new Date(Date.now() - days * 86400000).toISOString();
+    return J({ ok: true, days, rows: await d1All(env, `SELECT ${cols}, started_at AS startedAt FROM awd_relabel WHERE at >= ? ORDER BY id DESC LIMIT 400`, [since]).catch(() => []) });
+  }
   if (request.method === 'GET') {
     const waiting = await d1All(env, `SELECT ${cols} FROM awd_relabel WHERE status = 'waiting' ORDER BY id`, []).catch(() => []);
     const printed = await d1All(env, `SELECT ${cols} FROM awd_relabel WHERE status != 'waiting' AND done_at >= ? ORDER BY id DESC LIMIT 100`, [new Date(Date.now() - 2 * 86400000).toISOString()]).catch(() => []);
@@ -23257,8 +23265,9 @@ async function awdRelabel(request, url, env, session) {
   const parent = p => String(p || '').toUpperCase().split('=')[0].trim();
   if (!boxPart || parent(part) !== parent(boxPart)) return J({ ok: false, error: 'The box (' + (boxPart || '?') + ') is not the same item as the Amazon label (' + part + ')' }, 400);
   const qty = Math.min(500, Math.max(1, parseInt(b.qty, 10) || 1));
-  const ins = await env.DB.prepare(`INSERT INTO awd_relabel (sscc, shipment, seq, part, sku, name, box_code, box_part, qty, status, by_user, at) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?)`)
-    .bind(sscc, t(b.shipment, 80), t(b.seq, 20), part, t(b.sku, 80), t(b.name, 200), t(b.boxCode, 60), boxPart, qty, who, now).run();
+  const st0 = t(b.startedAt, 30), stOk = st0 && !isNaN(Date.parse(st0)) && Date.parse(st0) <= Date.now() + 60000 ? st0 : null;
+  const ins = await env.DB.prepare(`INSERT INTO awd_relabel (sscc, shipment, seq, part, sku, name, box_code, box_part, qty, status, by_user, at, started_at) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?,?)`)
+    .bind(sscc, t(b.shipment, 80), t(b.seq, 20), part, t(b.sku, 80), t(b.name, 200), t(b.boxCode, 60), boxPart, qty, who, now, stOk).run();
   const res = { ok: true, id: ins.meta && ins.meta.last_row_id, by: who, at: now };
   if (rid) await recordRequestResult(env, rid, res);
   return J(res);
@@ -23275,6 +23284,7 @@ async function awdRecountTables(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_recount (sscc TEXT PRIMARY KEY, shipment TEXT, seq TEXT, part TEXT, units REAL, status TEXT, by_user TEXT,
     started_at TEXT, last_at TEXT, case_part TEXT, case_loc TEXT, outside_code TEXT, outside_at TEXT, bag_code TEXT, bag_at TEXT, bags INTEGER, sealed_at TEXT,
     pallet INTEGER, done_at TEXT)`).run();
+  await env.DB.prepare('ALTER TABLE awd_recount ADD COLUMN sealed_how TEXT').run().catch(() => {}); // ✋ counted by hand / every bag scanned
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_recount_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, sscc TEXT, shipment TEXT, seq TEXT,
     part TEXT, step TEXT, detail TEXT)`).run();
 }
@@ -23285,6 +23295,11 @@ async function awdRecount(request, url, env, session) {
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), who = t((session && (session.displayName || session.username)) || '?', 40), now = new Date().toISOString();
   const U = x => String(x || '').trim().toUpperCase().replace(/\s+/g, '').replace(/-+$/, '');
   const lastScan = async ss => env.DB.prepare('SELECT kind, pallet, by_user, at FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
+  if (request.method === 'GET' && url.searchParams.get('history')) { // 🕘 who / when / what / how long (owner 2026-12-05)
+    const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), since = new Date(Date.now() - days * 86400000).toISOString();
+    return J({ ok: true, days, rows: await d1All(env, `SELECT sscc, shipment, seq, part, units, status, by_user AS by, started_at AS startedAt, done_at AS doneAt, case_part AS casePart,
+      case_loc AS caseLoc, bags, pallet, sealed_how AS sealedHow FROM awd_recount WHERE status = 'done' AND done_at >= ? ORDER BY done_at DESC LIMIT 400`, [since]).catch(() => []) });
+  }
   if (request.method === 'GET') {
     const ss = awdBoxKey(t(url.searchParams.get('sscc'), 30));
     if (ss) return J({ ok: true, row: await env.DB.prepare('SELECT * FROM awd_recount WHERE sscc = ?').bind(ss).first().catch(() => null),
@@ -23356,8 +23371,10 @@ async function awdRecount(request, url, env, session) {
     if (!row.bag_at) return no({ error: 'Scan one INSIDE bag first' });
     const n = parseInt(b.bags, 10) || 0;
     if (n !== units) return no({ error: 'Box ' + lm.seq + ' needs exactly ' + units + ' bag(s), not ' + n });
-    await env.DB.prepare('UPDATE awd_recount SET bags = ?, sealed_at = ?, last_at = ? WHERE sscc = ?').bind(n, now, now, ss).run();
-    await log('sealed', n + ' bag(s) counted into the new box, sealed'); return yes({});
+    // ✋ Owner (2026-12-05): small bags are hard to scan — they may count by hand and tap ✅ (kept: "by hand, scanned 7 of 40")
+    const sc = Math.max(0, Math.min(n, parseInt(b.scanned, 10) || 0)), how = b.hand ? 'by hand (scanned ' + sc + ' of ' + n + ')' : 'every bag scanned';
+    await env.DB.prepare('UPDATE awd_recount SET bags = ?, sealed_at = ?, sealed_how = ?, last_at = ? WHERE sscc = ?').bind(n, now, how, now, ss).run();
+    await log('sealed', n + ' bag(s) counted into the new box, sealed — ' + how); return yes({ how });
   }
   if (act === 'pallet') {
     if (!row.sealed_at) return no({ error: 'Count the bags and seal the box first' });
@@ -25085,6 +25102,11 @@ function psSpeedCount(rows, batchRule) {
 // 📥 Owner (2026-12-01): "Put on Shelf — the same as Picking by scan / Packing: how fast they are doing, and the Top 3 kept at the top".
 // Put on Shelf = boxes put away (a ✅ box → right shelf, box_check_log 'Put on shelf…'), one check once; ⏱ = box scanned → shelf scanned.
 const PS_SPEED_SRC = {
+  // 🏆 Owner (2026-12-05): "Scan for relabeling / Scan for recount: history … and the top 3 people with the record" — Amazon boxes done in their best 60 minutes
+  recount: { days: "SELECT DISTINCT substr(done_at, 1, 10) AS d FROM awd_recount WHERE status = 'done' AND substr(done_at, 1, 10) > ? ORDER BY 1 LIMIT ?",
+    rows: "SELECT UPPER(TRIM(by_user)) AS who, done_at AS ts, started_at AS st, sscc AS k FROM awd_recount WHERE status = 'done' AND substr(done_at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
+  relabel: { days: "SELECT DISTINCT substr(at, 1, 10) AS d FROM awd_relabel WHERE substr(at, 1, 10) > ? ORDER BY 1 LIMIT ?",
+    rows: "SELECT UPPER(TRIM(by_user)) AS who, at AS ts, started_at AS st, 'R' || id AS k FROM awd_relabel WHERE substr(at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
   putshelf: { days: "SELECT DISTINCT substr(at, 1, 10) AS d FROM box_check_log WHERE ok = 1 AND note LIKE 'Put on shelf%' AND substr(at, 1, 10) > ? ORDER BY 1 LIMIT ?",
     rows: "SELECT UPPER(TRIM(by_user)) AS who, at AS ts, started_at AS st, 'B' || id AS k FROM box_check_log WHERE ok = 1 AND note LIKE 'Put on shelf%' AND substr(at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
   pack: { days: "SELECT DISTINCT date AS d FROM ship_scan_log WHERE date > ? ORDER BY date LIMIT ?", rows: "SELECT UPPER(TRIM(initials)) AS who, timestamp AS ts, tracking AS k FROM ship_scan_log WHERE date = ? AND TRIM(COALESCE(initials, '')) != '' ORDER BY 1, timestamp", batch: true },
@@ -25125,6 +25147,7 @@ async function shipSpeedTop(env, session) {
   if (!session) return J({ ok: false, error: 'Sign in' }, 401);
   const isAdm = (session.roles || []).some(r => r === 'admin' || r === 'owner');
   await ensureShipD1Tables(env); await shipPickVerifyTable(env); await boxCheckTable(env); // 📥 Put on Shelf's boxes
+  await awdRecountTables(env); await awdRelabelTable(env); // 🔢 Scan for Recount / ♻ Scan for relabeling boards
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS speed_best2 (kind TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, start TEXT, end TEXT, batch INTEGER, at TEXT, PRIMARY KEY (kind, who))').run();
   await env.DB.prepare('ALTER TABLE speed_best2 ADD COLUMN avg_sec INTEGER').run().catch(() => {}); // ⏱ average seconds a package in that 60 minutes
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT)').run();

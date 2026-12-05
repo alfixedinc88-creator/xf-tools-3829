@@ -16862,10 +16862,10 @@ console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → o
     /5️⃣ Scan the PALLET/.test(s4) && /not a PALLET label/.test(rNotPal) && /✅ Box 1-2 on PALLET 4/.test(rPal) && /NEXT AMAZON BOX LABEL/.test(s5)
       && G3.row.status === 'done' && G3.row.pallet === 4 && G3.row.by_user === 'TS' && G3.log.filter(x => /^wrong/.test(x.step)).length >= 3
       && /Box 1-2 · 6 bag\(s\) — ✅ done by TS · PALLET 4/.test(list1), { s4, rPal, log: G3.log.map(x => x.step) });
-  check('…🛍 4️⃣ each bag scanned is counted ("0 of 6 bags scanned", ✅ sealed greyed out): ✅ before all 6 → "Scan every bag first — 0 of 6"; a bag of another item → ❌ not counted; 6 bags (3 scanned fast, none lost) → "6 of 6 · All in"; a 7th → "EXTRA, put it back"; then ✅ sealed → 5️⃣',
-    /Scan every bag first — 0 of 6 scanned/.test(rEarly) && /4️⃣/.test(sEarly) && /0 of 6 bags scanned/.test(rSeal) && /class="inv-rcn-sealed" disabled/.test(rSeal)
+  check('…🛍 4️⃣ each bag scanned is counted ("0 of 6 bags scanned"; ✅ still works — owner 2026-12-05: counted by hand, it asks first): ✅ before all 6, not OK\'d → "Scan every bag first — 0 of 6"; a bag of another item → ❌ not counted; 6 bags (3 scanned fast, none lost) → "6 of 6 · All in"; a 7th → "EXTRA, put it back"; then ✅ sealed → 5️⃣',
+    /Scan every bag first — 0 of 6 scanned/.test(rEarly) && /4️⃣/.test(sEarly) && /0 of 6 bags scanned/.test(rSeal) && /Counted by hand\? tap — it asks first/.test(rSeal)
       && /WRONG ITEM — not counted \(31-1-1=5X\)/.test(rCntBad) && /3 of 6 bags scanned/.test(rCntBad) && /EXTRA, put it back/.test(rCntFull) && /6 of 6 bags scanned/.test(rCntFull) && /All in — seal the box/.test(rCntFull)
-      && !/class="inv-rcn-sealed" disabled/.test(rCntFull), { rEarly: rEarly.slice(-300), rCntBad: rCntBad.slice(-400), rCntFull: rCntFull.slice(-500) });
+      && !/Counted by hand\? tap/.test(rCntFull), { rEarly: rEarly.slice(-300), rCntBad: rCntBad.slice(-400), rCntFull: rCntFull.slice(-500) });
   // the Pull List: ✂ recount items are no longer on the Stock Out Pull List — a note says where they went
   check('…✂ RECOUNT items (kind extra) are not on the Stock Out Pull List any more (a note "N ✂ RECOUNT spots are on the 🔢 Scan for Recount tab"); ✂ Put on the Pull List says "on 🔢 Scan for Recount"; the 🔢 tab (only its card shows); 🧩 check marks; /awd/recount is an outbox path (offline: sent once)',
     /function invPullInTab\(x\) \{ return !\(x && x\.dest === 'company' && x\.awdKind === 'extra'\) /.test(inv) && /function invPullIsRecount\(x\) \{ return !!\(x && x\.dest === 'company' && x\.awdKind === 'extra'\); \}/.test(inv)
@@ -17014,6 +17014,37 @@ console.log('\n🔢 Scan for Recount: a recount label not on my list → its spo
       && R2.adds.map(a => a.join(':')).sort().join(' ') === 'C2::1 C5::0' && i2.length === 2 && p2.every(x => x.awdKind === 'extra')
       && /if \(!items\.length\) return invRcnAuto\(L\)\.then\(function\(it2\) \{ return \[L, it2\]; \}\);/.test(ih) && /Just scan a ✂ RECOUNT Amazon label above — its spot comes here by itself/.test(ih),
     { i1: i1.length, p1, adds: R2.adds, i2: i2.length });
+}
+
+// Owner (2026-12-05, photo "7 of 40 bags scanned"): "still able to tap '40 bags in, box sealed' so they can count by hand without scanning — small bags
+// are hard to scan; and Scan for relabeling / Scan for recount: the history under it — who, when, what, how long — and the top 3 people with the record".
+console.log('\n✋ Scan for Recount: ✅ sealed counted by hand (kept) · 🕘 History + 🏆 Top 3 under Scan for Recount / Scan for relabeling');
+{
+  sq.prepare("DELETE FROM awd_label_map WHERE shipment = 'STAR-HH'").run();
+  await post('/awd/label-map', { shipment: 'STAR-HH', labels: [{ sscc: '301952611628580001', sku: '29-6-4=1XX-', part: '29-6-4=1XX', seq: '2-2', units: 40, loc: 'C4=1-2-19' }] });
+  const SS = '301952611628580001';
+  const st = await post('/awd/recount', { action: 'start', sscc: SS }); await post('/awd/recount', { action: 'outside', sscc: SS, part: '29-6-4=1X' }); await post('/awd/recount', { action: 'bag', sscc: SS, part: '29-6-4=1XX' });
+  const sl = await post('/awd/recount', { action: 'sealed', sscc: SS, bags: 40, hand: true, scanned: 7 }), pl = await post('/awd/recount', { action: 'pallet', sscc: SS, pallet: 5 });
+  const HX = await get('/awd/recount?history=1'), h = (HX.rows || []).find(x => x.sscc === SS);
+  const r1 = await post('/awd/relabel', { sscc: '301952611628580002', shipment: 'STAR-HH', seq: '3-1', part: '30-3-4=5XX', boxPart: '30-3-4=5X', qty: 5, startedAt: new Date(Date.now() - 95000).toISOString() });
+  const HR = await get('/awd/relabel?history=1'), hr = (HR.rows || []).find(x => x.id === r1.id);
+  const top = await get('/ship/speed-top');
+  check('server: sealed "by hand (scanned 7 of 40)" kept (row + log); history lists the done box (who, started → done, bags, PALLET 5, ✋ by hand); relabel history has its started time (⏱ ~95 sec); /ship/speed-top has Recount and Relabel boards (TS 1 box each)',
+    st.ok && sl.ok && sl.how === 'by hand (scanned 7 of 40)' && pl.ok && h && h.by === 'TS' && h.pallet === 5 && h.bags === 40 && h.sealedHow === 'by hand (scanned 7 of 40)' && h.startedAt && h.doneAt
+      && hr && hr.startedAt && Date.parse(hr.at) - Date.parse(hr.startedAt) >= 90000 && top.ok && top.recount && (top.recount.top || []).some(x => x.who === 'TS' && x.n >= 1) && top.relabel && (top.relabel.top || []).some(x => x.who === 'TS' && x.n >= 1),
+    { sl, h, hr, rc: top.recount, rl: top.relabel });
+  const { readFileSync: rfHH } = await import('node:fs');
+  const ih = rfHH(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfHH(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  function invAwdDur(a, b) {'), ih.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'));
+  const els = {}, el = id => els[id] || (els[id] = { innerHTML: '' }), win = {};
+  new Function('window', 'g', 'ckE', 'xfrFmtT', 'wFetch', 'W', src)(win, el, v => String(v == null ? '' : v), v => String(v).slice(5, 16), u => call(String(u).replace('https://w', ''), { headers: H }), 'https://w');
+  win.invAwdWorkHist('recount'); for (let i = 0; i < 200; i++) await new Promise(r => setTimeout(r, 0));
+  const o = el('inv-rcn-hist-out').innerHTML;
+  check('…page: under 🔢 Scan for Recount and ♻ Scan for relabeling "🕘 History · 🏆 Top 3": 🥇 TS · 1 box, today\'s count, each box: who · when · ⏱ how long · Box 2-2 · 29-6-4=1XX · 40 bag(s) → PALLET 5 · ✋ by hand; ✅ counted by hand asks first (sent as hand + scanned); 🧩 check mark',
+    /🏆 Top 3 — most Amazon boxes in 60 minutes/.test(o) && /🥇 <b>TS<\/b>/.test(o) && /<b>Today:<\/b> TS/.test(o) && /Box 2-2 · <b style="font-family:var\(--mono\)">29-6-4=1XX<\/b> · 40 bag\(s\)/.test(o) && /→ PALLET 5/.test(o) && /✋ by hand \(scanned 7 of 40\)/.test(o) && /⏱ /.test(o)
+      && /id="inv-rcn-hist"/.test(ih) && /id="inv-rl-hist"/.test(ih) && /\{ action: 'sealed', bags: N, hand: true, scanned: C\.count \|\| 0 \}/.test(ih) && /startedAt: L\.startedAt \|\| ''/.test(ih)
+      && /key: 'workhist'[^\n]*sel: '#inv-rcn-hist, #inv-rl-hist'/.test(xa), o.slice(0, 600));
+  sq.exec("DELETE FROM awd_recount WHERE sscc = '301952611628580001'; DELETE FROM awd_relabel WHERE sscc = '301952611628580002'; DELETE FROM awd_label_map WHERE shipment = 'STAR-HH'");
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
