@@ -17184,5 +17184,38 @@ console.log('\n🛑 One Amazon label = one box: the same label never goes on a 2
   sq.exec("DELETE FROM awd_box_scan WHERE shipment = 'STAR-DBL'; DELETE FROM awd_label_map WHERE shipment = 'STAR-DBL'; DELETE FROM awd_label_printed WHERE shipment = 'STAR-DBL'");
 }
 
+// Owner (2026-12-05, photo of 📦 Scan for Whole Box): "after it gives us the location, we can click None found and it gives us another location, like
+// the Stock Out before; and make one more tab showing how many pallets our shipment has and what is on it — I thought we had that before".
+console.log('\n✗ Scan for Whole Box: None found here → another spot · 🟫 Pallets tab');
+{
+  const { readFileSync: rfWN } = await import('node:fs');
+  const ih = rfWN(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfWN(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  // 1) None Found tells the caller when it is finished (the alternative added or not)
+  const code = ih.slice(ih.indexOf('  window.invMarkNoneFound = function(i) {'), ih.indexOf('  // ── ✕ next to "Cases needed"'));
+  const list = [{ key: '24-5-2=50|BO=1-1-1-7', partNum: '24-5-2=50', sku: '24-5-2', location: 'BO=1-1-1-7', cases: '1', dest: 'company', forPart: '24-5-2=50', awdShipment: 'STAR-T', awdKind: 'full' }];
+  const WN = {}, env = { W: '', invPullList: list, _invFetchLookupRaw: async () => ({ partNum: '24-5-2', locations: [{ partNum: '24-5-2=50', location: 'BO=1-1-1-7', cases: 1 }, { partNum: '24-5-2=50', location: 'C2=3-1-1', cases: 4 }] }),
+    invParent: p => String(p).split('=')[0], invFlash: () => {}, invModal: () => {}, invModalClose: () => {}, invEsc: v => String(v), invPart: null,
+    invRankForCompany: l => l, invPickForShelving: l => l, invAutoResolveStockoutIfNeeded: () => {}, invSavePullList: () => {}, invRenderPullList: () => {},
+    invSubmitOnePullItem: () => {}, invNfCountOpen: () => {}, invNoneFoundNow: (i) => { list[i].noneFound = true; }, window: {} };
+  const Wn = new Function(...Object.keys(env), code + '; return window;')(...Object.values(env));
+  let got = null; Wn.invMarkNoneFound(0, a => { got = a; }); for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
+  const alt = list.find(x => x.location === 'C2=3-1-1');
+  // 2) the Whole Box button: None Found on the spot shown, then the same Amazon label again → the new spot
+  const src = ih.slice(ih.indexOf('  window.invPkNoneFound = function(m) {'), ih.indexOf('  function invPkBox(m, v) {'));
+  const shown = [], logs = [], scans = [], pull = [{ partNum: '24-5-2=50', location: 'BO=1-1-1-7', cases: '1' }];
+  const PK = { whole: { cur: { sscc: '301952611628599999', phase: 'grab', L: { part: '24-5-2=50', seq: '10-1' }, items: [{ x: pull[0], i: 0 }] } } };
+  const win = { invMarkNoneFound: (i, done) => { pull[i].noneFound = true; pull.push({ partNum: '24-5-2=50', location: 'C2=3-1-1', cases: '1' }); done(true); }, invPkScan: (m, v) => scans.push(v) };
+  new Function('window', 'PK', 'invPullList', 'invPkShow', 'invPkHead', 'invPkBig', 'invPkLog', 'invPkRender', 'ckE', src)(win, PK, pull, (m, h) => shown.push(h), () => '', (c, h) => h, (...a) => logs.push(a[1]), () => {}, v => String(v));
+  win.invPkNoneFound('whole');
+  check('✗ None found here (📦 Scan for Whole Box): the spot shown → None Found (the same as the Pull List: nothing taken off, on 🔍 Audit) → the next spot (C2=3-1-1) added → the same Amazon label again shows it; kept in the pick log',
+    got === true && alt && alt.awdKind === 'full' && alt.forPart === '24-5-2=50' && list[0].noneFound
+      && pull[0].noneFound && scans.join() === '301952611628599999' && logs.join() === 'none found' && /finding another spot/.test(shown[0])
+      && /class="inv-pk-nf" onclick="invPkNoneFound\(\\'' \+ m \+ '\\'\)"[^>]*>✗ None found here — show me another spot/.test(ih), { got, alt, scans, logs });
+  check('…🟫 Pallets tab on the Big Company screen: Box check\'s 🟫 Pallets panel (how many pallets, what is on each) open on its own tab; 🧩 check marks',
+    /id="bco-sub-pallets" onclick="invBcoSub\('pallets'\)">🟫 Pallets/.test(ih) && /SUBS\.push\('pallets'\);/.test(ih) && /body\.inv-bco\[data-bco="pallets"\] #inv-boxcheck-card > :not\(\.inv-bc-more\),/.test(ih)
+      && /if \(k === 'pallets'\) \{ var pm = document\.querySelector\('#inv-boxcheck-card \.inv-bc-more'\); if \(pm\) pm\.open = true;/.test(ih)
+      && /key: 'palletstab'[^\n]*sel: '#bco-sub-pallets'/.test(xa) && /key: 'wbnonefound'[^\n]*sel: '\.inv-pk-nf'/.test(xa), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
