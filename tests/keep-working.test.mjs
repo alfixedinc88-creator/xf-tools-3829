@@ -16961,5 +16961,28 @@ console.log('\n⚡ Box check: fast scans never lost (while the label opens → w
       && (ih.match(/Promise\.all\(L\.map\(function\(b\) \{ return invBcKeep\(b\.sscc/g) || []).length === 2 && !/L\.reduce\(function\(pr, b\) \{ return pr\.then\(function\(\) \{ return invBcKeep\(b\.sscc, \{ shipment: (S\.ship|BXC\.ship)/.test(ih), null);
 }
 
+// Owner (2026-12-05, photo: "❌ Box 5-1 (201-2-6=2XX, STAR-…) is NOT on your Scan for Recount list" — "why showing this? this label is recount?")
+console.log('\n🔢 Scan for Recount: a recount label whose spot is not on my list → says why + ➕ put it on my list and go on');
+{
+  const { readFileSync: rfRH } = await import('node:fs');
+  const ih = rfRH(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  function invRcnHelp(L, ss) {'), ih.indexOf('  function invRcnStart(ss) {'));
+  const added = [], scans = [];
+  const mk = AWDS => { const win = { AWDS, invAwdShipAdd: (a, c, only) => added.push([a, c, only.join()]), invRcnScan: v => scans.push(v) };
+    return new Function('window', 'invAwdTag', 'invAwdKind', 'invRcnU', 'ckE', 'invRcnRender', src + '; return { help: invRcnHelp, add: window.invRcnAddFor };')(
+      win, n => String(n || '').trim(), t => t.kind, p => String(p || '').toUpperCase(), v => String(v), () => {}); };
+  const T = (part, target, kind, ship) => ({ partNum: part, target, kind, ships: [ship], area: 'C5', loc: { location: 'C5=2-4-10' } });
+  const A1 = { data: { claims: [] }, added: {}, takes: [T('201-2-6=2', '201-2-6=2XX', 'full', 'STAR-1'), T('201-2-6=2', '201-2-6=2XX', 'extra', 'STAR-1'), T('201-2-6=2', '201-2-6=2XX', 'extra', 'STAR-2')] };
+  const F1 = mk(A1), h1 = F1.help({ part: '201-2-6=2XX', shipment: 'STAR-1' }, '301952611628559999');
+  F1.add([1], '301952611628559999');
+  const h2 = mk({ data: { claims: [{ by: 'MG', part: '201-2-6=2', forPart: '201-2-6=2XX', ships: ['STAR-1'] }] }, added: {}, takes: [] }).help({ part: '201-2-6=2XX', shipment: 'STAR-1' }, 'x');
+  const h3 = mk({ data: { claims: [] }, added: {}, takes: [] }).help({ part: '201-2-6=2XX', shipment: 'STAR-1' }, 'x');
+  const h4 = mk({}).help({ part: '201-2-6=2XX', shipment: 'STAR-1' }, 'x');
+  check('free spot in AWD shipments ready (✂ recount, same part #, same shipment) → "It IS a ✂ RECOUNT label — 201-2-6=2 @ C5=2-4-10" + ➕ Put it on my Recount list and go on (only that spot — not the ✅ full one, not the other shipment\'s), then the same label goes on; on MG\'s list → "give the label to them"; none left → "check AWD shipments ready"; not loaded → "open AWD shipments ready once"',
+    /It IS a ✂ RECOUNT label/.test(h1) && /201-2-6=2<\/b> @ C5=2-4-10/.test(h1) && /invRcnAddFor\(\[1\], '301952611628559999'\)/.test(h1)
+      && added.join(';') === 'C5,extra,1' && scans.join() === '301952611628559999' && /on <b>MG<\/b>'s list/.test(h2) && /No ✂ recount spot left/.test(h3) && /Open <b>📦 AWD shipments ready<\/b> once/.test(h4)
+      && /if \(only && only\.indexOf\(i\) < 0\) return;/.test(ih), { h1, added, scans, h2, h3 });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

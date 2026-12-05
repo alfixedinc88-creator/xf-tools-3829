@@ -2576,6 +2576,24 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     if (C.step === 'seal') return invRcnCount(v); // 🛍 each bag going into the new box is scanned (owner 2026-12-05)
     if (C.step === 'pallet') return invRcnPallet(v);
   }
+  // 🔢 Owner (2026-12-05, photo: "❌ Box 5-1 (201-2-6=2XX) is NOT on your Scan for Recount list — why? this label is recount"): a ✂ RECOUNT label
+  // whose spot is not on THIS phone's list → say why and, when the spot is still free in 📦 AWD shipments ready, ➕ put it here and go on.
+  function invRcnHelp(L, ss) {
+    var A = window.AWDS || {}, tag = invAwdTag(L.shipment), K = function(p) { return invRcnU(p); }, btn = 'margin-top:8px;width:100%;padding:13px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font-weight:900;font-size:15px;cursor:pointer';
+    if (!A.data) return '<div class="inv-rcn-help" style="margin-top:6px;font-size:13px">It is a ✂ RECOUNT label, but its spot is not on your list yet. Open <b>📦 AWD shipments ready</b> once (it loads the spots), then scan this label again.</div>';
+    var idx = []; (A.takes || []).forEach(function(t, i) { if (!A.added[i] && invAwdKind(t) === 'extra' && K(t.target) === K(L.part) && (t.ships || []).indexOf(tag) >= 0) idx.push(i); });
+    if (idx.length) { var t0 = A.takes[idx[0]];
+      return '<div class="inv-rcn-help" style="margin-top:6px;font-size:13px">It IS a ✂ RECOUNT label — its spot is just not on your list yet: <b style="font-family:var(--mono)">' + ckE(t0.partNum) + '</b> @ ' + ckE(t0.loc.location) + (idx.length > 1 ? ' (+' + (idx.length - 1) + ' more)' : '') + '</div>'
+        + '<button type="button" class="inv-rcn-add" style="' + btn + '" onclick="invRcnAddFor(' + JSON.stringify(idx).replace(/"/g, '') + ', \'' + ss + '\')">➕ Put it on my Recount list and go on</button>'; }
+    var cl = ((A.data || {}).claims || []).filter(function(c) { return K(c.forPart || c.part) === K(L.part) && (c.ships || []).map(invAwdTag).indexOf(tag) >= 0; });
+    if (cl.length) return '<div class="inv-rcn-help" style="margin-top:6px;font-size:13px">Its spot is on <b>' + ckE(cl.map(function(c) { return c.by || '?'; }).filter(function(v, i, a) { return a.indexOf(v) === i; }).join(', ')) + '</b>\'s list — give the label to them, or ask them to ↩ give it back.</div>';
+    return '<div class="inv-rcn-help" style="margin-top:6px;font-size:13px">No ✂ recount spot left for it in 📦 AWD shipments ready (already grabbed, or not a recount box now) — check 📦 AWD shipments ready (↻ Refresh), or ask the office.</div>';
+  }
+  window.invRcnAddFor = function(idx, ss) {
+    var A = window.AWDS || {}, t = (A.takes || [])[idx[0]]; if (!t) return;
+    window.invAwdShipAdd(t.area, 'extra', idx);
+    invRcnRender(); window.invRcnScan(ss); // ➕ then go on with the same label
+  };
   function invRcnStart(ss) {
     var res = g('inv-rcn-res');
     if (res) res.innerHTML = '<div style="color:var(--text3)">⏳ reading the Amazon label…</div>';
@@ -2585,7 +2603,7 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
       var b = d && d.box;
       if (!b) throw { msg: '⚠ Not one of our Amazon box labels (' + ss + ') — upload the labels in the AWD Planner first' };
       var L = { part: invRcnU(b.part || b.sku), shipment: b.shipment || '' }, items = invRcnItemsFor(L);
-      if (!items.length) throw { msg: '❌ Box ' + (b.seq || '') + ' (' + L.part + ', ' + L.shipment + ') is NOT on your Scan for Recount list', wrong: true };
+      if (!items.length) throw { msg: '❌ Box ' + (b.seq || '') + ' (' + L.part + ', ' + L.shipment + ') is NOT on your Scan for Recount list', wrong: true, help: (function() { try { return invRcnHelp(L, ss); } catch (er) { return ''; } })() };
       var it = items.filter(function(o) { return !o.x.submitted; })[0] || items[0];
       return wFetch(W + '/awd/recount', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'start', sscc: ss, loc: it.x.location || '', casePart: it.x.partNum, caseParts: items.map(function(o) { return o.x.partNum; }) }) })
@@ -2599,7 +2617,7 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
         });
     }).catch(function(e) {
       RCN.cur = null; if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
-      if (res) res.innerHTML = invRcnBig('var(--red)', ckE((e && e.msg) || 'Could not read the label — WiFi? Try again'));
+      if (res) res.innerHTML = invRcnBig('var(--red)', ckE((e && e.msg) || 'Could not read the label — WiFi? Try again')) + (e && e.help ? e.help : '');
       invRcnStep('1️⃣ Scan the AMAZON BOX LABEL you have in your hand');
     }).then(function() { RCN.busy = false; invRcnRender(); });
   }
@@ -3901,11 +3919,12 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
       + L.map(function(o) { return '<div style="margin-top:2px">' + (o.me ? '<b>you</b>' : '<b>' + ckE(o.by) + '</b>') + ' — ' + ckE(o.area || '?') + ' · ' + o.n + ' spot' + (o.n === 1 ? '' : 's') + ' · since ' + ckE(xfrFmtT(o.at))
         + (o.me ? '' : ' <a href="#" onclick="invAwdGiveBack(' + ckE(JSON.stringify(o.by)) + ',' + ckE(JSON.stringify(o.area)) + ');return false" style="color:#B91C1C">↩ Give back</a>') + '</div>'; }).join('') + '</div>';
   }
-  window.invAwdShipAdd = function(area, cut) { // cut: 'full' / 'label' / 'extra' = only that group's spots of the area (none = every spot)
+  window.invAwdShipAdd = function(area, cut, only) { // cut: 'full' / 'label' / 'extra' = only that group's spots of the area (none = every spot); only: just these spots (indexes)
     if (invStockOutDest !== 'company') { invFlash('Switch to 🏢 Big Company first', 'error'); return; }
     var keep = invPart, n = 0, claims = [], sorted = false;
     AWDS.takes.forEach(function(t, i) {
       if (t.area !== area || AWDS.added[i]) return;
+      if (only && only.indexOf(i) < 0) return;
       if (cut && (cut === 'part' ? invAwdKind(t) === 'full' : invAwdKind(t) !== cut)) return; // ✅ full / 🏷 label / ✂ extra (recount) — only that group's spots
       var cid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // 👤 taken for everyone (made here: no WiFi is fine)
       claims.push({ id: cid, part: t.partNum, forPart: t.target, cases: t.cases, ships: t.ships || [], loc: t.loc.location });
