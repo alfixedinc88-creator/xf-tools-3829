@@ -2526,7 +2526,7 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
   function invRcnRender() {
     var el = g('inv-rcn-list'); if (!el) return;
     var mine = invRcnMine();
-    if (!mine.length) { el.innerHTML = '<div class="inv-rcn-empty" style="color:var(--text3)">No ✂ RECOUNT spots on your list. In 📦 AWD Shipment, put the ✂ recount items on the Pull List — they come here, not to the Stock Out Pull List.</div>'; return; }
+    if (!mine.length) { el.innerHTML = '<div class="inv-rcn-empty" style="color:var(--text3)">No ✂ RECOUNT spots on your list yet. Just scan a ✂ RECOUNT Amazon label above — its spot comes here by itself (no need to put it on the Pull List first).</div>'; return; }
     var labels = (RCN.data && RCN.data.labels) || [], todo = 0, done = 0;
     var html = mine.map(function(o) {
       var x = o.x, sh = invRcnShips(x), L = labels.filter(function(l) { return invRcnU(l.part) === invRcnU(x.forPart || x.partNum) && sh.indexOf(l.shipment) >= 0; });
@@ -2594,6 +2594,32 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     window.invAwdShipAdd(t.area, 'extra', idx);
     invRcnRender(); window.invRcnScan(ss); // ➕ then go on with the same label
   };
+  // 🔢 a recount label whose spot is not on my list: 1) pulled already for this label but put in another group (🏷 / ✅ on the phones while the
+  // printed label says ✂ RECOUNT — owner 2026-12-05 "already did the pull but still not work") → it is a recount spot now; 2) else its spots in
+  // 📦 AWD shipments ready (same part #, same shipment, not taken) are taken for me (the same ➕ as that card: claimed for everyone) → go on.
+  function invRcnAwdReady() {
+    var A = window.AWDS || {}; if ((A.data && A.takes && !A.busy) || typeof window.invAwdShipLoad !== 'function') return Promise.resolve();
+    try { window.invAwdShipLoad(); } catch (e) {}
+    return new Promise(function(ok) { var t0 = Date.now(), iv = setInterval(function() { var B = window.AWDS || {}; if ((B.data && B.takes && !B.busy) || Date.now() - t0 > 25000) { clearInterval(iv); ok(); } }, 300); });
+  }
+  function invRcnTag(n) { return String(n || '').replace(/[\[\]|]/g, '').trim().slice(0, 60); } // = invAwdTag
+  function invRcnMakeMine(L) {
+    var tag = invRcnTag(L.shipment), n = 0;
+    invPullList.forEach(function(x) { if (x.dest === 'company' && !x.noneFound && x.awdKind !== 'extra' && invRcnU(x.forPart || x.partNum) === invRcnU(L.part) && invRcnShips(x).map(invRcnTag).indexOf(tag) >= 0) { x.awdKind = 'extra'; n++; } });
+    if (n) { invSavePullList(); if (typeof invRenderPullList === 'function') invRenderPullList(); }
+    return n;
+  }
+  function invRcnAuto(L) {
+    invRcnMakeMine(L); var it = invRcnItemsFor(L); if (it.length) return Promise.resolve(it);
+    var res = g('inv-rcn-res'); if (res) res.innerHTML = '<div style="color:var(--text3)">⏳ finding its ✂ recount spot…</div>';
+    return invRcnAwdReady().then(function() {
+      var A = window.AWDS || {}, tag = invRcnTag(L.shipment), by = {};
+      (A.takes || []).forEach(function(t, i) { if (!(A.added || {})[i] && invRcnU(t.target) === invRcnU(L.part) && (t.ships || []).indexOf(tag) >= 0) (by[t.area] = by[t.area] || []).push(i); });
+      if (typeof window.invAwdShipAdd === 'function') Object.keys(by).forEach(function(a) { window.invAwdShipAdd(a, null, by[a]); });
+      invRcnMakeMine(L);
+      return invRcnItemsFor(L);
+    });
+  }
   function invRcnStart(ss) {
     var res = g('inv-rcn-res');
     if (res) res.innerHTML = '<div style="color:var(--text3)">⏳ reading the Amazon label…</div>';
@@ -2602,7 +2628,13 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     return wFetch(W + '/awd/label-map?code=' + ss).then(function(r) { return r.json(); }).then(function(d) {
       var b = d && d.box;
       if (!b) throw { msg: '⚠ Not one of our Amazon box labels (' + ss + ') — upload the labels in the AWD Planner first' };
-      var L = { part: invRcnU(b.part || b.sku), shipment: b.shipment || '' }, items = invRcnItemsFor(L);
+      var L = { part: invRcnU(b.part || b.sku), shipment: b.shipment || '', seq: b.seq || '' }, items = invRcnItemsFor(L);
+      // 🔢 Owner (2026-12-05): "for all the recount we don't have to 'put recount on my pull list' any more — whoever does Scan for Recount just
+      // scans the recount label and is ready to pick" → not on my list yet → its spots are taken for me now (invRcnAuto)
+      if (!items.length) return invRcnAuto(L).then(function(it2) { return [L, it2]; });
+      return [L, items];
+    }).then(function(LI) {
+      var L = LI[0], items = LI[1], b = { seq: L.seq };
       if (!items.length) throw { msg: '❌ Box ' + (b.seq || '') + ' (' + L.part + ', ' + L.shipment + ') is NOT on your Scan for Recount list', wrong: true, help: (function() { try { return invRcnHelp(L, ss); } catch (er) { return ''; } })() };
       var it = items.filter(function(o) { return !o.x.submitted; })[0] || items[0];
       return wFetch(W + '/awd/recount', { method: 'POST', headers: { 'Content-Type': 'application/json' },

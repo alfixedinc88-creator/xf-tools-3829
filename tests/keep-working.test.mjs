@@ -16984,5 +16984,37 @@ console.log('\n🔢 Scan for Recount: a recount label whose spot is not on my li
       && /if \(only && only\.indexOf\(i\) < 0\) return;/.test(ih), { h1, added, scans, h2, h3 });
 }
 
+// Owner (2026-12-05): "already did the pull but still not working — for all the recount we don't have to 'put recount on my pull list' any more,
+// everything automatic for the recount: whoever does Scan for Recount just scans the recount label and is ready to pick".
+console.log('\n🔢 Scan for Recount: a recount label not on my list → its spot is taken for me by itself (pulled in another group → recount; else from AWD shipments ready)');
+{
+  const { readFileSync: rfRA } = await import('node:fs');
+  const ih = rfRA(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  function invRcnAwdReady() {'), ih.indexOf('  function invRcnStart(ss) {'));
+  const U = p => String(p || '').toUpperCase().replace(/-+$/, ''), ships = x => String(x.awdShipment || '').split('|').map(v => v.trim()).filter(Boolean);
+  const run = (pull, AWDS) => { let saved = 0; const adds = [];
+    const win = { AWDS, invAwdShipLoad() {}, invAwdShipAdd: (area, cut, only) => { adds.push([area, cut, only.join()]); only.forEach(i => { const t = AWDS.takes[i]; AWDS.added[i] = true; pull.push({ dest: 'company', partNum: t.partNum, forPart: t.target, awdShipment: t.ships.join(' | '), awdKind: t.kind, location: t.loc.location }); }); } };
+    const items = L => pull.map((x, i) => ({ x, i })).filter(o => o.x.awdKind === 'extra' && !o.x.noneFound && U(o.x.forPart || o.x.partNum) === U(L.part) && ships(o.x).indexOf(L.shipment) >= 0);
+    const F = new Function('window', 'invPullList', 'invRcnU', 'invRcnShips', 'invRcnItemsFor', 'invSavePullList', 'invRenderPullList', 'g', src + '; return invRcnAuto;')(
+      win, pull, U, ships, items, () => saved++, () => {}, () => null);
+    return { F, adds, saved: () => saved }; };
+  // 1) pulled already, but as 🏷 NEED LABELING (the label says ✂ RECOUNT) → it becomes a recount spot, nothing added twice
+  const p1 = [{ dest: 'company', partNum: '201-2-6=2', forPart: '201-2-6=2XX', awdShipment: 'STAR-T', awdKind: 'label', location: 'C5=1-1-1' }];
+  const R1 = run(p1, { data: {}, added: {}, takes: [] }); const i1 = await R1.F({ part: '201-2-6=2XX', shipment: 'STAR-T' });
+  // 2) not pulled at all → its spots (same part #, same shipment, not taken) are taken from AWD shipments ready — not another shipment's, not another part's
+  const A2 = { data: {}, added: { 3: true }, takes: [
+    { partNum: '201-2-6=2', target: '201-2-6=2XX', kind: 'extra', ships: ['STAR-T'], area: 'C5', loc: { location: 'C5=1-1-1' } },
+    { partNum: '201-2-6=5', target: '201-2-6=2XX', kind: 'label', ships: ['STAR-T'], area: 'C2', loc: { location: 'C2=4-4-4' } },
+    { partNum: '201-2-6=2', target: '201-2-6=2XX', kind: 'extra', ships: ['STAR-OTHER'], area: 'C5', loc: { location: 'C5=1-1-2' } },
+    { partNum: '201-2-6=2', target: '201-2-6=2XX', kind: 'extra', ships: ['STAR-T'], area: 'C5', loc: { location: 'C5=1-1-3' } },
+    { partNum: '9-9-9=2', target: '9-9-9=2XX', kind: 'extra', ships: ['STAR-T'], area: 'C5', loc: { location: 'C5=9-9-9' } }] };
+  const p2 = [], R2 = run(p2, A2); const i2 = await R2.F({ part: '201-2-6=2XX', shipment: 'STAR-T' });
+  check('pulled already but as 🏷 NEED LABELING → it is a ✂ recount spot now (saved), the label goes on; not pulled → its 2 spots taken from AWD shipments ready (C5=1-1-1, C2=4-4-4 — not the other shipment\'s, not the one already taken, not another part #), both recount, the label goes on',
+    i1.length === 1 && p1[0].awdKind === 'extra' && R1.saved() === 1 && R1.adds.length === 0
+      && R2.adds.map(a => a.join(':')).sort().join(' ') === 'C2::1 C5::0' && i2.length === 2 && p2.every(x => x.awdKind === 'extra')
+      && /if \(!items\.length\) return invRcnAuto\(L\)\.then\(function\(it2\) \{ return \[L, it2\]; \}\);/.test(ih) && /Just scan a ✂ RECOUNT Amazon label above — its spot comes here by itself/.test(ih),
+    { i1: i1.length, p1, adds: R2.adds, i2: i2.length });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
