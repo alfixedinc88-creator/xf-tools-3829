@@ -1894,10 +1894,11 @@ async function awdBoxPallet(request, url, env, session) {
     // 📦 Owner (2026-10-27): one SKU's Amazon boxes (5 labels → 5 to scan), each with where it is now — the Box check works through them
     const skuQ = (openBox ? String(openBox.sku || openBox.part || '') : t(url.searchParams.get('sku'), 80)).toUpperCase().replace(/\s+/g, '').replace(/-+$/, '');
     if (skuQ) {
-      const L = ((await env.DB.prepare("SELECT sscc, sku, part, seq, units, prev, name, loc FROM awd_label_map WHERE shipment = ? AND (UPPER(REPLACE(RTRIM(sku, '-'), ' ', '')) = ? OR UPPER(part) = ?)").bind(sh, skuQ, skuQ).all()).results || []);
+      await env.DB.prepare('ALTER TABLE awd_label_map ADD COLUMN kind TEXT').run().catch(() => {});
+      const L = ((await env.DB.prepare("SELECT sscc, sku, part, seq, units, prev, name, loc, kind AS lkind FROM awd_label_map WHERE shipment = ? AND (UPPER(REPLACE(RTRIM(sku, '-'), ' ', '')) = ? OR UPPER(part) = ?)").bind(sh, skuQ, skuQ).all()).results || []);
       const x = await latest('shipment = ?', sh), n = s => String(s || '').split('-').map(v => parseInt(v, 10) || 0);
       L.sort((a, b) => { const A = n(a.seq), B = n(b.seq); return (A[1] || 0) - (B[1] || 0) || (A[0] || 0) - (B[0] || 0); });
-      const out = { ok: true, shipment: sh, sku: skuQ, boxes: L.map(b => { const r = x.by[b.sscc]; return { sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, units: b.units, prev: !!b.prev, name: b.name || '', loc: b.loc || '',
+      const out = { ok: true, shipment: sh, sku: skuQ, boxes: L.map(b => { const r = x.by[b.sscc]; return { sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, units: b.units, prev: !!b.prev, name: b.name || '', loc: b.loc || '', lkind: b.lkind || '', /* ✅ full / 🏷 label / ✂ recount: the label's group (📦 Scan for Whole Box, 🏷 Pick for Relabeling) */
         kind: r ? r.kind : '', pallet: r ? r.pallet : null, by: r ? r.by_user : '', at: r ? r.at : '', note: r ? r.note : '' }; }) };
       if (openBox) Object.assign(out, { box: openBox }, await awdPartCodes(env, [...new Set(L.map(b => String(b.part || '').toUpperCase()).filter(Boolean))]));
       if (openBox) out.amz = (await awdAmzBagNeedFn(env))(openBox) || { need: false };
@@ -11759,7 +11760,8 @@ const _app = {
     if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env);
     if (url.pathname === '/awd/sku-override' && (method === 'GET' || method === 'POST')) return await awdSkuOverride(request, env, session);
     if (url.pathname === '/awd/relabel' && (method === 'GET' || method === 'POST')) return await awdRelabel(request, url, env, session); // ♻ Scan for relabeling → the UPC page prints
-    if (url.pathname === '/awd/recount' && (method === 'GET' || method === 'POST')) return await awdRecount(request, url, env, session); // 🔢 Scan for Recount: every step of one Amazon box, one person
+    if (url.pathname === '/awd/recount' && (method === 'GET' || method === 'POST')) return await awdRecount(request, url, env, session);
+    if (url.pathname === '/awd/pick-log' && (method === 'GET' || method === 'POST')) return await awdPickLog(request, url, env, session); // 📦 / 🏷 every step kept // 🔢 Scan for Recount: every step of one Amazon box, one person
     if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
     if (url.pathname === '/awd/box-upc' && method === 'GET') return await awdBoxUpc(url, env); // 🏷 the outside box UPC written on the box labels
@@ -19096,7 +19098,8 @@ const OUTBOX_PATHS = new Set(['/todo', '/inventory/log', '/inventory/transfer', 
   '/inventory/containers/short', '/inventory/containers/pcs-check', '/inventory/containers/pallet-count', '/inventory/containers/extra',
   '/inventory/containers/mark-moved', '/inventory/containers/found-in', '/inventory/recount/column-done', '/inventory/barcode-job', '/inventory/barcode-job/stuck',
   '/inventory/stockin-list/add', '/inventory/stockin-list/remove', '/inventory/stockin-list/put', '/awd/relabel']);
-OUTBOX_PATHS.add('/awd/recount'); // 🔢 Scan for Recount steps (offline: sent once, as the person who scanned)
+OUTBOX_PATHS.add('/awd/recount');
+OUTBOX_PATHS.add('/awd/pick-log'); // 📦 Scan for Whole Box / 🏷 Pick for Relabeling steps (offline: sent once, as the person who scanned) // 🔢 Scan for Recount steps (offline: sent once, as the person who scanned)
 async function palletCountLog(request, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   const b = await request.json().catch(() => ({}));
@@ -23280,6 +23283,35 @@ async function awdRelabel(request, url, env, session) {
 // "We might have two or 3 people working on the same shipment — if someone already did that label, nobody is able to redo it."
 // GET ?shipment= → { rows, labels (✂ recount ones of the shipment, each with its state), boxes on a pallet } · GET ?sscc= → { row, log }
 // POST { action: start | outside | bag | wrong | sealed | pallet | release, sscc, … } (the phone outbox's _requestId: kept once).
+// 📦 / 🏷 Owner (2026-12-05): 📦 Scan for Whole Box and 🏷 Pick for Relabeling — every step kept: the label scanned (where it said to grab),
+// the box at the spot (✅ grabbed / ❌ wrong box), the box at the pallet, the PALLET, the labels sent to the packing room — who / when / what.
+// POST { mode, step, sscc, shipment, seq, part, loc, code, boxPart, cases, pallet, detail } (the phone outbox: _requestId kept once) ·
+// GET ?mode=&days= → the newest first (the tab's 🕘 History) · GET ?sscc= → one label's steps.
+async function awdPickLog(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_pick_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, mode TEXT, step TEXT, sscc TEXT, shipment TEXT,
+    seq TEXT, part TEXT, loc TEXT, code TEXT, box_part TEXT, cases REAL, pallet INTEGER, detail TEXT)`).run();
+  const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  if (request.method === 'GET') {
+    const ss = awdBoxKey(t(url.searchParams.get('sscc'), 30)), mode = t(url.searchParams.get('mode'), 10), days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14));
+    const cols = 'at, by_user AS by, mode, step, sscc, shipment, seq, part, loc, code, box_part AS boxPart, cases, pallet, detail';
+    if (ss) return J({ ok: true, rows: await d1All(env, `SELECT ${cols} FROM awd_pick_log WHERE sscc = ? ORDER BY id`, [ss]).catch(() => []) });
+    const since = new Date(Date.now() - days * 864e5).toISOString();
+    return J({ ok: true, days, rows: await d1All(env, `SELECT ${cols} FROM awd_pick_log WHERE at >= ?${mode ? ' AND mode = ?' : ''} ORDER BY id DESC LIMIT 500`, mode ? [since, mode] : [since]).catch(() => []) });
+  }
+  const b = await request.json().catch(() => ({}));
+  const rid = b._requestId ? t(b._requestId, 80) : '';
+  if (rid) { const c = await claimRequestId(env, rid, 'awd/pick-log'); if (c.isDuplicate) return J(c.cachedResponse || { ok: true, duplicate: true }); }
+  const mode = ['whole', 'pickrl'].includes(b.mode) ? b.mode : '', step = t(b.step, 30);
+  if (!mode || !step) return J({ ok: false, error: 'Which tab and step?' }, 400);
+  const who = t((session && (session.displayName || session.username)) || '?', 40), at = new Date().toISOString();
+  await env.DB.prepare('INSERT INTO awd_pick_log (at, by_user, mode, step, sscc, shipment, seq, part, loc, code, box_part, cases, pallet, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(at, who, mode, step, awdBoxKey(t(b.sscc, 30)) || '', t(b.shipment, 60), t(b.seq, 20), t(b.part, 60).toUpperCase(), t(b.loc, 80), t(b.code, 60), t(b.boxPart, 60).toUpperCase(),
+      parseFloat(b.cases) || null, parseInt(b.pallet, 10) || null, t(b.detail, 300)).run();
+  const res = { ok: true, by: who, at };
+  if (rid) await recordRequestResult(env, rid, res);
+  return J(res);
+}
 async function awdRecountTables(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_recount (sscc TEXT PRIMARY KEY, shipment TEXT, seq TEXT, part TEXT, units REAL, status TEXT, by_user TEXT,
     started_at TEXT, last_at TEXT, case_part TEXT, case_loc TEXT, outside_code TEXT, outside_at TEXT, bag_code TEXT, bag_at TEXT, bags INTEGER, sealed_at TEXT,
