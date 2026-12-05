@@ -2560,17 +2560,22 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
       .then(function(r) { return r && r.json ? r.json() : r; }).catch(function() { return { ok: false, error: 'Network error — try again' }; });
   }
   function invRcnWrong(what, code, part, why) { if (navigator.vibrate) navigator.vibrate([300, 100, 300]); if (RCN.cur) invRcnSend({ action: 'wrong', what: what, code: code, part: part || '', why: why || '' }); }
+  // ⚡ every scan waits in line and runs in order (a scan made while the last one is still being checked is never dropped — owner 2026-12-05)
   window.invRcnScan = function(v) {
-    v = String(v || '').trim(); if (!v || RCN.busy) return;
+    v = String(v || '').trim(); if (!v) return;
+    RCN.q = (RCN.q || Promise.resolve()).then(function() { return invRcnScan1(v); }).catch(function() {});
+    return RCN.q;
+  };
+  function invRcnScan1(v) {
     var C = RCN.cur, ss = invBcSscc(v);
     if (ss && C && C.sscc !== ss && C.step !== 'done') { invRcnShow(invRcnBig('var(--red)', '⚠ Finish Box ' + ckE(C.box.seq) + ' first<div style="font-size:13px;font-weight:600">or ↺ Start over to put it back</div>')); return; }
     if (ss) return invRcnStart(ss);
     if (!C || C.step === 'done') { invRcnShow('<div style="color:var(--red);font-weight:700">⚠ Scan the AMAZON BOX LABEL first (the big barcode)</div>'); return; }
     if (C.step === 'outside') return invRcnOutside(v);
     if (C.step === 'bag') return invRcnBag(v);
-    if (C.step === 'seal') { invRcnShow(invRcnBig('#CA8A04', 'Count the bags, seal the box, then tap ✅ below')); invRcnSealBtns(); return; }
+    if (C.step === 'seal') return invRcnCount(v); // 🛍 each bag going into the new box is scanned (owner 2026-12-05)
     if (C.step === 'pallet') return invRcnPallet(v);
-  };
+  }
   function invRcnStart(ss) {
     var res = g('inv-rcn-res');
     if (res) res.innerHTML = '<div style="color:var(--text3)">⏳ reading the Amazon label…</div>';
@@ -2602,12 +2607,37 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     var C = RCN.cur;
     if (C.step === 'outside') { invRcnStep('2️⃣ Scan the OUTSIDE BOX (our case) — ' + C.items.map(function(o) { return o.x.partNum + ' @ ' + o.x.location; }).join(' or ')); invRcnShow(extra); }
     else if (C.step === 'bag') { invRcnStep('3️⃣ OPEN the box — scan ONE BAG inside'); invRcnShow((extra || '') + (C.amz ? '<div style="margin-top:6px;padding:8px;border-radius:8px;background:#fff7ed;color:#b45309;font-weight:900">🅰 The bags need AMAZON\'s barcode' + (C.amz.fnsku ? ' (' + ckE(C.amz.fnsku) + ')' : '') + ' — scan that one</div>' : '')); }
-    else if (C.step === 'seal') { invRcnStep('4️⃣ Count ' + C.box.units + ' bags into the NEW box, seal it'); invRcnShow((extra || '') + invRcnBig('#CA8A04', 'Put <span style="font-size:30px">' + ckE(C.box.units) + '</span> bag(s) in the new box<div style="font-size:13px;font-weight:600">the rest go back to ' + ckE(C.item ? C.item.x.location : 'the spot') + ' (counted there for the next Stock Out)</div>')); invRcnSealBtns(); }
+    else if (C.step === 'seal') { C.count = C.count || 0; invRcnStep('4️⃣ Count ' + C.box.units + ' bags into the NEW box, seal it — scan EACH bag'); invRcnShow((extra || '') + invRcnBig('#CA8A04', 'Put <span style="font-size:30px">' + ckE(C.box.units) + '</span> bag(s) in the new box<div style="font-size:13px;font-weight:600">the rest go back to ' + ckE(C.item ? C.item.x.location : 'the spot') + ' (counted there for the next Stock Out)</div>')); invRcnSealBtns(); }
     else if (C.step === 'pallet') { invRcnStep('5️⃣ Scan the PALLET you put the box on'); invRcnShow(extra); }
+  }
+  // 🛍 Owner (2026-12-05, photo of step 4️⃣): "if we need 10 bags, they have to scan each bag before it goes in the box — when we scan each bag
+  // nothing happens, we have to tap '10 bags in, box sealed'". Each bag scanned = counted (same item; Amazon's barcode when the bags need it);
+  // ✅ sealed only when every bag is scanned; one more than needed → "put it back".
+  function invRcnCountHtml() {
+    var C = RCN.cur, n = C.count || 0, N = parseInt(C.box.units, 10) || 0, full = n >= N;
+    return '<div class="inv-rcn-count" style="margin-top:8px;padding:12px;border-radius:12px;text-align:center;font-weight:900;font-size:22px;color:#fff;background:' + (full ? 'var(--green)' : '#1D4ED8') + '">🛍 ' + n + ' of ' + N + ' bag' + (N === 1 ? '' : 's') + ' scanned'
+      + '<div style="font-size:13px;font-weight:600">' + (full ? '✅ All in — seal the box, then tap ✅ below' : 'Scan each bag, then put it in the new box — ' + (N - n) + ' to go') + '</div></div>';
+  }
+  function invRcnCount(v) {
+    var C = RCN.cur, c = String(v).trim().toUpperCase(), N = parseInt(C.box.units, 10) || 0;
+    var amzOk = !C.amz || (C.amz.fnsku ? c === String(C.amz.fnsku).toUpperCase() : /^X0[0-9A-Z]{8}$/.test(c));
+    var pr = /^X0[0-9A-Z]{8}$/.test(c) && C.amz ? Promise.resolve(amzOk ? { part: C.box.part } : null) : invBxsPart(v);
+    return pr.then(function(p) {
+      if (RCN.cur !== C || C.step !== 'seal') return;
+      var P = p && !p.box ? invRcnU(p.part) : '', bad = '';
+      if (!P || invRcnPar(P) !== invRcnPar(C.box.part)) { invRcnWrong('bag', v, P, 'counting: not ' + C.box.part); bad = invRcnBig('var(--red)', '❌ WRONG ITEM — not counted' + (P ? ' (' + ckE(P) + ')' : ' (barcode not found)') + '<div style="font-size:13px;font-weight:600">Keep it OUT of the box. It must be ' + ckE(C.box.part) + '</div>'); }
+      else if (!amzOk) { invRcnWrong('bag', v, P, 'counting: needs Amazon barcode ' + (C.amz.fnsku || 'X0…')); bad = invRcnBig('#ea580c', '🏷 This bag has OUR barcode — it needs AMAZON\'s (' + ckE(C.amz.fnsku || 'X0…') + ') — not counted'); }
+      else if ((C.count || 0) >= N) { if (navigator.vibrate) navigator.vibrate([200, 80, 200]); bad = invRcnBig('#ea580c', '⚠ Already ' + N + ' bag' + (N === 1 ? '' : 's') + ' — this one is EXTRA, put it back'); }
+      else { C.count = (C.count || 0) + 1; if (navigator.vibrate) navigator.vibrate(40); }
+      invRcnStep('4️⃣ Count ' + C.box.units + ' bags into the NEW box, seal it — scan EACH bag');
+      invRcnShow(bad); invRcnSealBtns();
+    });
   }
   function invRcnSealBtns() {
     var r = g('inv-rcn-res'), C = RCN.cur; if (!r || !C) return;
-    r.insertAdjacentHTML('beforeend', '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="inv-rcn-sealed" onclick="invRcnSealed(this)" style="flex:2;min-width:180px;padding:14px;border-radius:10px;border:none;background:var(--green);color:#fff;font-weight:900;font-size:15px;cursor:pointer">✅ ' + ckE(C.box.units) + ' bags in, box SEALED</button>'
+    var n = C.count || 0, N = parseInt(C.box.units, 10) || 0, ready = n >= N;
+    r.insertAdjacentHTML('beforeend', invRcnCountHtml());
+    r.insertAdjacentHTML('beforeend', '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="inv-rcn-sealed" ' + (ready ? '' : 'disabled title="Scan every bag first" ') + 'onclick="invRcnSealed(this)" style="flex:2;min-width:180px;padding:14px;border-radius:10px;border:none;opacity:' + (ready ? 1 : 0.45) + ';background:var(--green);color:#fff;font-weight:900;font-size:15px;cursor:pointer">✅ ' + ckE(C.box.units) + ' bags in, box SEALED</button>'
       + '<button type="button" class="inv-rcn-short" onclick="invRcnShort()" style="flex:1;min-width:120px;padding:14px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;cursor:pointer">⚠ Not enough bags</button></div>');
   }
   function invRcnOutside(v) {
@@ -2644,8 +2674,11 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     }).then(function() { RCN.busy = false; });
   }
   window.invRcnSealed = function(btn) {
-    var C = RCN.cur; if (!C || C.step !== 'seal') return; if (btn) btn.disabled = true;
-    invRcnSend({ action: 'sealed', bags: C.box.units }).then(function(d) {
+    var C = RCN.cur; if (!C || C.step !== 'seal') return;
+    var N = parseInt(C.box.units, 10) || 0;
+    if ((C.count || 0) < N) { invRcnShow(invRcnBig('var(--red)', '⚠ Scan every bag first — ' + (C.count || 0) + ' of ' + N + ' scanned')); invRcnSealBtns(); return; }
+    if (btn) btn.disabled = true;
+    invRcnSend({ action: 'sealed', bags: C.count }).then(function(d) {
       if (d && d.ok === false) { if (btn) btn.disabled = false; invRcnShow(invRcnBig('var(--red)', ckE(d.error || 'Not saved'))); invRcnSealBtns(); return; }
       C.step = 'pallet'; invRcnGo(invRcnBig('var(--green)', '✅ SEALED — ' + ckE(C.box.units) + ' bag(s)'));
     });

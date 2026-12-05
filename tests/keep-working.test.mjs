@@ -16841,6 +16841,12 @@ console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → o
   await W.invRcnScan('30-3-4=50'); await tick(); const s2 = el('inv-rcn-step').textContent, rRight = el('inv-rcn-res').innerHTML;
   await W.invRcnScan('840000000077'); await tick(); const rWrongBag = el('inv-rcn-res').innerHTML;
   await W.invRcnScan('840000000099'); await tick(); const s3 = el('inv-rcn-step').textContent, rSeal = el('inv-rcn-res').innerHTML;
+  // 🛍 owner 2026-12-05: each bag going into the new box is scanned — ✅ sealed only when all 6 are in (a wrong item / a 7th bag is not counted)
+  W.invRcnSealed(null); await tick(); const rEarly = el('inv-rcn-res').innerHTML, sEarly = el('inv-rcn-step').textContent;
+  for (let k = 0; k < 3; k++) await W.invRcnScan('840000000099');
+  await W.invRcnScan('840000000077'); await tick(); const rCntBad = el('inv-rcn-res').innerHTML;
+  for (let k = 0; k < 3; k++) W.invRcnScan('840000000099'); // fast, no waiting in between
+  await W.invRcnScan('840000000099'); await tick(); const rCntFull = el('inv-rcn-res').innerHTML;
   W.invRcnSealed(null); await tick(); const s4 = el('inv-rcn-step').textContent;
   await W.invRcnScan('LOC-1'); await tick(); const rNotPal = el('inv-rcn-res').innerHTML;
   await W.invRcnScan('PALLET 4'); await tick(); const rPal = el('inv-rcn-res').innerHTML, s5 = el('inv-rcn-step').textContent, list1 = el('inv-rcn-list').innerHTML;
@@ -16856,6 +16862,10 @@ console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → o
     /5️⃣ Scan the PALLET/.test(s4) && /not a PALLET label/.test(rNotPal) && /✅ Box 1-2 on PALLET 4/.test(rPal) && /NEXT AMAZON BOX LABEL/.test(s5)
       && G3.row.status === 'done' && G3.row.pallet === 4 && G3.row.by_user === 'TS' && G3.log.filter(x => /^wrong/.test(x.step)).length >= 3
       && /Box 1-2 · 6 bag\(s\) — ✅ done by TS · PALLET 4/.test(list1), { s4, rPal, log: G3.log.map(x => x.step) });
+  check('…🛍 4️⃣ each bag scanned is counted ("0 of 6 bags scanned", ✅ sealed greyed out): ✅ before all 6 → "Scan every bag first — 0 of 6"; a bag of another item → ❌ not counted; 6 bags (3 scanned fast, none lost) → "6 of 6 · All in"; a 7th → "EXTRA, put it back"; then ✅ sealed → 5️⃣',
+    /Scan every bag first — 0 of 6 scanned/.test(rEarly) && /4️⃣/.test(sEarly) && /0 of 6 bags scanned/.test(rSeal) && /class="inv-rcn-sealed" disabled/.test(rSeal)
+      && /WRONG ITEM — not counted \(31-1-1=5X\)/.test(rCntBad) && /3 of 6 bags scanned/.test(rCntBad) && /EXTRA, put it back/.test(rCntFull) && /6 of 6 bags scanned/.test(rCntFull) && /All in — seal the box/.test(rCntFull)
+      && !/class="inv-rcn-sealed" disabled/.test(rCntFull), { rEarly: rEarly.slice(-300), rCntBad: rCntBad.slice(-400), rCntFull: rCntFull.slice(-500) });
   // the Pull List: ✂ recount items are no longer on the Stock Out Pull List — a note says where they went
   check('…✂ RECOUNT items (kind extra) are not on the Stock Out Pull List any more (a note "N ✂ RECOUNT spots are on the 🔢 Scan for Recount tab"); ✂ Put on the Pull List says "on 🔢 Scan for Recount"; the 🔢 tab (only its card shows); 🧩 check marks; /awd/recount is an outbox path (offline: sent once)',
     /function invPullInTab\(x\) \{ return !\(x && x\.dest === 'company' && x\.awdKind === 'extra'\) /.test(inv) && /function invPullIsRecount\(x\) \{ return !!\(x && x\.dest === 'company' && x\.awdKind === 'extra'\); \}/.test(inv)
