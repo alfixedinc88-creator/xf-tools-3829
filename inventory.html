@@ -622,6 +622,7 @@ window.invCredLogin = async function() {
   <button class="itab" id="bco-sub-pickrl" onclick="invBcoSub('pickrl')">🏷 Pick for Relabeling</button>
   <button class="itab" id="bco-sub-relabel" onclick="invBcoSub('relabel')">♻ Pack for Relabeling</button>
   <button class="itab" id="bco-sub-recount" onclick="invBcoSub('recount')">🔢 Scan for Recount</button>
+  <button class="itab" id="bco-sub-pallets" onclick="invBcoSub('pallets')">🟫 Pallets</button>
 </div>
 <style>
 /* 🏢 Big Company screen: one part per tab (the cards keep their own show / hide; this only hides the other tabs' cards) */
@@ -631,6 +632,8 @@ body.inv-bco[data-bco="awd"] #inv-panel-scan > :not(#inv-awdship-card):not([id$=
 body.inv-bco[data-bco="label"] #inv-panel-scan > :not(#inv-amlscan-card):not([id$="-modal"]),
 body.inv-bco[data-bco="item"] #inv-panel-scan > :not(#inv-bcitem-card):not([id$="-modal"]),
 body.inv-bco[data-bco="box"] #inv-panel-scan > :not(#inv-boxcheck-card):not([id$="-modal"]),
+body.inv-bco[data-bco="pallets"] #inv-panel-scan > :not(#inv-boxcheck-card):not([id$="-modal"]),
+body.inv-bco[data-bco="pallets"] #inv-boxcheck-card > :not(.inv-bc-more),
 body.inv-bco[data-bco="relabel"] #inv-panel-scan > :not(#inv-relabel-card):not([id$="-modal"]),
 body.inv-bco[data-bco="recount"] #inv-panel-scan > :not(#inv-recount-card):not([id$="-modal"]),
 body.inv-bco[data-bco="whole"] #inv-panel-scan > :not(#inv-wholebox-card):not([id$="-modal"]),
@@ -2704,7 +2707,9 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         invPkShow(m, invPkHead(L) + use.map(function(o) { return invPkBig(m === 'whole' ? '#15803D' : '#B45309', '📍 ' + ckE(o.x.location) + '<div style="font-size:24px">grab ' + ckE(o.x.cases) + ' ' + C.unit + (parseFloat(o.x.cases) === 1 ? '' : 's') + ' of ' + ckE(o.x.partNum) + '</div>'
             + '<div style="font-size:13px;font-weight:600">' + (m === 'whole' ? 'whole cases — just the Amazon label on' : ckE(o.x.how || 'another bag of the same item — relabel it in the packing room')) + '</div>'); }).join('')
           + '<div class="inv-pk-labs" style="margin-top:6px;font-size:13px;font-weight:700">for ' + n + ' Amazon label' + (n === 1 ? '' : 's') + ' of this spot: ' + L.group.map(function(b) { return 'Box ' + ckE(b.seq); }).join(', ') + '</div>'
-          + (!atHere.length && invPkSpots(L.loc).length ? '<div style="margin-top:4px;color:#b45309;font-weight:700">⚠ The label says ' + ckE(L.loc) + ' — nothing to grab there now; the system says the spot above</div>' : ''));
+          + (!atHere.length && invPkSpots(L.loc).length ? '<div style="margin-top:4px;color:#b45309;font-weight:700">⚠ The label says ' + ckE(L.loc) + ' — nothing to grab there now; the system says the spot above</div>' : '')
+          // ✗ Owner (2026-12-05): "after it gives us the location, we can click None found and it gives us another location — like the Stock Out before"
+          + '<button type="button" class="inv-pk-nf" onclick="invPkNoneFound(\'' + m + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ None found here — show me another spot</button>');
       });
     }).catch(function(e) {
       if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
@@ -2714,6 +2719,20 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         + (e && e.tab ? '<button type="button" class="inv-pk-go" onclick="invBcoSub(\'' + e.tab + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font-weight:900;cursor:pointer">→ ' + PK_TABN[e.tab] + '</button>' : ''));
     }).then(function() { invPkRender(m); });
   }
+  // ✗ None found at the spot shown: the same None Found as the Pull List (nothing taken off, the spot goes on 🔍 Audit, Stock Out uses it last) →
+  // the best other spot of the same part # (the same Big Company rules) is put on this phone, then the same Amazon label shows it.
+  window.invPkNoneFound = function(m) {
+    var S = PK[m], X = S && S.cur; if (!X || X.phase !== 'grab') return;
+    var open = X.items.filter(function(o) { return !o.x.submitted && !o.x.noneFound && invPullList[o.i] === o.x; }); if (!open.length) return;
+    var ss = X.sscc, L = X.L, left = open.length, any = false;
+    invPkShow(m, invPkHead(L) + '<div style="color:var(--text3);margin-top:6px">⏳ None found at ' + ckE(open.map(function(o) { return o.x.location; }).join(', ')) + ' — finding another spot…</div>');
+    invPkLog(m, 'none found', L, { detail: open.map(function(o) { return o.x.cases + ' × ' + o.x.partNum + ' @ ' + o.x.location; }).join(' + ') });
+    // highest index first: each None Found takes its item off the list, so the others keep their place
+    open.sort(function(a, b) { return b.i - a.i; }).forEach(function(o) { window.invMarkNoneFound(o.i, function(added) { if (added) any = true;
+      if (--left) return; S.cur = null; invPkRender(m);
+      if (!any) { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '✗ None found — and no other spot has ' + ckE(L.part) + '<div style="font-size:13px;font-weight:600">The spot goes on 🔍 Audit. Set the label aside and tell the office.</div>')); return; }
+      window.invPkScan(m, ss); }); }); // the same label again → the new spot
+  };
   function invPkBox(m, v) {
     var S = PK[m], X = S.cur, L = X.L;
     return invBxsPart(v).then(function(p) {
@@ -9317,7 +9336,9 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
   //      Pull List with the same cases;
   //   ✗ None Found — as before.
   window.invMarkNoneFound = function(i) {
+    var done = arguments[1]; // done(added): called when it is finished (📦 Scan for Whole Box shows the new spot — owner 2026-12-05)
     var it = invPullList[i]; if (!it) return;
+    var fin = function(x) { if (typeof done === 'function') try { done(x); } catch (e) {} };
     var U = function(v) { return String(v || '').trim().toUpperCase(); };
     var avail = function(l) { return l.adjustedCases !== undefined ? l.adjustedCases : (parseFloat(l.cases) || 0); };
     invFlash('✗ None Found — finding another spot…', 'success');
@@ -9329,7 +9350,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         return !l.isPlaceholder && U(l.location) !== U(it.location) && !tried[k] && avail(l) - (onList[k] || 0) > 0;
       });
       if (it.dest === 'company') locs = locs.filter(function(l) { return U(l.partNum) === U(it.caseOf || it.forPart || it.partNum); }); // Big Company: the same part # (📦 a whole case of: that part #)
-      if (!locs.length) { invNoneFoundNow(i); return; }
+      if (!locs.length) { invNoneFoundNow(i); fin(false); return; }
       var keep = invPart; invPart = d; var ranked;
       try { ranked = it.dest === 'company' ? invRankForCompany(locs, it.caseOf || it.forPart || it.partNum) : invPickForShelving(locs); } finally { invPart = keep; }
       var best = ranked[0], k = U(best.partNum) + '|' + U(best.location);
@@ -9337,8 +9358,8 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       // 🚫 Owner (2026-10-30): "after they click None Found, just recommend another spot that has the item — don't ask any questions (the
       // scanners hide the keyboard)": None Found is logged at once (nothing taken off, the spot goes on 🔍 Audit) and the best other spot
       // (same Stock Out rules) goes straight on the Pull List — ✕ takes it off if not wanted.
-      _invNfAlt = { i: i, loc: best, d: d, n: n }; window.invNoneFoundAlt();
-    }).catch(function() { invNoneFoundNow(i); });
+      _invNfAlt = { i: i, loc: best, d: d, n: n }; window.invNoneFoundAlt(); fin(true);
+    }).catch(function() { invNoneFoundNow(i); fin(false); });
   };
   var _invNfAlt = null;
   window.invModalClose = invModalClose;
@@ -19246,6 +19267,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
 // Inventory tab 🏢 Stock Out Big Company): the Inventory tab bar is hidden, the title says Big Company, and each part is a tab.
 (function() {
   var KEY = 'inv_bco_sub', SUBS = ['pick', 'awd', 'label', 'item', 'box', 'whole', 'pickrl', 'relabel', 'recount'];
+  SUBS.push('pallets'); // 🟫 the shipment's pallets on their own tab (owner 2026-12-05)
   var on = function() { return document.body.classList.contains('inv-bco'); };
   window.invBcoSub = function(k) {
     if (SUBS.indexOf(k) < 0) k = 'pick';
@@ -19254,13 +19276,15 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     try { sessionStorage.setItem(KEY, k); } catch (e) {}
     if (k === 'awd') { var c = document.getElementById('inv-awdship-card'); if (c && !c.open) c.open = true; } // opens → loads (its own ontoggle)
     if (k === 'recount' && typeof window.invRcnLoad === 'function') window.invRcnLoad(); // 🔢 the recount list + who did which label
+    // 🟫 Owner (2026-12-05): "one more tab showing how many pallets our shipment has and what is on each" — Box check's 🟫 Pallets panel, open, on its own tab
+    if (k === 'pallets') { var pm = document.querySelector('#inv-boxcheck-card .inv-bc-more'); if (pm) pm.open = true; if (typeof window.invBcPallets === 'function') window.invBcPallets(); }
     if ((k === 'whole' || k === 'pickrl') && typeof window.invPkLoad === 'function') window.invPkLoad(k === 'whole' ? 'whole' : 'pickrl'); // 📦 / 🏷 my spots
     var f = { label: 'inv-amlscan-inp', item: 'inv-bcitem-inp', box: 'inv-bc-inp', pick: 'inv-search-inp', relabel: 'inv-rl-inp', recount: 'inv-rcn-inp', whole: 'inv-wb-inp', pickrl: 'inv-pr-inp' }[k];
     setTimeout(function() { var x = f && document.getElementById(f); if (x && x.offsetParent) try { x.focus(); } catch (e) {} }, 60);
     try { window.scrollTo(0, 0); } catch (e) {}
   };
   // A part hidden for this person in 🧩 Pages & Tabs (its card's check mark under Inventory → Big Company) → its tab is hidden too
-  var CARD = { awd: 'inv-awdship-card', label: 'inv-amlscan-card', item: 'inv-bcitem-card', box: 'inv-boxcheck-card', relabel: 'inv-relabel-card', recount: 'inv-recount-card', whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card' };
+  var CARD = { awd: 'inv-awdship-card', label: 'inv-amlscan-card', item: 'inv-bcitem-card', box: 'inv-boxcheck-card', relabel: 'inv-relabel-card', recount: 'inv-recount-card', whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card', pallets: 'inv-boxcheck-card' };
   window.invBcoAccess = function() {
     var st = document.getElementById('xf-access-parts'), css = st ? st.textContent : '';
     Object.keys(CARD).forEach(function(k) { var b = document.getElementById('bco-sub-' + k); if (!b) return;
@@ -19302,6 +19326,6 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
   }
 })();
 </script>
-<script src="xf-access.js?v=20261205a"></script>
+<script src="xf-access.js?v=20261205b"></script>
 </body>
 </html>

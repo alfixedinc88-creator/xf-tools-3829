@@ -142,6 +142,8 @@ document.addEventListener('input', function (e) {
         { key: 'bcohist', label: '📜 Big Company history (bottom of the page) — who, when, where, ⏱ how long each grab / shipment took, spot before → after vs SKU Mgr (Admin only)', sel: '#inv-bcohist-card' },
         { key: 'boxcheck', label: '🔍 Box check (scan the box label, then the product)', sel: '#inv-boxcheck-card' },
         { key: 'boxpallets', label: '…📦 Boxes on each PALLET (tally) + 🖨 PALLET labels', sel: '#inv-bc-pallets, #inv-bc-plabels' },
+        { key: 'palletstab', label: '🟫 Pallets tab (how many pallets the shipment has, what is on each)', sel: '#bco-sub-pallets' },
+        { key: 'wbnonefound', label: '…📦 Scan for Whole Box: ✗ None found here — show me another spot', sel: '.inv-pk-nf' },
         { key: 'notpallet', label: '…⚠ Labels not on a pallet yet (which ones)', sel: '.inv-bc-notpal' },
         { key: 'bctotlist', label: '…👆 Tap ON a pallet / NOT on a pallet yet / labels in all → the list', sel: '#inv-bc-totlist' },
         { key: 'bcreprint', label: '…🖨 Print the Amazon labels from those lists', sel: '.inv-bc-pr1, .inv-bc-prall' },
