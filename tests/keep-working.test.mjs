@@ -17142,5 +17142,47 @@ console.log('\n📦 Scan for Whole Box / 🏷 Pick for Relabeling / ♻ Pack for
   sq.prepare('DELETE FROM awd_label_map WHERE shipment = ?').run('STAR-WB'); sq.prepare('DELETE FROM awd_box_scan WHERE shipment = ?').run('STAR-WB');
 }
 
+// Owner (2026-12-05): "on Stock Out Big Company we need to stop the double scan label — we can't scan two of the same Amazon label on the pallet;
+// something is not right, it seems we printed double labels somehow".
+console.log('\n🛑 One Amazon label = one box: the same label never goes on a 2nd pallet; labels printed before are asked about (no double prints)');
+{
+  sq.prepare("DELETE FROM awd_label_map WHERE shipment = 'STAR-DBL'").run();
+  await post('/awd/label-map', { shipment: 'STAR-DBL', labels: [{ sscc: '301952611628590001', sku: '40-1-1=10-', part: '40-1-1=10', seq: '1-1', units: 1, loc: 'C1=1-1-1' }, { sscc: '301952611628590002', sku: '40-1-1=10-', part: '40-1-1=10', seq: '1-2', units: 1, loc: 'C1=1-1-1' }] });
+  const A = '301952611628590001';
+  await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'ok', part: '40-1-1=10' });
+  const p1 = await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'pallet', pallet: 2, part: '40-1-1=10' });
+  const p1b = await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'pallet', pallet: 2, part: '40-1-1=10' });
+  const p2 = await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'pallet', pallet: 5, part: '40-1-1=10' });
+  const rows = sq.prepare("SELECT kind, pallet FROM awd_box_scan WHERE sscc = ? ORDER BY id").all(A).map(r => r.kind + (r.pallet || '')).join();
+  await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'off', part: '40-1-1=10' }); await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'ok', part: '40-1-1=10' });
+  const p3 = await post('/awd/box-pallet', { sscc: A, shipment: 'STAR-DBL', kind: 'pallet', pallet: 5, part: '40-1-1=10' });
+  check('server: Box 1-1 on PALLET 2; the same label on PALLET 2 again → "already" (not added twice); on PALLET 5 → 🛑 refused "DOUBLE LABEL? … already on PALLET 2"; 📤 taken off + checked → PALLET 5 is fine',
+    p1.ok && p1b.ok && p1b.already && p2.ok === false && p2.double && p2.onPallet === 2 && /DOUBLE LABEL\? Box 1-1 .* already on PALLET 2/.test(p2.error) && rows === 'ok,pallet2' && p3.ok && !p3.already, { p1b, p2, rows, p3 });
+  // the AWD Planner: which labels were printed
+  const pr1 = await post('/awd/label-printed', { shipment: 'STAR-DBL', ssccs: [A], how: 'first print' }), pr2 = await post('/awd/label-printed', { shipment: 'STAR-DBL', ssccs: [A, '301952611628590002'], how: 'printed AGAIN: lost' });
+  const PR = await get('/awd/label-printed?shipment=STAR-DBL');
+  check('…every label printed is kept: Box 1-1 printed 2× (first by TS, last "printed AGAIN: lost"), Box 1-2 1×',
+    pr1.ok && pr2.ok && PR.printed[A].n === 2 && PR.printed[A].firstBy === 'TS' && PR.printed[A].lastHow === 'printed AGAIN: lost' && PR.printed['301952611628590002'].n === 1, PR.printed);
+  const { readFileSync: rfDB } = await import('node:fs');
+  const ah = rfDB(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), ih = rfDB(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ah.slice(ah.indexOf('async function awdPrintGuard(G, what) {'), ah.indexOf('function awdPrintKind(k, only) {'));
+  const asks = [], win = { AWD_LBL_SHIP: 'STAR-DBL' }; let answers = [];
+  const Gd = new Function('window', 'wFetch', 'W', 'confirm', 'prompt', src + '; return awdPrintGuard;')(win, u => call(String(u).replace('https://w', ''), { headers: H }), 'https://w',
+    m => { asks.push(m); return answers.shift(); }, m => { asks.push(m); return answers.shift(); });
+  const grp = () => [{ area: '✅ C1', ssccs: [A], pages: [{ url: 'a' }] }, { area: '✅ C1', ssccs: ['301952611628590003'], pages: [{ url: 'b' }] }];
+  answers = [true]; const g1 = await Gd(grp(), 'All');
+  answers = [false, 'lost']; const g2 = await Gd(grp(), 'All');
+  answers = [false, null]; const g3 = await Gd(grp(), 'All');
+  const g4 = await Gd([{ ssccs: ['301952611628590009'], pages: [{ url: 'z' }] }], 'All');
+  check('…🖨 printing labels printed before asks: "1 of these 2 labels were PRINTED ALREADY … a SECOND copy" → OK = only the 1 not printed yet; else "Print ALL again — SECOND copies? why" (kept); cancel = nothing; new labels print with no question; the automatic print right after making the labels asks too',
+    g1.length === 1 && g1[0].pages[0].url === 'b' && g1.printHow === 'only not printed yet' && /1 of these 2 labels \(All\) were PRINTED ALREADY/.test(asks[0]) && /SECOND copy/.test(asks[0])
+      && g2.length === 2 && g2.printHow === 'printed AGAIN: lost' && g3 === null && g4.length === 1 && g4.printHow === 'first print'
+      && /G1 = await awdPrintGuard\(groups, 'all the labels just made'\)/.test(ah) && /if \(typeof awdPrintedSave === 'function'\) awdPrintedSave\(GS\);/.test(ah) && /awdPrintedSave\(\[\{ ssccs: L\.filter/.test(ah), { asks, g1: g1 && g1.length, g2: g2 && g2.length });
+  check('…phone Box check: a label already on a pallet / labeled says "Is this ANOTHER box with the same label?" + 🛑 It\'s ANOTHER box (double label: kept, not put on a pallet); a pallet scan the server refuses → 🛑 DOUBLE LABEL — NOT put on PALLET n (said, not counted)',
+    /🛑 It\\'s ANOTHER box with this label \(double label\)/.test(ih) && /window\.invBxsDouble = function\(k\)/.test(ih) && /product: 'DOUBLE LABEL'/.test(ih)
+      && /if \(d && d\.ok === false && d\.double\) \{ dbl\.push\(\{ b: b, d: d \}\); return; \}/.test(ih) && /🛑 DOUBLE LABEL — NOT put on PALLET/.test(ih), null);
+  sq.exec("DELETE FROM awd_box_scan WHERE shipment = 'STAR-DBL'; DELETE FROM awd_label_map WHERE shipment = 'STAR-DBL'; DELETE FROM awd_label_printed WHERE shipment = 'STAR-DBL'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

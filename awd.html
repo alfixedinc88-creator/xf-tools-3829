@@ -2991,14 +2991,36 @@ function awdAreaButtons(groups) {
         + g.L.map(btn).join('') + '</div>'; }).join('')
     + '<button type="button" style="' + b + ';background:#1D4ED8;color:#fff;margin-top:6px" onclick="awdPrintArea(\'\')">All</button></div>';
 }
-function awdPrintKind(k) { const K = AWD_KINDS[k]; if (!K) return; const G = (window.AWD_LBL_GROUPS || []).filter(g => awdKindOfArea(g.area) === k), pages = [].concat(...G.map(g => g.pages));
+// 🖨 Owner (2026-12-05): "we can't scan two of the same Amazon label on the pallet … it seems we printed double labels". The ✅ group / area / All
+// buttons print overlapping sets (a group, then All = the group again). Every label printed is now kept on the server (/awd/label-printed);
+// printing labels printed before asks first: OK = only the ones not printed yet; else "print ALL again (second copies)" — kept with why.
+async function awdPrintGuard(G, what) {
+  const ss = [].concat(...G.map(g => g.ssccs || [])); if (!ss.length) return G;
+  let P = {}; try { const d = await wFetch(W + '/awd/label-printed?shipment=' + encodeURIComponent(window.AWD_LBL_SHIP || '')).then(r => r.json()); P = (d && d.printed) || {}; } catch (e) { P = {}; }
+  const dup = G.filter(g => (g.ssccs || []).length && g.ssccs.every(x => P[x])), n = G.reduce((a, g) => a + g.pages.length, 0), nd = dup.reduce((a, g) => a + g.pages.length, 0);
+  if (!dup.length) { G.printHow = 'first print'; return G; }
+  const f = P[dup[0].ssccs[0]] || {}, when = v => v ? new Date(v).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '?';
+  const rest = G.filter(g => dup.indexOf(g) < 0);
+  if (rest.length && confirm('⚠ ' + nd + ' of these ' + n + ' labels (' + what + ') were PRINTED ALREADY (e.g. by ' + (f.lastBy || '?') + ', ' + when(f.lastAt) + ').\n\nPrinting them again makes a SECOND copy of the same Amazon label — two boxes could end up with one label.\n\nOK = print only the ' + (n - nd) + ' NOT printed yet\nCancel = more choices')) { rest.printHow = 'only not printed yet'; return rest; }
+  if (!rest.length && !confirm('⚠ All ' + n + ' labels (' + what + ') were PRINTED ALREADY (e.g. by ' + (f.lastBy || '?') + ', ' + when(f.lastAt) + ').\n\nPrinting again makes a SECOND copy of each Amazon label.\n\nOK = more choices · Cancel = don\'t print')) return null;
+  const why = prompt('🖨 Print ALL ' + n + ' again — SECOND copies? Only if the first ones are lost / damaged (throw the old ones away).\n\nWhy? (kept in the record)', 'lost / damaged');
+  if (why == null) return null;
+  G.printHow = 'printed AGAIN: ' + String(why).slice(0, 50); return G;
+}
+function awdPrintedSave(G, how) { const ss = [].concat(...(G || []).map(g => g.ssccs || [])); if (!ss.length || typeof wFetch !== 'function') return;
+  wFetch(W + '/awd/label-printed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shipment: window.AWD_LBL_SHIP || '', ssccs: ss, how: how || (G && G.printHow) || '' }) }).catch(() => {}); }
+function awdPrintKind(k, only) { const K = AWD_KINDS[k]; if (!K) return; const G = only || (window.AWD_LBL_GROUPS || []).filter(g => awdKindOfArea(g.area) === k), pages = [].concat(...G.map(g => g.pages));
+  if (!only && pages.length && typeof awdPrintGuard === 'function' && G.some(g => (g.ssccs || []).length)) { awdPrintGuard(G, K.icon + ' group').then(G2 => { if (G2 && G2.length) awdPrintKind(k, G2); }); return; }
   if (!pages.length) { awd_planner_toast('No labels in that group', 'error'); return; }
   if (!awdPrintPages(pages, 'Box labels — ' + K.icon + ' group')) { awd_planner_toast('Allow pop-ups for this page, then try again', 'error'); return; }
+  if (typeof awdPrintedSave === 'function') awdPrintedSave(G);
   (typeof awdAct === 'function') && awdAct('label_print', { shipment: window.AWD_LBL_SHIP || '', area: K.icon + ' all', labels: pages.length }); }
-function awdPrintArea(area) {
-  const G = window.AWD_LBL_GROUPS || [], pages = [].concat(...G.filter(g => !area || (g.area || '?') === area).map(g => g.pages));
+function awdPrintArea(area, only) {
+  const G = window.AWD_LBL_GROUPS || [], GS = only || G.filter(g => !area || (g.area || '?') === area), pages = [].concat(...GS.map(g => g.pages));
+  if (!only && pages.length && typeof awdPrintGuard === 'function' && GS.some(g => (g.ssccs || []).length)) { awdPrintGuard(GS, area || 'All').then(G2 => { if (G2 && G2.length) awdPrintArea(area, G2); }); return; } // 🖨 printed before? ask first
   if (!pages.length) { awd_planner_toast('No labels for ' + (area || 'this shipment') + ' — make the labels again', 'error'); return; }
   if (!awdPrintPages(pages, 'Box labels — ' + (area || 'all'))) { awd_planner_toast('Allow pop-ups for this page, then try again', 'error'); return; }
+  if (typeof awdPrintedSave === 'function') awdPrintedSave(GS);
   (typeof awdAct === 'function') && awdAct('label_print', { shipment: window.AWD_LBL_SHIP || '', area: area || 'All', labels: pages.length }); // 🖨 kept: who / when / which area
 }
 // 🖨 Owner (2026-10-27): each area button says it was printed — by who, when, how many times (everyone sees it; the full History is Admin only)
@@ -3170,6 +3192,8 @@ function awdPalReprint(idx, ticked) {
   const want = {}; L.forEach(x => { want[x.sscc] = 1; });
   const r = awdPalPages(window.AWD_LBL_GROUPS, want, P.d), miss = L.filter(x => !r.got[x.sscc]);
   if (!r.pages.length) { awd_planner_toast('These labels are not saved on this computer — upload the label PDF of ' + (P.d.shipment || 'this shipment') + ' again, then 🖨 Reprint', 'error'); return; }
+  if (typeof confirm === 'function' && !confirm('🖨 Reprint ' + L.length + ' label' + (L.length === 1 ? '' : 's') + ' = a SECOND copy of each Amazon label.\n\nOnly when the first one is lost / damaged — throw the old one away (one label = one box).\n\nOK = reprint')) return;
+  if (typeof awdPrintedSave === 'function') awdPrintedSave([{ ssccs: L.filter(x => r.got[x.sscc]).map(x => x.sscc) }], 'reprint (not on a pallet)');
   if (!awdPrintPages(r.pages, 'Reprint — ' + L.length + ' label' + (L.length === 1 ? '' : 's'))) { awd_planner_toast('Allow pop-ups for this page, then try again', 'error'); return; }
   (typeof awdAct === 'function') && awdAct('label_reprint', { shipment: P.d.shipment || '', labels: L.length - miss.length, boxes: L.filter(x => r.got[x.sscc]).map(x => x.part + ' ' + x.seq) });
   if (miss.length) awd_planner_toast('⚠ ' + miss.length + ' not saved on this computer (' + miss.slice(0, 6).map(x => x.part + ' ' + x.seq).join(', ') + ') — upload the label PDF again to reprint those', 'error');
@@ -3410,10 +3434,16 @@ async function awdLabelsDo(file) {
     } catch (e) { mapNote = '<div style="color:#DC2626">⚠ Boxes not saved for the phones (no WiFi?) — upload the labels again</div>'; }
     window.AWD_LBL_GROUPS = groups; // 🖨 by area afterwards (awdPrintArea)
     (typeof awdUpcSync === 'function') && awdUpcSync(shipId, metas.map(m => m.sku), 'Amazon box labels made'); // 🔗 → UPC Barcodes Saved Shipment (owner 2026-10-31)
-    if (!awdPrintPages(pages, 'Box labels with our template')) { out.innerHTML = '<span style="color:#DC2626">Allow pop-ups for this page, then try again</span>'; return; }
-    window.AWD_LBL_SHIP = shipId; (typeof awdAct === 'function') && awdAct('label_print', { shipment: shipId, area: 'All', labels: pages.length, made: true }); // 🖨 the first print, right after making them
+    // 🖨 Owner (2026-12-05, double labels): made again from the same PDF → the labels printed before are asked about first (not printed twice by itself)
+    window.AWD_LBL_SHIP = shipId;
+    let G1 = groups; if (typeof awdPrintGuard === 'function') { G1 = await awdPrintGuard(groups, 'all the labels just made'); if (!G1 || !G1.length) G1 = []; }
+    const printNote = G1 === groups || G1.printHow === 'first print' ? '' : '<div class="awd-print-note" style="color:#B45309;font-weight:700">🖨 ' + (G1.length ? 'Printed only ' + G1.reduce((a, g) => a + g.pages.length, 0) + ' (' + (G1.printHow || '') + ')' : 'Not printed — these labels were printed already') + '. Use the buttons below to print only what you need.</div>';
+    const pagesP = [].concat(...G1.map(g => g.pages));
+    if (pagesP.length && !awdPrintPages(pagesP, 'Box labels with our template')) { out.innerHTML = '<span style="color:#DC2626">Allow pop-ups for this page, then try again</span>'; return; }
+    if (pagesP.length && typeof awdPrintedSave === 'function') awdPrintedSave(G1, (G1.printHow || 'first print') + ' (right after making them)');
+    if (pagesP.length) (typeof awdAct === 'function') && awdAct('label_print', { shipment: shipId, area: 'All', labels: pagesP.length, made: true }); // 🖨 the first print, right after making them
     const nt = Object.keys(noTpl), pk = Object.keys(prevAsked), pdN = Object.values(prevDone).reduce((a, x) => a + x, 0);
-    out.innerHTML = prevNote + '✅ <b>' + labels + '</b> label' + (labels === 1 ? '' : 's') + ' · <b>' + (done - pdN) + '</b> with our template · <b>' + withBc + '</b> with the scan barcode · <b>' + withPhoto + '</b> with the photo'
+    out.innerHTML = printNote + prevNote + '✅ <b>' + labels + '</b> label' + (labels === 1 ? '' : 's') + ' · <b>' + (done - pdN) + '</b> with our template · <b>' + withBc + '</b> with the scan barcode · <b>' + withPhoto + '</b> with the photo'
       + mapNote
       + '<div style="color:#1D4ED8">🗺 Printed by where they are grabbed: ' + Object.keys(byArea).sort(awdKindAreaCmp).map(a => '<b>' + String(a).replace(/[<&]/g, '') + '</b> ' + byArea[a]).join(' · ') + '</div>'
       + awdAreaButtons(groups)

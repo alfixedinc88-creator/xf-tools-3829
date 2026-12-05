@@ -1955,6 +1955,18 @@ async function awdBoxPallet(request, url, env, session) {
     if (!now || now.kind !== 'pallet') { if (rid) await env.DB.prepare('DELETE FROM processed_requests WHERE request_id=?').bind(rid).run().catch(() => {}); return J({ ok: false, error: 'This box is not on a pallet' }, 400); }
     fromPallet = now.pallet; b.note = 'off PALLET ' + now.pallet + (t(b.note, 150) ? ' — ' + t(b.note, 150) : '');
   }
+  // 🛑 Owner (2026-12-05): "stop the double scan label — we can't scan two of the same Amazon label onto the pallet; it seems we printed double labels".
+  // One Amazon label (SSCC) = ONE box: already on a pallet → the same pallet again is said (not added again); another pallet is refused (a second
+  // box with a copy of the label) — to move it, 📤 take it off / 🔁 scan it again first.
+  if (kind === 'pallet') {
+    const now = await env.DB.prepare('SELECT kind, pallet, by_user, at FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
+    if (now && now.kind === 'pallet') {
+      const res = now.pallet === pallet ? { ok: true, sscc: ss, kind, pallet, already: true, by: now.by_user, at: now.at, onPallet: Object.values((await latest('shipment = ?', (lm && lm.shipment) || t(b.shipment, 60))).by).filter(r => r.kind === 'pallet' && r.pallet === pallet).length }
+        : { ok: false, double: true, sscc: ss, onPallet: now.pallet, by: now.by_user, at: now.at, error: 'DOUBLE LABEL? Box ' + ((lm && lm.seq) || '') + ' (this Amazon label) is already on PALLET ' + now.pallet + ' (' + now.by_user + ', ' + now.at + ') — one label = one box. Take this label off and tell the office.' };
+      if (rid) { if (res.ok) await recordRequestResult(env, rid, res); else await env.DB.prepare('DELETE FROM processed_requests WHERE request_id=?').bind(rid).run().catch(() => {}); }
+      return J(res, res.ok ? 200 : 409);
+    }
+  }
   await env.DB.prepare('INSERT INTO awd_box_scan (at, by_user, sscc, shipment, seq, part, product_part, kind, pallet, note) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .bind(at, who, ss, (lm && lm.shipment) || t(b.shipment, 60), (lm && lm.seq) || t(b.seq, 20), (lm && lm.part) || t(b.part, 60).toUpperCase(), t(b.productPart, 60).toUpperCase(), kind, pallet, t(b.note, 200)).run();
   let onPallet = null;
@@ -11759,7 +11771,8 @@ const _app = {
     if (url.pathname === '/awd/activity' && (method === 'GET' || method === 'POST')) return await awdActivity(request, url, env, session); // 🕘 Shipment Builder history
     if (url.pathname === '/awd/amz-sku-check' && method === 'POST') return await awdAmzSkuCheck(request, env);
     if (url.pathname === '/awd/sku-override' && (method === 'GET' || method === 'POST')) return await awdSkuOverride(request, env, session);
-    if (url.pathname === '/awd/relabel' && (method === 'GET' || method === 'POST')) return await awdRelabel(request, url, env, session); // ♻ Scan for relabeling → the UPC page prints
+    if (url.pathname === '/awd/relabel' && (method === 'GET' || method === 'POST')) return await awdRelabel(request, url, env, session);
+    if (url.pathname === '/awd/label-printed' && (method === 'GET' || method === 'POST')) return await awdLabelPrinted(request, url, env, session); // 🖨 which Amazon labels were printed // ♻ Scan for relabeling → the UPC page prints
     if (url.pathname === '/awd/recount' && (method === 'GET' || method === 'POST')) return await awdRecount(request, url, env, session);
     if (url.pathname === '/awd/pick-log' && (method === 'GET' || method === 'POST')) return await awdPickLog(request, url, env, session); // 📦 / 🏷 every step kept // 🔢 Scan for Recount: every step of one Amazon box, one person
     if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
@@ -23234,6 +23247,24 @@ async function apxGetItem(env, sku) {
 // parent SKU matches they click Save to print; on the PC (🏷️ UPC Barcodes, the printer there) they open it and print". One row per box saved;
 // GET → { waiting[], printed[] (last 2 days) }; POST { sscc, … } saves (the phone outbox's _requestId: kept once); POST { id, action:
 // 'printed' | 'cancel' } marks it (who / when kept).
+// 🖨 Owner (2026-12-05): "it seems we printed double labels somehow" — every Amazon box label (SSCC) printed from the AWD Planner is kept: how many times,
+// first / last by who and when. GET ?shipment= → { printed: { sscc: { n, firstAt, firstBy, lastAt, lastBy } } }; POST { shipment, ssccs[], how }.
+async function awdLabelPrinted(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS awd_label_printed (sscc TEXT PRIMARY KEY, shipment TEXT, n INTEGER, first_at TEXT, first_by TEXT, last_at TEXT, last_by TEXT, last_how TEXT)').run();
+  const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  if (request.method === 'GET') {
+    const sh = t(url.searchParams.get('shipment'), 80), out = {};
+    (await d1All(env, 'SELECT sscc, n, first_at, first_by, last_at, last_by, last_how FROM awd_label_printed WHERE shipment = ?', [sh]).catch(() => []))
+      .forEach(r => { out[r.sscc] = { n: r.n, firstAt: r.first_at, firstBy: r.first_by, lastAt: r.last_at, lastBy: r.last_by, lastHow: r.last_how || '' }; });
+    return J({ ok: true, shipment: sh, printed: out });
+  }
+  const b = await request.json().catch(() => ({})), who = t((session && (session.displayName || session.username)) || '?', 40), now = new Date().toISOString();
+  const sh = t(b.shipment, 80), how = t(b.how, 60), L = [...new Set((Array.isArray(b.ssccs) ? b.ssccs : []).map(x => t(x, 30)).filter(Boolean))].slice(0, 2000);
+  for (let i = 0; i < L.length; i += 50) await env.DB.batch(L.slice(i, i + 50).map(ss => env.DB.prepare(`INSERT INTO awd_label_printed (sscc, shipment, n, first_at, first_by, last_at, last_by, last_how) VALUES (?,?,1,?,?,?,?,?)
+    ON CONFLICT(sscc) DO UPDATE SET n = n + 1, last_at = excluded.last_at, last_by = excluded.last_by, last_how = excluded.last_how`).bind(ss, sh, now, who, now, who, how)));
+  return J({ ok: true, n: L.length, by: who, at: now });
+}
 async function awdRelabelTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_relabel (id INTEGER PRIMARY KEY AUTOINCREMENT, sscc TEXT, shipment TEXT, seq TEXT, part TEXT, sku TEXT, name TEXT,
     box_code TEXT, box_part TEXT, qty INTEGER, status TEXT DEFAULT 'waiting', by_user TEXT, at TEXT, done_by TEXT, done_at TEXT, note TEXT)`).run();
