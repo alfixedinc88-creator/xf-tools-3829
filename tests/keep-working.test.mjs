@@ -16508,7 +16508,7 @@ console.log('\n♻ Stock Out Big Company → ♻ Scan for relabeling → 💾 Sa
       && printedL.length === 1 && printedL[0].join() === 'AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1,AMZ:X00RELABEL1' /* 3 bags + 1 for the outside (owner 2026-12-04) */
       && posts.some(p => /\/awd\/relabel$/.test(p[0]) && p[1].id === 7 && p[1].action === 'printed') && posts.some(p => /\/awd\/activity$/.test(p[0]) && /♻ relabel/.test(p[1].detail.what)), { l0: l0.slice(0, 300), printedL, posts });
   check('…the ♻ Scan for relabeling tab on the Big Company screen; the card on the UPC page loads when 📦 Big Company Shipment opens (and every 30 s); both have 🧩 check marks; /awd/relabel is an outbox path (offline: sent once)',
-    /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Scan for relabeling/.test(inv) && /body\.inv-bco\[data-bco="relabel"\] #inv-relabel-card \{ display:block !important; \}/.test(inv)
+    /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Pack for Relabeling/.test(inv) /* renamed by the owner 2026-12-05 ("Scan for relabeling" → "Pack for Relabeling") */ && /body\.inv-bco\[data-bco="relabel"\] #inv-relabel-card \{ display:block !important; \}/.test(inv)
       && /if \(t === 'awd' && typeof upcRlLoad === 'function'\) upcRlLoad\(\);/.test(uh) && /key: 'relabel'[^\n]*sel: '#upc-rl-card'/.test(xa) && /key: 'relabel'[^\n]*sel: '#inv-relabel-card'/.test(xa)
       && /'\/inventory\/stockin-list\/put', '\/awd\/relabel'\]\)/.test(wk), null);
   sq.exec('DELETE FROM awd_relabel');
@@ -17045,6 +17045,101 @@ console.log('\n✋ Scan for Recount: ✅ sealed counted by hand (kept) · 🕘 H
       && /id="inv-rcn-hist"/.test(ih) && /id="inv-rl-hist"/.test(ih) && /\{ action: 'sealed', bags: N, hand: true, scanned: C\.count \|\| 0 \}/.test(ih) && /startedAt: L\.startedAt \|\| ''/.test(ih)
       && /key: 'workhist'[^\n]*sel: '#inv-rcn-hist, #inv-rl-hist'/.test(xa), o.slice(0, 600));
   sq.exec("DELETE FROM awd_recount WHERE sscc = '301952611628580001'; DELETE FROM awd_relabel WHERE sscc = '301952611628580002'; DELETE FROM awd_label_map WHERE shipment = 'STAR-HH'");
+}
+
+// Owner (2026-12-05): "for Stock Out Big Company make one more tab, Scan for Whole Box, so we don't have to do the Stock Out Pull List any more:
+// scan the Amazon label — it shows how many boxes to grab and where (only that spot: 10 cases, 2 in C1, the label is C1 → grab C1 two cases), scan
+// the box: match → grab them; at the pallet scan the Amazon label, then the box, … then the pallet". "Change Scan for relabeling to Pack for
+// Relabeling and add Pick for Relabeling: scan the label, tell us where and how many boxes for how many labels; grab the box, put the label on top
+// → the packing room".
+console.log('\n📦 Scan for Whole Box / 🏷 Pick for Relabeling / ♻ Pack for Relabeling: the label tells where to grab — no Pull List');
+{
+  try { sq.exec('ALTER TABLE awd_label_map ADD COLUMN kind TEXT'); } catch (e) {}
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user, kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  const W1 = '301952611628589001', W2 = '301952611628589002', W3 = '301952611628589003', R1 = '301952611628589004', X1 = '301952611628589005';
+  ins.run(W1, 'STAR-WB', '61-5-5=10-', '61-5-5=10', '3-1', 10, 'C1=1-1-1', 0, '', '2026-12-05T10:00:00Z', 'TS', 'full');
+  ins.run(W2, 'STAR-WB', '61-5-5=10-', '61-5-5=10', '3-2', 10, 'C1=1-1-1', 0, '', '2026-12-05T10:00:00Z', 'TS', 'full');
+  ins.run(W3, 'STAR-WB', '61-5-5=10-', '61-5-5=10', '3-3', 10, 'C2=1-1-1', 0, '', '2026-12-05T10:00:00Z', 'TS', 'full');
+  ins.run(R1, 'STAR-WB', '62-5-5=10XX-', '62-5-5=10XX', '4-1', 10, 'C1=2-2-2', 0, '', '2026-12-05T10:00:00Z', 'TS', 'label');
+  ins.run(X1, 'STAR-WB', '63-5-5=10-', '63-5-5=10', '5-1', 4, 'C3=1-1-1', 0, '', '2026-12-05T10:00:00Z', 'TS', 'recount');
+  sq.exec('DROP TABLE IF EXISTS awd_pick_log');
+  // the server's step log: offline-safe (sent twice = kept once), who / when, the tab's history
+  const pl = { mode: 'whole', step: 'label', sscc: W1, shipment: 'STAR-WB', seq: '3-1', part: '61-5-5=10', _requestId: 'pk-log-1' };
+  const l1 = await post('/awd/pick-log', pl), l2 = await post('/awd/pick-log', pl), lbad = await post('/awd/pick-log', { mode: 'x', step: 'y' });
+  const lh = await get('/awd/pick-log?mode=whole&days=14');
+  check('server: /awd/pick-log keeps every step (who / when) — the same step sent twice from the phone is kept once; an unknown tab refused; GET ?mode= → the tab\'s history',
+    l1.ok && l2.ok && lbad.ok === false && lh.ok && lh.rows.length === 1 && lh.rows[0].by === 'TS' && lh.rows[0].step === 'label' && lh.rows[0].seq === '3-1', lh);
+  sq.exec('DELETE FROM awd_pick_log');
+  const { readFileSync: rfPK } = await import('node:fs');
+  const inv = rfPK(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfPK(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8'), wk = rfPK(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const a = inv.indexOf('  // 📦 Scan for Whole Box / 🏷 Pick for Relabeling (owner 2026-12-05)'), z = inv.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {} });
+  const flash = [], submitted = [], toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H }));
+  const pull = [
+    { partNum: '61-5-5=10', location: 'C1=1-1-1', cases: '2', dest: 'company', forPart: '61-5-5=10', awdShipment: 'STAR-WB', awdKind: 'full' },
+    { partNum: '61-5-5=10', location: 'C2=1-1-1', cases: '1', dest: 'company', forPart: '61-5-5=10', awdShipment: 'STAR-WB', awdKind: 'full' },
+    { partNum: '62-5-5=10X', location: 'C1=2-2-2', cases: '1', dest: 'company', forPart: '62-5-5=10XX', awdShipment: 'STAR-WB', awdKind: 'label', how: 'cover the label' },
+    { partNum: '23-2-3=2', location: 'A1=1-1-1', cases: '1', dest: 'company', forPart: '23-2-3=2' }];
+  const codes = { '861555000010': { part: '61-5-5=10' }, '862555000010': { part: '62-5-5=10X' }, '899': { part: '31-1-1=5X' } };
+  const W = {}, BXC = { codes: {}, each: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBcPalletNo', 'invBxsPart', 'BXC', 'invAwdKind', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'xfrFmtT', 'navigator', inv.slice(a, z))(
+    W, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); b._requestId = 'pk-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', v => { const m = /^(?:PALLET|PLT)[\s\-#:]*(\d{1,3})$/i.exec(String(v || '').trim()); return m ? parseInt(m[1], 10) : 0; },
+    c => Promise.resolve(codes[c] || null), BXC, t => t.kind, () => {}, () => {}, i => { submitted.push(i); pull[i].submitted = true; }, () => {}, () => {},
+    (m, k) => flash.push([m, k]), v => String(v).slice(0, 16), {});
+  const tick = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 0)); };
+  const S = async (m, v) => { await W.invPkScan(m, v); await tick(); return { res: el('inv-' + (m === 'whole' ? 'wb' : 'pr') + '-res').innerHTML, step: el('inv-' + (m === 'whole' ? 'wb' : 'pr') + '-step').textContent }; };
+  W.invPkRender('whole'); const list0 = el('inv-wb-list').innerHTML;
+  const s0 = await S('whole', '861555000010');
+  const s1 = await S('whole', W1);
+  const s2 = await S('whole', '899'); const sub2 = submitted.length;
+  const s3 = await S('whole', '861555000010');
+  check('📦 Scan for Whole Box: the list = only my ✅ FULL CASE spots (C1=1-1-1 2 cases, C2=1-1-1 1 case; not the 🏷 one, not a plain Big Company item); a box before a label → "Scan an AMAZON BOX LABEL first"; label Box 3-1 (spot C1=1-1-1) → "📍 C1=1-1-1 grab 2 cases of 61-5-5=10" for the 2 labels of that spot (Box 3-1, 3-2 — not 3-3 at C2)',
+    /C1=1-1-1/.test(list0) && /C2=1-1-1/.test(list0) && !/62-5-5=10X/.test(list0) && !/23-2-3=2/.test(list0) && /Scan an AMAZON BOX LABEL first/.test(s0.res)
+      && /📍 C1=1-1-1<div style="font-size:24px">grab 2 cases of 61-5-5=10/.test(s1.res) && /for 2 Amazon labels of this spot: Box 3-1, Box 3-2</.test(s1.res) && !/C2=1-1-1/.test(s1.res) && /2️⃣ Go to the spot/.test(s1.step), { s0, s1: s1.res.slice(0, 900) });
+  check('…the wrong box (31-1-1=5X) → ❌ WRONG BOX, nothing taken off; the right box → ✅ that spot\'s Stock Out sent (both cases, the same as ✓ on the Pull List: "[WHOLE BOX: box … Amazon Box 3-1, 3-2]") → "bring them to the pallet"',
+    /WRONG BOX — this is 31-1-1=5X/.test(s2.res) && sub2 === 0 && submitted.join() === '0' && pull[0].scanVerified && /\[WHOLE BOX: box 861555000010 = 61-5-5=10, Amazon Box 3-1, 3-2\]/.test(pull[0].scanNote)
+      && /RIGHT BOX — grab the 2 cases/.test(s3.res) && /3️⃣ At the pallet/.test(s3.step), { s2: s2.res.slice(0, 300), s3 });
+  const p1 = await S('whole', W1), p2 = await S('whole', '899'), p3 = await S('whole', '861555000010'), p4 = await S('whole', W2), p5 = await S('whole', '861555000010');
+  const p6 = await S('whole', 'PALLET 5'), again = await S('whole', W1);
+  const onP = sq.prepare("SELECT sscc, kind, pallet, note, by_user FROM awd_box_scan WHERE sscc IN (?,?) ORDER BY id").all(W1, W2);
+  check('…at the pallet: label 3-1 → "scan the BOX this label goes on"; a wrong box → ❌; its box → ✅ ready; 3-2 + its box → 2 ready → PALLET 5 → both kept on PALLET 5 (🔍 Box check → PALLET, "📦 WHOLE BOX ✓"); label 3-1 again → ⛔ already on PALLET 5 — nobody can do it again',
+    /At the pallet — scan the BOX/.test(p1.res) && /WRONG BOX/.test(p2.res) && /RIGHT BOX — Box 3-1/.test(p3.res) && /2 box\(es\) ready/.test(p5.res) && /✅ 2 boxes on PALLET 5: Box 3-1, Box 3-2/.test(p6.res)
+      && onP.length === 2 && onP.every(r => r.kind === 'pallet' && r.pallet === 5 && /📦 WHOLE BOX ✓ box 861555000010/.test(r.note) && r.by_user === 'TS') && /already on PALLET 5/.test(again.res) && submitted.length === 1,
+    { p1: p1.res.slice(0, 200), p6: p6.res.slice(0, 300), again: again.res.slice(0, 300), onP });
+  const r1 = await S('whole', R1), x1 = await S('whole', X1), w3 = await S('whole', W3);
+  check('…a 🏷 NEED LABELING label here → "use 🏷 Pick for Relabeling" (→ button); a ✂ RECOUNT one → "use 🔢 Scan for Recount"; Box 3-3 (spot C2=1-1-1) → grab 1 case at C2=1-1-1 for its 1 label',
+    /use 🏷 Pick for Relabeling/.test(r1.res) && /invBcoSub\('pickrl'\)/.test(r1.res) && /use 🔢 Scan for Recount/.test(x1.res) && /📍 C2=1-1-1<div style="font-size:24px">grab 1 case of 61-5-5=10/.test(w3.res) && /for 1 Amazon label of this spot: Box 3-3</.test(w3.res),
+    { r1: r1.res.slice(0, 300), x1: x1.res.slice(0, 300), w3: w3.res.slice(0, 600) });
+  W.invPkReset('whole');
+  const q1 = await S('pickrl', R1), q2 = await S('pickrl', '861555000010'), q3 = await S('pickrl', '862555000010'), q4 = await S('pickrl', R1);
+  const rb = sq.prepare("SELECT kind, note, product_part FROM awd_box_scan WHERE sscc = ? ORDER BY id").all(R1), lg = (await get('/awd/pick-log?days=14')).rows.map(x => x.mode + ':' + x.step);
+  check('🏷 Pick for Relabeling: label Box 4-1 → "📍 C1=2-2-2 grab 1 box of 62-5-5=10X" (how: cover the label) for 1 label; the wrong box → ❌; the right one → Stock Out sent, "put the 1 label on TOP of the box → PACKING ROOM", kept in 🔍 Box check as sent to the packing room; scanned again → ⛔ already picked',
+    /📍 C1=2-2-2<div style="font-size:24px">grab 1 box of 62-5-5=10X/.test(q1.res) && /cover the label/.test(q1.res) && /WRONG BOX — this is 61-5-5=10/.test(q2.res) && submitted.join() === '0,2'
+      && /\[PICK FOR RELABELING: box 862555000010 = 62-5-5=10X, Amazon Box 4-1\]/.test(pull[2].scanNote) && /on TOP of the box → PACKING ROOM/.test(q3.res)
+      && rb.length === 1 && rb[0].kind === 'rebag' && /PICK FOR RELABELING — from 62-5-5=10X @ C1=2-2-2/.test(rb[0].note) && rb[0].product_part === '62-5-5=10X' && /already picked for relabeling/.test(q4.res), { q1: q1.res.slice(0, 600), q3: q3.res.slice(0, 400), q4: q4.res.slice(0, 300), rb });
+  check('…every step kept with who / when (📦 label, wrong, grabbed, label at pallet, box at pallet, pallet ×2, already done, refused; 🏷 label, wrong, grabbed, to packing room, already done)',
+    ['whole:label', 'whole:wrong', 'whole:grabbed', 'whole:label at pallet', 'whole:box at pallet', 'whole:pallet', 'whole:already done', 'whole:refused', 'pickrl:label', 'pickrl:wrong', 'pickrl:grabbed', 'pickrl:to packing room', 'pickrl:already done'].every(k => lg.indexOf(k) >= 0)
+      && lg.filter(k => k === 'whole:pallet').length === 2, lg);
+  check('…the tabs: 📦 Scan for Whole Box · 🏷 Pick for Relabeling · ♻ Pack for Relabeling (renamed) · 🔢 Scan for Recount (each shows only its card); ✅ full case / 🏷 need labeling spots are not on the Stock Out Pull List (a note says where they are; ➕ Put on my Pull List says "No need — just scan…"); the labels print by area and spot (C1 labels together); 🧩 check marks; /awd/pick-log is an outbox path',
+    /id="bco-sub-whole" onclick="invBcoSub\('whole'\)">📦 Scan for Whole Box/.test(inv) && /id="bco-sub-pickrl" onclick="invBcoSub\('pickrl'\)">🏷 Pick for Relabeling/.test(inv) && /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Pack for Relabeling/.test(inv)
+      && /body\.inv-bco\[data-bco="whole"\] #inv-wholebox-card \{ display:block !important; \}/.test(inv) && /body\.inv-bco\[data-bco="pickrl"\] #inv-pickrl-card \{ display:block !important; \}/.test(inv)
+      && /SUBS = \['pick', 'awd', 'label', 'item', 'box', 'whole', 'pickrl', 'relabel', 'recount'\]/.test(inv) && /whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card'/.test(inv)
+      && /!\(x && x\.dest === 'company' && \(x\.awdKind === 'full' \|\| x\.awdKind === 'label'\)\) \/\* 📦 ✅ full case \/ 🏷 need labeling → their own tabs \*\/ && invPullTab/.test(inv)
+      && /on the <u>📦 Scan for Whole Box<\/u> tab/.test(inv) && /on the <u>🏷 Pick for Relabeling<\/u> tab/.test(inv) && /No need — just scan one of their Amazon labels/.test(inv)
+      && /key: 'whole'[^\n]*sel: '#inv-wholebox-card'/.test(xa) && /key: 'pickrl'[^\n]*sel: '#inv-pickrl-card'/.test(xa) && /key: 'pkhint'[^\n]*sel: '#inv-pull-pk-hint'/.test(xa) && /OUTBOX_PATHS\.add\('\/awd\/pick-log'\)/.test(wk), null);
+  // the Pull List itself: the ✅ / 🏷 items are not shown there
+  const fnPI = inv.slice(inv.indexOf('  function invPullInTab(x)'), inv.indexOf('\n', inv.indexOf('  function invPullInTab(x)')));
+  const inTab = new Function('invStockOutDest', 'invPullTab', fnPI + '; return invPullInTab;')('company', x => x.dest === 'company' ? 'company' : 'shelving');
+  check('…on the Stock Out Pull List: only the plain Big Company item (23-2-3=2) — not the ✅ FULL CASE / 🏷 NEED LABELING / ✂ RECOUNT ones', pull.filter(inTab).map(x => x.partNum).join() === '23-2-3=2'
+    && !inTab({ dest: 'company', awdKind: 'extra' }), pull.filter(inTab).map(x => x.partNum));
+  // the Shipment Builder prints the labels by group → area → spot → part #, so the labels in hand are one spot's, next to each other
+  const ah = rfPK(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('…the Amazon labels print in walking order: group (✅ / 🏷 / ✂) → area (C1, C2 …) → spot → part # (one spot\'s labels next to each other)',
+    /grp\.key = m\.prevKey \? '0' : '1\|' \+ \(AWD_KINDS\[m\.kind\] \|\| AWD_KINDS\.none\)\.rank \+ '\|' \+ String\(awdAreaRank\(m\.loc\)\)\.padStart\(2, '0'\) \+ '\|' \+ \(m\.loc \|\| ''\) \+ '\|' \+ sku/.test(ah), null);
+  sq.prepare('DELETE FROM awd_label_map WHERE shipment = ?').run('STAR-WB'); sq.prepare('DELETE FROM awd_box_scan WHERE shipment = ?').run('STAR-WB');
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
