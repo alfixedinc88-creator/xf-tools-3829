@@ -3709,6 +3709,7 @@ async function reorderPartInfo(env, raw) {
     caseOf: ((await all('SELECT target FROM reorder_case_of WHERE part = ?', [P]))[0] || {}).target || '',
     // 🚫 Owner (2026-10-21): discontinued can be set from 🏷 Barcode / vendor (search the part #) too.
     discontinued: (await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {}), (await all('SELECT by_user, at, note FROM reorder_discontinued WHERE part = ?', [reorderDashFix(P)]))[0] || null),
+    orderPack: (await env.DB.prepare(REORDER_OPK_TABLE).run().catch(() => {}), (await all('SELECT part, by_user, at FROM reorder_order_pack WHERE base = ?', [String(base).toUpperCase()]))[0] || null),
     fix, catalog, upc, edit, builtIn, links, skuMgr: sm, upcDup: upcDup.length > 1 && !edit ? upcDup : [], upcWarn: reorderUpcWarn(ours, fix, catalog[0], builtIn), siblings: [...sib].filter(p => p !== P).sort(), vendors: [...vendors].sort() };
 }
 // One row's fix. Fields not sent keep what was saved before.
@@ -4133,6 +4134,9 @@ async function reorderUpcCheck(env) {
   return { ok: true, checked: ours.size, rows, confirmed: okList, retired: retList, caseOf: caseRows, counts: { swapped: cnt('swapped'), typo: cnt('typo'), nobox: cnt('nobox'), same: cnt('same'), differs: cnt('differs'), shared: cnt('shared') } };
 }
 const REORDER_DISC_TABLE = 'CREATE TABLE IF NOT EXISTS reorder_discontinued (part TEXT PRIMARY KEY, by_user TEXT, at TEXT, note TEXT)';
+// 📦 Owner (2026-12-05, 43-5-1=1X "small item, we don't sell 1 piece — tell the system to order it in =10 until we have an Amazon FBA
+// listing"): per part (parent #) the pack size to order while it has NO FBA listing. Ignored once it has one (then its FBA listing is ordered).
+const REORDER_OPK_TABLE = 'CREATE TABLE IF NOT EXISTS reorder_order_pack (base TEXT PRIMARY KEY, part TEXT NOT NULL, by_user TEXT, at TEXT)';
 async function reorderVendorOrder(env, url) {
   const num = (k, d, lo, hi) => { const v = parseFloat(url.searchParams.get(k)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
   const days = Math.round(num('days', 90, 7, 730));
@@ -4197,6 +4201,8 @@ async function reorderVendorOrder(env, url) {
   // that were shared over the FBA rows go to the part #s still sold.
   await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {});
   const disc = {}; (await all('SELECT part, by_user, at, note FROM reorder_discontinued')).forEach(r => { disc[N(r.part)] = { by: r.by_user || '', at: r.at || '', note: r.note || '' }; });
+  await env.DB.prepare(REORDER_OPK_TABLE).run().catch(() => {});
+  const opk = {}; (await all('SELECT base, part, by_user, at FROM reorder_order_pack')).forEach(r => { opk[U(r.base)] = { part: N(r.part), by: r.by_user || '', at: r.at || '' }; });
   // ASIN for any SKU Amazon knows — incl. Amazon's own auto seller SKUs like
   // "0H-9TMH-JBU7" (sales report + FBA inventory report), so those rows can
   // link to the listing too. Keyed by the raw SKU and by the corrected part #.
@@ -4471,8 +4477,12 @@ async function reorderVendorOrder(env, url) {
       }
       const packs = Object.values(byPack).sort((x, y) => (y.units - x.units) || (y.pack - x.pack));
       if (!packs.length) continue;
-      targets = [{ sku: packs[0].sku, asin: '', demand: total, fbaAvailPieces: 0, fbaSku: false,
-        onePack: { pack: packs[0].pack, byPack: packs.map(x => ({ pack: x.pack, units: Math.round(x.units * 100) / 100, pcs: Math.round(x.pcs) })) } }];
+      const byPackOut = packs.map(x => ({ pack: x.pack, units: Math.round(x.units * 100) / 100, pcs: Math.round(x.pcs) }));
+      const op = opk[b]; // 📦 "order it as =10" set for this part → that pack carries the same pieces (pieces ÷ its pack = its units)
+      if (op && !disc[op.part] && U(reorderGetBaseSku(op.part)) === b) targets = [{ sku: op.part, asin: '', demand: total, fbaAvailPieces: 0, fbaSku: false,
+        onePack: { pack: pack(op.part), byPack: byPackOut, set: { by: op.by, at: op.at, mostSold: packs[0].sku } } }];
+      else targets = [{ sku: packs[0].sku, asin: '', demand: total, fbaAvailPieces: 0, fbaSku: false,
+        onePack: { pack: packs[0].pack, byPack: byPackOut } }];
     }
     const bo = byBase[b] || { skus: new Set() };
     // Other packs of the part (not FBA part #s, e.g. 23-5-4=25 next to the
@@ -4570,7 +4580,8 @@ async function reorderVendorOrder(env, url) {
       if (disc[t.sku]) notes.push(`🚫 Discontinued${disc[t.sku].by ? ' by ' + disc[t.sku].by : ''}${disc[t.sku].at ? ' ' + String(disc[t.sku].at).slice(0, 10) : ''}${disc[t.sku].note ? ': ' + disc[t.sku].note : ''} — not ordered; its stock still counts`);
       if (t.shelfPack) notes.push(`🏬 For our shelves: our other channels sell ${nf(t.shelfPack.unitsPerMonth)} bags of =${t.shelfPack.pack} a month = ${t.shelfPack.boxes} boxes (box ${t.shelfPack.box} bags, ${t.shelfPack.boxSrc}; 4 or more → own row) — FBA has only =${t.shelfPack.fbaPacks.join(' / =')}; ordered as =${t.shelfPack.pack} so those bags aren't cut open and rebagged (${Math.round(t.demand)} pcs of sales, not on the FBA row)`);
       (t.shelfMoved || []).forEach(x => notes.push(`🏬 ${x.sku} sales (${nf(x.pcs)} pcs) are ordered on its own row for our shelves, not on this FBA row`));
-      if (!t.fbaSku && t.onePack) notes.push(`No FBA listing — ONE pack for the whole part #: =${t.onePack.pack}, the size most orders are in (${t.onePack.byPack.map(x => '=' + x.pack + ' ' + x.units + ' sold').join(', ')}); it carries every piece sold (${Math.round(demandPcs)} pcs) — other sizes are cut / repacked from it`);
+      if (!t.fbaSku && t.onePack && t.onePack.set) notes.push(`📦 No FBA listing — ordered as ${t.sku} (set by ${t.onePack.set.by || '?'} ${String(t.onePack.set.at || '').slice(0, 10)}; most orders were ${t.onePack.set.mostSold}: ${t.onePack.byPack.map(x => '=' + x.pack + ' ' + x.units + ' sold').join(', ')}); it carries every piece sold (${Math.round(demandPcs)} pcs) — until the part has an FBA listing`);
+      else if (!t.fbaSku && t.onePack) notes.push(`No FBA listing — ONE pack for the whole part #: =${t.onePack.pack}, the size most orders are in (${t.onePack.byPack.map(x => '=' + x.pack + ' ' + x.units + ' sold').join(', ')}); it carries every piece sold (${Math.round(demandPcs)} pcs) — other sizes are cut / repacked from it`);
       if (!countOtherPacks && otherPcs > 0) notes.push(`${Math.round(otherPcs)} pcs in other packs of ${b} not counted`);
       if (countOtherPacks && otherPcs > 0) notes.push(`${Math.round(otherPcs)} pcs of other packs on the shelf subtracted (${otherList.map(o => o.sku + ' ' + Math.round(o.pcs)).join(', ')} pcs${share < 1 ? `; this row's ${Math.round(share * 100)}% share, by sales` : ''})`);
       if ((badPack[b] || []).length) notes.push(`⚠ Sales NOT counted — pack size after "=" looks wrong (fix the SKU or map it with ✏️): ${badPack[b].map(x => x.sku + ' ' + x.units + ' sold × ' + x.pack.toLocaleString('en-US') + ' pcs').join(', ')}`);
@@ -11983,6 +11994,26 @@ const _app = {
         else await env.DB.prepare('DELETE FROM reorder_discontinued WHERE part = ?').bind(part).run();
         await reorderLog(env, who, b.on ? 'discontinued' : 'undiscontinued', part, b.on ? 'Discontinued — not ordered any more' + (note ? ': ' + note : '') + (before ? ' (was already)' : '') : 'Sold again — the planner orders it again' + (note ? ': ' + note : ''));
         return _roResp({ ok: true, part, on: !!b.on });
+      }
+      // 📦 POST { part, as }: while the part has no FBA listing, order it as `as` (same parent, e.g. 43-5-1=1X → 43-5-1=10); as '' = back to
+      // the size most orders are in. GET → the list. Every change kept in Reorder History.
+      if (url.pathname === '/reorder/fix/order-pack' && method === 'POST') {
+        const b = await request.json().catch(() => ({}));
+        const N = x => reorderDashFix(reorderCleanPart(String(x || '').trim().toUpperCase()));
+        const part = N(b.part), as = N(b.as), base = String(reorderGetBaseSku(part) || '').toUpperCase();
+        if (!part || !base) return _roResp({ ok: false, error: 'Part # needed' }, 400);
+        if (as && (!/=\d/.test(as) || String(reorderGetBaseSku(as)).toUpperCase() !== base)) return _roResp({ ok: false, error: 'Type a pack size of the same part, e.g. ' + base + '=10' }, 400);
+        await env.DB.prepare(REORDER_OPK_TABLE).run();
+        const before = await env.DB.prepare('SELECT part FROM reorder_order_pack WHERE base = ?').bind(base).first().catch(() => null);
+        const who = _roWho(roCs || session), now = new Date().toISOString();
+        if (as) await env.DB.prepare('INSERT INTO reorder_order_pack (base, part, by_user, at) VALUES (?,?,?,?) ON CONFLICT(base) DO UPDATE SET part = excluded.part, by_user = excluded.by_user, at = excluded.at').bind(base, as, who, now).run();
+        else await env.DB.prepare('DELETE FROM reorder_order_pack WHERE base = ?').bind(base).run();
+        await reorderLog(env, who, 'order-pack', base, as ? `No FBA listing → order it as ${as}` + (before ? ` (was ${before.part})` : '') : `Back to the size most orders are in` + (before ? ` (was ${before.part})` : ''));
+        return _roResp({ ok: true, base, as: as || '' });
+      }
+      if (url.pathname === '/reorder/fix/order-pack' && method === 'GET') {
+        await env.DB.prepare(REORDER_OPK_TABLE).run().catch(() => {});
+        return _roResp({ ok: true, list: ((await env.DB.prepare('SELECT base, part, by_user, at FROM reorder_order_pack ORDER BY base').all()).results || []) });
       }
       if (url.pathname === '/reorder/fix/discontinued' && method === 'GET') {
         await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {});
