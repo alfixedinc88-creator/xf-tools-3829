@@ -2679,11 +2679,16 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
   };
   window.invBoxCheckScan = function(v) {
     v = String(v || '').trim(); if (!v) return;
+    // ⚡ Owner (2026-12-05, "if they scan too fast it eats a box — always the first one or the last one"): while an Amazon label is still opening
+    // (its boxes loading) every scan waits in line and runs, in order, as soon as it is open — never read as a new label and lost.
+    if (BXC.opening) { BXC.opening.q.push(v); var w0 = g('inv-bc-res'); if (w0) w0.innerHTML = '<div style="color:var(--text3)">⏳ reading the Amazon label… ' + BXC.opening.q.length + ' scan' + (BXC.opening.q.length === 1 ? '' : 's') + ' waiting — keep going</div>'; return; }
     var res = g('inv-bc-res'), st = g('inv-bc-step');
     // 📦 an Amazon box label (SSCC) → that SKU's boxes, one row each, scanned one by one, then the pallet (owner 2026-10-27)
     if (BXC.bulk) return invBcBulkScan(v); // 🟫 the boxes labeled earlier, waiting for a pallet
     if (BXS) {
       if (BXS.step === 'pallet') return window.invBxsPallet(v);
+      // ⚡ the PALLET scanned while the last boxes are still being checked → it waits for them (never checked as a box, never lost)
+      if (invBcPalletNo(v)) { var S0 = BXS; S0.q = (S0.q || Promise.resolve()).then(function() { if (BXS === S0) return window.invBxsPallet(v); }).catch(function() {}); return; }
       var ssx = invBcSscc(v);
       if (!ssx) return window.invBxsBox(v);
       if (BXS.amzWait != null) { BXS.amzWait = null; BXS.amzNote = ''; } // 🅰 another box label while waiting for a bag → that box stays ⬜ (not passed)
@@ -2741,6 +2746,12 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
   var BXS = null; // { ship, sku, part, name, boxes:[…], cur, step: 'scan' | 'pallet', each: {} }
   window.invBxsStart = function(code) {
     var res = g('inv-bc-res'); if (res) res.innerHTML = '<div style="color:var(--text3)">⏳ reading the Amazon label…</div>';
+    // ⚡ scans made while it opens wait here (owner 2026-12-05) and run in order once it is open; if it can't open they are said, never silent
+    var op = BXC.opening = { q: [] };
+    var flush = function(ok) { if (BXC.opening !== op) return; BXC.opening = null; var q = op.q.splice(0);
+      if (!q.length) return;
+      if (ok && BXS) q.forEach(function(x) { window.invBoxCheckScan(x); });
+      else invFlash('⚠ ' + q.length + ' scan' + (q.length === 1 ? ' was' : 's were') + ' made while the label was opening and could not be used — scan ' + (q.length === 1 ? 'it' : 'them') + ' again', 'warn'); };
     // ⚡ one trip (owner 2026-10-28: "it takes a while to load"): the label, its SKU's boxes, the item's barcodes and pieces a case
     wFetch(W + '/awd/box-pallet?open=' + encodeURIComponent(invBcSscc(code))).then(function(r) { return r.json(); }).then(function(d) {
       if (!d || !d.ok) throw new Error((d && d.error) || 'not loaded');
@@ -2760,7 +2771,7 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
         if (hit >= 0 && !invBxsWaiting(boxes[hit]) && typeof invBxsDup === 'function') return invBxsDup(BXS, hit); // ⚠ this box was scanned already
         invBxsRender(wasPrev ? '<div class="inv-bxs-dup" style="margin-top:6px;padding:8px;border-radius:8px;background:#fef3c7;color:#92400e;font-weight:800">⚠ ALREADY DONE — this Amazon box is PREVIOUS PACKED (on the pallet already). Nothing to scan for it.</div>' : undefined);
       });
-    }).catch(function(e) { if (res) res.innerHTML = '<div style="color:var(--red)">📶 Could not load this SKU\'s boxes (' + ckE(e && e.message || 'no WiFi?') + ') — scan the label again</div>'; });
+    }).then(function() { flush(true); }, function(e) { flush(false); if (res) res.innerHTML = '<div style="color:var(--red)">📶 Could not load this SKU\'s boxes (' + ckE(e && e.message || 'no WiFi?') + ') — scan the label again</div>'; });
   };
   // 🅰 Owner (2026-10-31): "this shipment only B07DLFVPB3 and B06XQD2LH4 need Amazon's barcode". The FNSKU on the shipment's own Amazon
   // box label decides: X00… = the BAGS need Amazon's barcode (said on every ✅ box of it); B0… (= the ASIN) = our UPC is fine (nothing said).
@@ -2997,7 +3008,10 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     var S = BXS, n = invBcPalletNo(v); if (!S) return;
     if (!n) { invFlash('That is not a PALLET label — scan PALLET 1, 2, 3… (or ✕)', 'error'); if (navigator.vibrate) navigator.vibrate([200, 80, 200]); return; }
     var L = S.boxes.filter(function(b) { return b.kind === 'ok'; }), last = null;
-    L.reduce(function(pr, b) { return pr.then(function() { return invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(function(d) { last = d; b.kind = 'pallet'; b.pallet = n; }); }); }, Promise.resolve()).then(function() {
+    // ⚡ owner 2026-12-05 ("it takes a while to pick it up"): every box is sent at the same time (each its own record, each sent once through the
+    // phone outbox) — not one after another; the pallet's count = the highest the server said
+    var hi = function(d) { if (d && (!last || (d.onPallet || 0) >= (last.onPallet || 0))) last = d; };
+    Promise.all(L.map(function(b) { return invBcKeep(b.sscc, { shipment: S.ship, seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(function(d) { hi(d); b.kind = 'pallet'; b.pallet = n; }); })).then(function() {
       var left = S.boxes.filter(invBxsWaiting).length;
       BXS = null; var res = g('inv-bc-res'), st = g('inv-bc-step');
       if (res) res.innerHTML = invBcBig('var(--green)', '✅ ' + L.length + ' box' + (L.length === 1 ? '' : 'es') + ' of ' + ckE(S.sku) + ' on PALLET ' + n + (last && last.onPallet ? '<div style="font-size:14px;font-weight:700">PALLET ' + n + ' now has ' + last.onPallet + ' box' + (last.onPallet === 1 ? '' : 'es') + '</div>' : (last && last.queued ? '<div style="font-size:13px">📶 saved on the phone — sends when WiFi is back</div>' : ''))
@@ -3019,7 +3033,8 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     var n = invBcPalletNo(v), L = BXC.bulk; if (!L) return;
     if (!n) { invFlash('That is not a PALLET label — scan PALLET 1, 2, 3… (or ✕ Not now)', 'error'); if (navigator.vibrate) navigator.vibrate([200, 80, 200]); return; }
     BXC.bulk = null; var last = null;
-    L.reduce(function(pr, b) { return pr.then(function() { return invBcKeep(b.sscc, { shipment: BXC.ship || '', seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(function(d) { last = d; }); }); }, Promise.resolve()).then(function() {
+    var hi = function(d) { if (d && (!last || (d.onPallet || 0) >= (last.onPallet || 0))) last = d; }; // ⚡ all at once (owner 2026-12-05)
+    Promise.all(L.map(function(b) { return invBcKeep(b.sscc, { shipment: BXC.ship || '', seq: b.seq, part: b.part }, 'pallet', { pallet: n, productPart: b.part }).then(hi); })).then(function() {
       var res = g('inv-bc-res'), st = g('inv-bc-step');
       if (res) res.innerHTML = invBcBig('var(--green)', '✅ ' + L.length + ' box' + (L.length === 1 ? '' : 'es') + ' on PALLET ' + n + (last && last.onPallet ? '<div style="font-size:14px;font-weight:700">PALLET ' + n + ' now has ' + last.onPallet + ' box' + (last.onPallet === 1 ? '' : 'es') + '</div>' : ''));
       if (st) st.textContent = '1️⃣ Scan the next AMAZON BOX LABEL'; invBcPallets();

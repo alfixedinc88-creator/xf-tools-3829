@@ -16936,5 +16936,20 @@ console.log('\n🅰 Vendor download UPC list: "Ordered for" — its FBA listing 
     /src: t\.fbaSku \? \{ kind: 'fba', name: t\.fbaName \|\| '', asin: t\.asin \|\| '' \} : t\.shelfPack \?/.test(wk) && /<th style="text-align:left;padding:4px">Ordered for<\/th>/.test(rh) && /' \+ rvoUpcSrcHtml\(r\) \+ '/.test(rh), null);
 }
 
+// Owner (2026-12-05): "Box check → PALLET: if they scan too fast it eats a box — 10 cases to a pallet, scanned fast, 1 or 2 are lost, always the
+// first one or the last one; and the system takes a while to pick it up". (Checked in Chromium: label opening 1.5 s, label + 4 boxes + PALLET
+// scanned at once — before: all 5 scans lost; now: 4 ✓ + all 4 on PALLET 7 in ~2 s.)
+console.log('\n⚡ Box check: fast scans never lost (while the label opens → wait in line; PALLET while boxes are checked → after them); pallet saved all at once');
+{
+  const { readFileSync: rfFS } = await import('node:fs');
+  const ih = rfFS(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  check('a scan while the Amazon label is still opening waits (said: "N scans waiting — keep going") and runs in order once open; if it can\'t open, said — never read as a new label',
+    /if \(BXC\.opening\) \{ BXC\.opening\.q\.push\(v\);/.test(ih) && /var op = BXC\.opening = \{ q: \[\] \};/.test(ih) && /if \(ok && BXS\) q\.forEach\(function\(x\) \{ window\.invBoxCheckScan\(x\); \}\);/.test(ih)
+      && /\}\)\.then\(function\(\) \{ flush\(true\); \}, function\(e\) \{ flush\(false\);/.test(ih) && /could not be used — scan ' \+ \(q\.length === 1 \? 'it' : 'them'\) \+ ' again/.test(ih), null);
+  check('…the PALLET scanned while the last boxes are still being checked goes in line after them (never checked as a box); the pallet\'s boxes are sent all at once (Promise.all), not one after another',
+    /if \(invBcPalletNo\(v\)\) \{ var S0 = BXS; S0\.q = \(S0\.q \|\| Promise\.resolve\(\)\)\.then\(function\(\) \{ if \(BXS === S0\) return window\.invBxsPallet\(v\); \}\)/.test(ih)
+      && (ih.match(/Promise\.all\(L\.map\(function\(b\) \{ return invBcKeep\(b\.sscc/g) || []).length === 2 && !/L\.reduce\(function\(pr, b\) \{ return pr\.then\(function\(\) \{ return invBcKeep\(b\.sscc, \{ shipment: (S\.ship|BXC\.ship)/.test(ih), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
