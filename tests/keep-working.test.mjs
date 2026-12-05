@@ -17217,5 +17217,26 @@ console.log('\n✗ Scan for Whole Box: None found here → another spot · 🟫 
       && /key: 'palletstab'[^\n]*sel: '#bco-sub-pallets'/.test(xa) && /key: 'wbnonefound'[^\n]*sel: '\.inv-pk-nf'/.test(xa), null);
 }
 
+// Owner (2026-12-05): "one of our scanners says no internet, but we do have internet there". One failed request (or one the page cancelled)
+// used to put up "📴 No internet" and keep it until another lookup came 15 s later; the scanner's own online flag was trusted alone.
+console.log('\n📴 "No internet" goes away by itself when the internet works (a scanner said no internet on a working WiFi)');
+{
+  const { readFileSync: rfNI } = await import('node:fs');
+  const sw = rfNI(fileURLToPath(new URL('../sw.js', import.meta.url)), 'utf8'), xa = rfNI(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const told = []; let mode = 'ok';
+  const fake = { url: 'https://w/inventory/lookup?code=1', clone() { return this; } };
+  const mk = new Function('fetch', 'caches', 'tellClients', 'packGet', 'packLookup', 'dataTrim', 'DATA_CACHE', sw.slice(sw.indexOf('let lastNet = 0'), sw.indexOf('let trimAt')) + '; return handleWorkerGet;');
+  const hwg = mk(async () => { if (mode === 'abort') { const e = new Error('aborted'); e.name = 'AbortError'; throw e; } if (mode === 'down') throw new TypeError('Failed to fetch');
+      return { ok: true, headers: { get: () => 'application/json' }, clone() { return this; } }; },
+    { open: async () => ({ put: async () => {} }), match: async () => null }, async m => { told.push(m.online ? 'on' : 'off'); }, async () => null, () => null, () => {}, 'd');
+  await hwg(fake); mode = 'abort'; await hwg(fake).catch(() => {}); const afterAbort = told.join();
+  mode = 'down'; await hwg(fake).catch(() => {}); mode = 'ok'; await hwg(fake);
+  check('server reached → "online"; a lookup the page cancelled (AbortError) is NOT "no internet"; one real failure → "off", and the very next answer → "online" right away (not 15 s later)',
+    afterAbort === 'on' && told.join() === 'on,off,on', told);
+  check('…a saved Stock In / Out sent OK also says "online"; while the bar says "📴 No internet" the page asks the server itself every 15 s (any answer = the internet works → the bar goes, saved work is sent); the phone\'s own offline flag alone no longer keeps the bar up; the scanners take the new copy (sw version)',
+    /const res = await fetch\(request\);\n[^\n]*\n    netBack\(\);/.test(sw) && /function netProbe\(\)/.test(xa) && /fetch\(WORKER \+ '\/auth\/access\?probe=1', \{ cache: 'no-store'/.test(xa)
+      && /off\.net = !!d\.online; if \(d\.saved\) off\.saved = true; offBar\(\); if \(!off\.net\) netProbe\(\);/.test(xa) && /if \(off\.net\) return;\n    netProbe\(\);/.test(xa) && /v319-net-check-20261205/.test(sw), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

@@ -27,7 +27,7 @@
      clearly rather than implying it's already solved.
 */
 
-const CACHE_VERSION = 'v318-todo-page-20261125';
+const CACHE_VERSION = 'v319-net-check-20261205';
 const CACHE_NAME    = 'xfitting-shell-' + CACHE_VERSION;
 const WORKER_URL    = 'https://xfitting-lookup.alfixedinc88.workers.dev';
 
@@ -153,7 +153,10 @@ function dataCacheable(url, req) {
   if (/^\/auth\//.test(url.pathname)) return false;
   return !!req.headers.get('X-Cred-Token');
 }
-let lastNet = 0;
+let lastNet = 0, netOff = false;
+// 📴 the server answered → say "online" right away when the bar said "No internet" (owner 2026-12-05: "a scanner says no internet,
+// but we do have internet" — one failed request used to keep the bar up until another lookup came 15 s later).
+function netBack() { if (netOff || Date.now() - lastNet > 15000) { netOff = false; lastNet = Date.now(); tellClients({ type: 'XF_NET', online: true }); } }
 async function handleWorkerGet(request) {
   try {
     const res = await fetch(request.clone());
@@ -161,9 +164,11 @@ async function handleWorkerGet(request) {
       const c = res.clone();
       caches.open(DATA_CACHE).then(x => x.put(request.url, c)).then(() => dataTrim()).catch(() => {});
     }
-    if (Date.now() - lastNet > 15000) { lastNet = Date.now(); tellClients({ type: 'XF_NET', online: true }); }
+    netBack();
     return res;
   } catch (err) {
+    if (err && err.name === 'AbortError') throw err; // the page cancelled it (a newer search, page closed) — not "no internet"
+    netOff = true;
     let saved = await caches.match(request.url, { cacheName: DATA_CACHE });
     const u = new URL(request.url);
     // 📴 a part # / spot / UPC: answered from this device's stock copy (every part #, even one never looked up here),
@@ -212,6 +217,7 @@ async function handleWorkerPost(request) {
   try {
     const res = await fetch(request);
     if (isLogin && res.ok) rememberLogin(loginCopy, res.clone()).catch(() => {});
+    netBack();
     return res;
   } catch {
     if (isLogin) return offlineLogin(loginCopy); // 📴 no internet: this scanner checks the password itself

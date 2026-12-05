@@ -629,15 +629,29 @@ document.addEventListener('input', function (e) {
   });
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
     var d = e.data || {};
-    if (d.type === 'XF_NET') { off.net = !!d.online && navigator.onLine !== false; if (d.saved) off.saved = true; offBar(); }
+    if (d.type === 'XF_NET') { off.net = !!d.online; if (d.saved) off.saved = true; offBar(); if (!off.net) netProbe(); }
     if (d.type === 'QUEUE_STATUS') { off.swq = d.count || 0; if (!off.net) offBar(); }
   });
+  // 📴 "No internet" on the bar → ask the server itself every 15 s (owner 2026-12-05: "a scanner says no internet, but we do have
+  // internet"): any answer from the server = the internet works → the bar goes away and the saved work is sent. The phone's own
+  // "online / offline" flag is not trusted alone (some scanners say offline on a working WiFi).
+  var probeAt = 0;
+  function netProbe() {
+    if (off.net || Date.now() - probeAt < 15000) return; probeAt = Date.now();
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+    fetch(WORKER + '/auth/access?probe=1', { cache: 'no-store', signal: ctl ? ctl.signal : undefined }).then(function () {
+      clearTimeout(tm); if (off.net) return;
+      off.net = true; off.saved = false; offBar();
+      try { if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: 'ONLINE', token: localStorage.getItem('xf_cred_token') || '' }); } catch (e) {}
+    }).catch(function () { clearTimeout(tm); });
+  }
   setInterval(function () {
     if (off.net) return;
+    netProbe();
     try { if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: 'QUEUE_STATUS' }); } catch (e) {}
     offBar();
   }, 5000);
-  if (!off.net) offBar();
+  if (!off.net) { offBar(); netProbe(); }
   try { if (localStorage.getItem('xf_back_online') === '1') offBar(); } catch (e) {}
   // 📴 step 2b: while online and signed in, the device's stock copy is kept fresh (the service worker fetches it at most
   // every 10 minutes) — so with no internet any part # / spot / UPC still finds its spots and cases.
