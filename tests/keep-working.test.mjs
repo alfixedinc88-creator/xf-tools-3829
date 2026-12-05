@@ -16864,5 +16864,42 @@ console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → o
       && /key: 'recount'[^\n]*sel: '#inv-recount-card'/.test(xa) && /key: 'rcnhint'[^\n]*sel: '#inv-pull-rcn-hint'/.test(xa) && /OUTBOX_PATHS\.add\('\/awd\/recount'\)/.test(wk), null);
 }
 
+// Owner (2026-12-05, NO vendor list, 43-5-1=1X): "those we don't have for FBA, is there any way we can tell the system to order in which SKU?
+// Those are small items, we don't sell as 1 piece, so I can tell the system to order it in =10, until we have an Amazon FBA listing."
+console.log('\n📦 Reorder: a part with no FBA listing → "order it as =10" (set per part, until it has an FBA listing)');
+{
+  const day = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10), end = n => new Date(Date.now() - n * 86400000 + 7 * 86400000).toISOString();
+  const ins = sq.prepare('INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, period_end, units_ordered) VALUES (?,?,?,?)');
+  // 218-1-1 (no FBA listing): =1X sold 50 (50 pcs), =10 sold 2 (20 pcs) → most orders are =1X; 70 pcs in 90 days
+  [['218-1-1=1X', 50], ['218-1-1=10', 2]].forEach(([k, u]) => ins.run(k, day(14), end(14), u));
+  // shelf: 1 case of 218-1-1=10 (100 pcs = 10 bags)
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('218-1-1','insert','218-1-1=10','C3=2-1-1',1,100)").run();
+  const rowOf = d => (d.rows || []).filter(r => r.baseSku === '218-1-1');
+  const sold = 50 + 20, need = sold / 3 * 6 - 100; // 140 − 100 = 40 pcs
+  const a0 = rowOf(await get('/reorder/vendor-order?days=90&lead=3&cover=3'));
+  const bad = await post('/reorder/fix/order-pack', { part: '218-1-1=1X', as: '219-1-1=10' });
+  const set = await post('/reorder/fix/order-pack', { part: '218-1-1=1X', as: '218-1-1=10' });
+  const a1 = rowOf(await get('/reorder/vendor-order?days=90&lead=3&cover=3')), r1 = a1[0] || {};
+  const info = await get('/reorder/fix/part-info?part=218-1-1%3D1X'), list = await get('/reorder/fix/order-pack');
+  check('before: 218-1-1 (no FBA) is ordered as =1X (most orders), 40 pcs = 40 × =1X', a0.length === 1 && a0[0].sku === '218-1-1=1X' && a0[0].needUnits === need, a0.map(x => [x.sku, x.needUnits]));
+  check('📦 order it as 218-1-1=10 → ONE row 218-1-1=10: the same 70 pcs sold (50 + 20, nothing dropped / twice), 100 pcs on the shelf counted, need 40 pcs = 4 bags of =10; the row says it was set (by TS) and that most orders were =1X',
+    bad.ok === false && /same part/.test(bad.error) && set.ok && set.as === '218-1-1=10' && a1.length === 1 && r1.sku === '218-1-1=10' && r1.soldPcs === sold && r1.calc.famSoldPcs === sold
+      && Math.round(r1.calc.famHave) === 100 && r1.needUnits === need / 10 && r1.orderUnits * 10 >= need && /ordered as 218-1-1=10 \(set by TS/.test(r1.note) && /most orders were 218-1-1=1X/.test(r1.note),
+    [bad, set, r1.sku, r1.soldPcs, r1.calc && r1.calc.famHave, r1.needUnits, r1.orderUnits, r1.note]);
+  check('…shown on the 🏷 part # card (any pack size of the part) and in the list; kept in Reorder History (who / what)',
+    info.orderPack && info.orderPack.part === '218-1-1=10' && info.orderPack.by_user === 'TS' && list.list.some(x => x.base === '218-1-1' && x.part === '218-1-1=10')
+      && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'order-pack' AND part = '218-1-1' AND detail LIKE '%order it as 218-1-1=10%'").get().n === 1, info.orderPack);
+  const undo = await post('/reorder/fix/order-pack', { part: '218-1-1=10', as: '' });
+  const a2 = rowOf(await get('/reorder/vendor-order?days=90&lead=3&cover=3'));
+  check('…empty = back to the size most orders are in (=1X), kept in History', undo.ok && a2.length === 1 && a2[0].sku === '218-1-1=1X' && a2[0].needUnits === need
+    && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'order-pack' AND part = '218-1-1' AND detail LIKE 'Back to%'").get().n === 1, a2.map(x => [x.sku, x.needUnits]));
+  const { readFileSync: rfOP } = await import('node:fs');
+  const rh = rfOP(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = rfOP(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('page: 📦 Order as… on each our-part-# row of the NO vendor list and on the 🏷 part # card (Change / undo); 🧩 check mark',
+    /class="rvo-nv-opk"[^\n]*onclick="rvoOrderPack\(/.test(rh) && /class="rvo-p-opk"/.test(rh) && /async function rvoOrderPack\(part, cur, btn\)/.test(rh) && /'\/reorder\/fix\/order-pack'/.test(rh)
+      && /key: 'orderpack'[^\n]*sel: '\.rvo-nv-opk, \.rvo-p-opk'/.test(xa), null);
+  sq.exec("DELETE FROM ebay_sales_weekly WHERE sku LIKE '218-1-1%'; DELETE FROM master_list WHERE base_sku = '218-1-1'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
