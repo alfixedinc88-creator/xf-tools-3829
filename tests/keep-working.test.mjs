@@ -17238,5 +17238,24 @@ console.log('\n📴 "No internet" goes away by itself when the internet works (a
       && /off\.net = !!d\.online; if \(d\.saved\) off\.saved = true; offBar\(\); if \(!off\.net\) netProbe\(\);/.test(xa) && /if \(off\.net\) return;\n    netProbe\(\);/.test(xa) && /v319-net-check-20261205/.test(sw), null);
 }
 
+// Owner (2026-12-05, photo "⛔ Box 50-36 is already on PALLET 5 (Mg, Dec 5, 3:55 PM)"): "she says she only scanned the Amazon label, never the box,
+// never the pallet — not sure how it picked that up". The message now says HOW it got there (the pallet record's note: which tab, which box code) and
+// 📤 takes it off when it is not right (why kept), then the same label starts again.
+console.log('\n🔎 Scan for Whole Box: "already on PALLET" says how it got there + 📤 take it off (why kept) → the label again');
+{
+  const { readFileSync: rfPO } = await import('node:fs');
+  const ih = rfPO(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  window.invPkOff = function(m, o) {'), ih.indexOf('  window.invPkReset = function(m) {'));
+  const posts = [], logs = [], scans = [], fl = [], win = { invPkScan: (m, v) => scans.push(v) };
+  new Function('window', 'prompt', 'invPost', 'W', 'invPkLog', 'invFlash', src)(win, () => 'never scanned it', (u, o) => { posts.push([u, JSON.parse(o.body)]); return Promise.resolve({ json: () => ({ ok: true, fromPallet: 5 }) }); },
+    'https://w', (m, step, L, x) => logs.push(step + ':' + x.pallet + ':' + x.detail), (t) => fl.push(t));
+  win.invPkOff('whole', { sscc: '301952611628500036', pallet: 5, seq: '50-36', shipment: 'STAR-T', part: '27-4-7=1' });
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  check('📤 Not right — take it OFF PALLET 5: asks why → kind "off" sent (why kept, the same as Box check\'s 📤) → kept in the pick log → the same label scanned again; the message shows "🔎 How it got there: <the pallet record\'s note>" (📦 Whole Box / 🔢 Recount / 🔍 Box check)',
+    posts.length === 1 && posts[0][0] === 'https://w/awd/box-pallet' && posts[0][1].kind === 'off' && posts[0][1].note === 'never scanned it' && posts[0][1].sscc === '301952611628500036'
+      && logs.join() === 'taken off pallet:5:never scanned it' && scans.join() === '301952611628500036'
+      && /why: me\.note \|\| '', off: \{ sscc: ss, pallet: me\.pallet/.test(ih) && /🔎 How it got there: <b>/.test(ih) && /class="inv-pk-off"/.test(ih), { posts, logs, scans });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
