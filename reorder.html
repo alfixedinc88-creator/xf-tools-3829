@@ -5092,9 +5092,9 @@ async function rvoTemplate() {
 // 🕘 History — everything done on this tab (worker table reorder_history).
 // 🕘 Every kind of change in plain words (owner 2026-10-20: "I want anything I change to keep in history too").
 var RVO_HIST_ICON = { edit: '✏️', part: '🔁', undo: '↩️', import: '⬆', download: '⬇', incoming: '🚢', received: '📦', 'incoming-line': '✏️', take: '🔗', pallets: '🧱',
-  weights: '⚖️', 'case-of': '📦', 'upc-ok': '✔', 'upc-retired': '🚫', sales_fix: '🧮', sales_fix_undo: '↩️', note: '📝', discontinued: '🚫', undiscontinued: '↩️', 'order-compare': '📋' };
+  weights: '⚖️', 'case-of': '📦', 'upc-ok': '✔', 'upc-retired': '🚫', sales_fix: '🧮', sales_fix_undo: '↩️', note: '📝', discontinued: '🚫', undiscontinued: '↩️', 'order-compare': '📋', 'order-pack': '📦' };
 var RVO_HIST_LAB = { edit: 'Edited', part: 'Part # fixed', undo: 'Undo', import: 'Import', download: 'CSV', incoming: 'On the way', received: 'Received',
-  'incoming-line': 'Sheet line changed', take: 'Taken off order', pallets: 'Pallets', weights: 'Weights', 'case-of': 'Sold as a case', 'upc-ok': 'UPC marked right',
+  'incoming-line': 'Sheet line changed', take: 'Taken off order', pallets: 'Pallets', weights: 'Weights', 'case-of': 'Sold as a case', 'order-pack': 'Order it as (no FBA)', 'upc-ok': 'UPC marked right',
   'upc-retired': 'Not used anymore', sales_fix: 'Sales fixed', sales_fix_undo: 'Sales fix undone', note: 'Note', discontinued: 'Discontinued', undiscontinued: 'Sold again', 'order-compare': 'Compared with vendor sheet' };
 // 🕘 This sheet's own changes, inside its 📋 Import check (imports, ✏️ / 🗑 lines, taken off orders, received, removed).
 async function rvoSheetHistory(title) {
@@ -5641,6 +5641,9 @@ function rvoPartFind() {
       + '<div style="margin-bottom:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + (d.caseOf ? '<span style="color:var(--text);font-weight:600">📦 Sold as a whole case of <span style="font-family:var(--mono)">' + e(d.caseOf) + '</span> (Big Company ships a whole case; Reorder orders it as ' + e(d.caseOf) + ')</span>' : '')
         + '<button class="btn btn-secondary" style="font-size:11px;padding:2px 8px" onclick="rvoCaseOfPart(\'' + e(d.part).replace(/'/g, '') + '\', \'' + e(d.caseOf || '').replace(/'/g, '') + '\')">📦 ' + (d.caseOf ? 'Change / undo' : 'Sold as a whole case of…') + '</button></div>'
       // 🚫 Owner (2026-10-21): "put discontinued under Barcode / vendor for a part # — search it and set it there".
+      + '<div class="rvo-p-opk" style="margin-bottom:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+        + (d.orderPack ? '<span style="color:#047857;font-weight:700">📦 No FBA listing → ordered as <span style="font-family:var(--mono)">' + e(d.orderPack.part) + '</span> · ' + e(d.orderPack.by_user || '') + ' ' + e(String(d.orderPack.at || '').slice(0, 10)) + '</span>' : '')
+        + '<button class="btn btn-secondary" style="font-size:11px;padding:2px 8px" onclick="rvoOrderPack(\'' + e(d.part).replace(/'/g, '') + '\', \'' + e((d.orderPack || {}).part || '').replace(/'/g, '') + '\')">📦 ' + (d.orderPack ? 'Change / undo' : 'No FBA listing: order it as…') + '</button></div>'
       + '<div class="rvo-p-disc" style="margin-bottom:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
         + (d.discontinued ? '<span style="color:#6b7280;font-weight:700">🚫 DISCONTINUED — Reorder never orders it, not in any vendor file' + (d.discontinued.note ? ' (' + e(d.discontinued.note) + ')' : '') + ' · ' + e(d.discontinued.by_user || '') + ' ' + e(String(d.discontinued.at || '').slice(0, 10)) + '</span>' : '')
         + '<button class="btn btn-secondary" style="font-size:11px;padding:2px 8px;' + (d.discontinued ? '' : 'color:var(--red);border-color:var(--red)') + '" onclick="rvoDiscPart(\'' + e(d.part).replace(/'/g, '') + '\', ' + (d.discontinued ? 'false' : 'true') + ')">' + (d.discontinued ? '↩ Sell it again' : '🚫 Discontinued (stop ordering it)…') + '</button></div>'
@@ -5856,6 +5859,22 @@ async function rvoDisc(i) {
   } catch (e) { alert('Not saved: ' + e.message); }
 }
 // 🏷 Barcode / vendor → 🚫 Discontinued / ↩ Sell it again (same save as the 🚫 on a planner row).
+// 📦 Owner (2026-12-05, 43-5-1=1X): "small item, we don't sell 1 piece — tell the system to order it in =10 until we have an Amazon FBA
+// listing". Set per part (parent #); the planner orders the part in that pack size while it has NO FBA listing (same pieces: ÷ that pack).
+async function rvoOrderPack(part, cur, btn) {
+  var base = String(part || '').toUpperCase().split('=')[0];
+  var a = prompt('📦 ' + base + ' has NO Amazon FBA listing — order it in which pack size?\n\nType the part # to order (same part), e.g. ' + base + '=10.\n'
+    + 'Every piece sold of ' + base + ' (any pack size) is ordered in that pack until ' + base + ' has an FBA listing (then its FBA listing is ordered).\n\nEmpty = back to the size most orders are in.', cur || (base + '=10'));
+  if (a == null) return;
+  try {
+    var res = await wFetch(W + '/reorder/fix/order-pack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: part, as: a.trim() }) });
+    var d = await res.json(); if (!d.ok) throw new Error(d.error || 'Not saved');
+    showToast(d.as ? '📦 ' + d.base + ' is ordered as ' + d.as + ' (until it has an FBA listing) — 🧾 Calculate again' : '↩ ' + d.base + ' back to the size most orders are in');
+    if (btn) { btn.textContent = d.as ? '📦 ' + d.as + ' ✓' : '📦 Order as…'; return; } // in the NO vendor list: Calculate again after
+    rvoPartFind();
+    if (RVO.loaded) rvoLoad();
+  } catch (e) { alert('Not saved: ' + e.message); }
+}
 async function rvoDiscPart(part, on) {
   var note = '';
   if (on) { note = prompt('🚫 ' + part + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file. Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow'); if (note == null) return; }
@@ -5938,6 +5957,7 @@ function rvoNoVendorAsk(noV, v) {
           + '<div style="font-family:inherit;font-size:10.5px;font-weight:400;color:' + (o ? 'var(--text3)' : '#b45309') + '">' + (o ? 'our part # format' : 'not our part # — map it') + '</div></td>'
           + '<td style="padding:5px 8px;text-align:right">' + fmtU(rvoQty(r)) + '</td><td style="padding:5px 8px;color:var(--text2);max-width:320px">' + escHtml(r.description || '') + '</td>'
           + '<td style="padding:5px 8px;white-space:nowrap"><button class="rvo-nv-map" onclick="rvoNvMap(\'' + q + '\')" style="' + b(o ? 'var(--bg)' : '#2563EB', o ? '#2563EB' : '#fff') + (o ? '' : ';border-color:#2563EB') + '">🔗 Map to our part #</button>'
+          + (o ? '<button class="rvo-nv-opk" title="No FBA listing: order this part in another pack size (e.g. =10) until it has one" onclick="rvoOrderPack(\'' + q + '\', \'\', this)" style="' + b('var(--bg)', '#047857') + '">📦 Order as…</button>' : '')
           + '<button class="rvo-nv-vendor" onclick="rvoPartOpen(\'' + q + '\')" style="' + b(o ? '#B45309' : 'var(--bg)', o ? '#fff' : '#B45309') + (o ? ';border-color:#B45309' : '') + '">✏️ Set vendor</button></td></tr>'; }).join('')
       + '</tbody></table></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap">'
       + '<button id="rvo-nv-mapsel" class="btn" disabled onclick="rvoNvMapSel()" style="font-size:12px;border-color:#2563EB;color:#2563EB;font-weight:700;margin-right:auto">🔗 Map the ticked together (0)</button>'
