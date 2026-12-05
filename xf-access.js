@@ -132,6 +132,7 @@ document.addEventListener('input', function (e) {
         { key: 'notenough', label: '…⚠ Not enough here (Pull List: how many ARE here → the rest from the closest spot)', sel: '.inv-short-btn' },
         { key: 'bcitem', label: '🔎 Look up an item — what we have, labels, who grabbed it', sel: '#inv-bcitem-card' },
         { key: 'relabel', label: '♻ Scan for relabeling (Amazon label + the box → 💾 Save to print on the UPC Barcodes PC)', sel: '#inv-relabel-card' },
+        { key: 'workhist', label: '…🕘 History · 🏆 Top 3 under ♻ Scan for relabeling / 🔢 Scan for Recount', sel: '#inv-rcn-hist, #inv-rl-hist' },
         { key: 'recount', label: '🔢 Scan for Recount (✂ recount spots: label → outside box → bag → count → seal → pallet, one person per label)', sel: '#inv-recount-card' },
         { key: 'rcnhint', label: '…🔢 "N recount spots are on Scan for Recount" note on the Pull List', sel: '#inv-pull-rcn-hint' },
         { key: 'bcohist', label: '📜 Big Company history (bottom of the page) — who, when, where, ⏱ how long each grab / shipment took, spot before → after vs SKU Mgr (Admin only)', sel: '#inv-bcohist-card' },

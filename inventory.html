@@ -723,6 +723,11 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
       style="width:100%;box-sizing:border-box;padding:12px;border:2px solid var(--border);border-radius:10px;font-size:16px;font-family:var(--mono);background:var(--bg);color:var(--text)">
     <div id="inv-rcn-res" style="margin-top:8px;font-size:13px"></div>
     <div id="inv-rcn-list" style="margin-top:10px"></div>
+    <!-- 🕘 Owner (2026-12-05): "history under it — who, when, what, how long it took — and the top 3 people with the record" -->
+    <details id="inv-rcn-hist" class="inv-awdhist" style="margin-top:10px;border-top:1px solid var(--border);padding-top:6px" ontoggle="if(this.open)invAwdWorkHist('recount')">
+      <summary style="cursor:pointer;font-weight:800;font-size:13px">🕘 History · 🏆 Top 3</summary>
+      <div id="inv-rcn-hist-out" style="font-size:12px;margin-top:6px">Loading…</div>
+    </details>
   </div>
   <div class="icard" id="inv-relabel-card" style="display:none;border:2px solid #0f766e">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -733,6 +738,11 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     <input id="inv-rl-inp" type="text" autocomplete="off" placeholder="scan here…" onkeydown="if(event.key==='Enter'){event.preventDefault();invRelabelScan(this.value);this.value='';}"
       style="width:100%;box-sizing:border-box;padding:12px;border:2px solid var(--border);border-radius:10px;font-size:16px;font-family:var(--mono);background:var(--bg);color:var(--text)">
     <div id="inv-rl-res" style="margin-top:8px;font-size:13px"></div>
+    <!-- 🕘 Owner (2026-12-05): "history under it — who, when, what, how long it took — and the top 3 people with the record" -->
+    <details id="inv-rl-hist" class="inv-awdhist" style="margin-top:10px;border-top:1px solid var(--border);padding-top:6px" ontoggle="if(this.open)invAwdWorkHist('relabel')">
+      <summary style="cursor:pointer;font-weight:800;font-size:13px">🕘 History · 🏆 Top 3</summary>
+      <div id="inv-rl-hist-out" style="font-size:12px;margin-top:6px">Loading…</div>
+    </details>
   </div>
   <div class="icard" id="inv-bcitem-card" style="display:none;border:2px solid #0369A1">
     <div style="font-weight:800;color:#0369A1">🔎 Look up an item — what we have, labels, who grabbed it</div>
@@ -2459,7 +2469,7 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
       RL.label = null; RL.box = null; if (res) res.innerHTML = '<div style="color:var(--text3)">Looking up the Amazon label…</div>';
       return invBcPart(v).then(function(p) {
         if (!p || !p.box) { if (res) res.innerHTML = '<div style="color:var(--red);font-weight:700">⚠ Not one of our Amazon box labels (' + ckE(ss) + ') — upload the labels in the AWD Planner first</div>'; return; }
-        RL.label = { code: ss, part: p.part, name: p.name, box: p.box };
+        RL.label = { code: ss, part: p.part, name: p.name, box: p.box, startedAt: new Date().toISOString() }; // ⏱ how long (History)
         if (st) st.textContent = '2️⃣ Now scan the BOX you are going to relabel';
         if (res) res.innerHTML = invRlLabelHtml();
       });
@@ -2491,13 +2501,41 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     var q = Math.min(500, Math.max(1, parseInt((g('inv-rl-qty') || {}).value, 10) || 1)), b = L.box || {};
     if (btn) btn.disabled = true;
     invPost(W + '/awd/relabel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sscc: L.code, shipment: b.shipment || '', seq: b.seq || '', part: L.part,
-      sku: b.sku || '', name: L.name || b.name || '', boxCode: B.code, boxPart: B.part, qty: q }) })
+      sku: b.sku || '', name: L.name || b.name || '', boxCode: B.code, boxPart: B.part, qty: q, startedAt: L.startedAt || '' }) })
       .then(function(r) { return r && r.json ? r.json() : r; }).catch(function() { return null; }).then(function(d) {
         if (d && d.ok === false) { if (btn) btn.disabled = false; invFlash('✗ Not saved — ' + (d.error || 'try again'), 'error'); return; }
         invFlash('💾 Saved — ' + q + ' label' + (q === 1 ? '' : 's') + ' for ' + L.part + ' (Box ' + (b.seq || '') + ') wait on the UPC Barcodes PC to print', 'success');
         window.invRelabelReset();
         var r = g('inv-rl-res'); if (r) r.innerHTML = '<div class="inv-rl-saved" style="color:var(--green);font-weight:700">💾 Saved: ' + ckE(L.part) + ' · Box ' + ckE(b.seq || '') + ' · ' + q + ' label(s) → print on the 🏷️ UPC Barcodes PC (📦 Big Company Shipment → ♻ Relabel to print). Scan the next Amazon label.</div>';
       });
+  };
+  // 🕘 Owner (2026-12-05): under ♻ Scan for relabeling / 🔢 Scan for Recount — the History (who, when, what, how long) and the 🏆 Top 3 (most Amazon
+  // boxes in their best 60 minutes — the same boards as Packing / Put on Shelf, /ship/speed-top), last 14 days, newest first, today's count per person.
+  function invAwdDur(a, b) { var s = Math.round((Date.parse(b) - Date.parse(a)) / 1000); if (!(s >= 0) || s > 6 * 3600) return '—'; return s < 60 ? s + ' sec' : Math.floor(s / 60) + ' min ' + (s % 60 ? (s % 60) + ' sec' : ''); }
+  window.invAwdWorkHist = function(kind) {
+    var out = g(kind === 'recount' ? 'inv-rcn-hist-out' : 'inv-rl-hist-out'); if (!out) return;
+    out.innerHTML = '⏳ Loading…';
+    Promise.all([wFetch(W + '/awd/' + (kind === 'recount' ? 'recount' : 'relabel') + '?history=1&days=14').then(function(r) { return r.json(); }).catch(function() { return null; }),
+      wFetch(W + '/ship/speed-top').then(function(r) { return r.json(); }).catch(function() { return null; })]).then(function(R) {
+      var H = R[0], T = R[1] && R[1][kind]; if (!H || !H.ok) { out.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; return; }
+      var tm = function(v) { return v ? ckE(xfrFmtT(v)) : ''; }, md = ['🥇', '🥈', '🥉'], rows = H.rows || [];
+      var top = (T && T.top) || [], today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), cnt = {};
+      rows.forEach(function(x) { var at = kind === 'recount' ? x.doneAt : x.at; if (at && new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) === today) cnt[x.by || '?'] = (cnt[x.by || '?'] || 0) + 1; });
+      var h = '<div class="inv-awdhist-top" style="padding:7px 9px;border-radius:9px;background:#fef9c3;margin-bottom:6px"><b>🏆 Top 3 — most Amazon boxes in 60 minutes</b>'
+        + (top.length ? top.map(function(x, i) { return '<div style="font-size:13px">' + md[i] + ' <b>' + ckE(x.who) + '</b> · <b>' + x.n + '</b> box' + (x.n === 1 ? '' : 'es') + ' <span style="color:var(--text3)">(' + tm(x.start) + ')</span></div>'; }).join('')
+          : '<div style="color:var(--text3)">No record yet</div>') + '</div>'
+        + (Object.keys(cnt).length ? '<div style="margin-bottom:6px"><b>Today:</b> ' + Object.keys(cnt).sort(function(a, b) { return cnt[b] - cnt[a]; }).map(function(w) { return ckE(w) + ' ' + cnt[w]; }).join(' · ') + '</div>' : '');
+      h += !rows.length ? '<div style="color:var(--text3)">Nothing in the last ' + (H.days || 14) + ' days.</div>' : rows.map(function(x) {
+        var what = kind === 'recount'
+          ? 'Box ' + ckE(x.seq) + ' · <b style="font-family:var(--mono)">' + ckE(x.part) + '</b> · ' + ckE(x.bags || x.units) + ' bag(s)' + (x.casePart ? ' from ' + ckE(x.casePart) + (x.caseLoc ? ' @ ' + ckE(x.caseLoc) : '') : '') + ' → PALLET ' + ckE(x.pallet)
+            + (/hand/.test(x.sealedHow || '') ? ' <span style="color:#b45309;font-weight:700">✋ ' + ckE(x.sealedHow) + '</span>' : '')
+          : 'Box ' + ckE(x.seq) + ' · <b style="font-family:var(--mono)">' + ckE(x.part) + '</b> (box ' + ckE(x.boxPart) + ') · ' + ckE(x.qty) + ' label(s) · '
+            + (x.status === 'printed' ? '🖨 printed by ' + ckE(x.doneBy || '?') + ' ' + tm(x.doneAt) : x.status === 'cancelled' ? '✕ cancelled by ' + ckE(x.doneBy || '?') : '⏳ waiting to print');
+        var st = kind === 'recount' ? x.startedAt : x.startedAt, en = kind === 'recount' ? x.doneAt : x.at;
+        return '<div class="inv-awdhist-row" style="padding:4px 0;border-top:1px dashed var(--border)"><b>' + ckE(x.by || '?') + '</b> · ' + tm(en) + ' · ⏱ ' + (st ? invAwdDur(st, en) : '—') + '<div>' + what + '</div></div>';
+      }).join('');
+      out.innerHTML = h;
+    });
   };
   // 🔢 Scan for Recount (owner 2026-12-04): the ✂ RECOUNT spots (Pull List items of kind 'extra') are worked here, one Amazon box label at a time:
   // 1) the Amazon label in hand (must be on MY recount list; the server gives it to me — nobody else can work it, and once done nobody can redo it)
@@ -2687,7 +2725,7 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
     var r = g('inv-rcn-res'), C = RCN.cur; if (!r || !C) return;
     var n = C.count || 0, N = parseInt(C.box.units, 10) || 0, ready = n >= N;
     r.insertAdjacentHTML('beforeend', invRcnCountHtml());
-    r.insertAdjacentHTML('beforeend', '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="inv-rcn-sealed" ' + (ready ? '' : 'disabled title="Scan every bag first" ') + 'onclick="invRcnSealed(this)" style="flex:2;min-width:180px;padding:14px;border-radius:10px;border:none;opacity:' + (ready ? 1 : 0.45) + ';background:var(--green);color:#fff;font-weight:900;font-size:15px;cursor:pointer">✅ ' + ckE(C.box.units) + ' bags in, box SEALED</button>'
+    r.insertAdjacentHTML('beforeend', '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="inv-rcn-sealed" ' + (ready ? '' : 'title="Counted by hand? tap — it asks first" ') + 'onclick="invRcnSealed(this)" style="flex:2;min-width:180px;padding:14px;border-radius:10px;border:none;opacity:' + (ready ? 1 : 0.8) + ';background:var(--green);color:#fff;font-weight:900;font-size:15px;cursor:pointer">✅ ' + ckE(C.box.units) + ' bags in, box SEALED</button>'
       + '<button type="button" class="inv-rcn-short" onclick="invRcnShort()" style="flex:1;min-width:120px;padding:14px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;cursor:pointer">⚠ Not enough bags</button></div>');
   }
   function invRcnOutside(v) {
@@ -2726,11 +2764,14 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
   window.invRcnSealed = function(btn) {
     var C = RCN.cur; if (!C || C.step !== 'seal') return;
     var N = parseInt(C.box.units, 10) || 0;
-    if ((C.count || 0) < N) { invRcnShow(invRcnBig('var(--red)', '⚠ Scan every bag first — ' + (C.count || 0) + ' of ' + N + ' scanned')); invRcnSealBtns(); return; }
+    // ✋ Owner (2026-12-05): "still able to tap ✅ so they can count it by hand — small bags are hard to scan": asked once, kept in the record
+    var hand = (C.count || 0) < N;
+    if (hand && !(typeof confirm === 'function' && confirm('✋ Counted by hand?\n\nOnly ' + (C.count || 0) + ' of ' + N + ' bags scanned.\nOK = exactly ' + N + ' bags are in the new box (counted by hand) — kept in the record.'))) {
+      invRcnShow(invRcnBig('var(--red)', '⚠ Scan every bag first — ' + (C.count || 0) + ' of ' + N + ' scanned<div style="font-size:13px;font-weight:600">or count them by hand, tap ✅ and OK</div>')); invRcnSealBtns(); return; }
     if (btn) btn.disabled = true;
-    invRcnSend({ action: 'sealed', bags: C.count }).then(function(d) {
+    invRcnSend(hand ? { action: 'sealed', bags: N, hand: true, scanned: C.count || 0 } : { action: 'sealed', bags: C.count }).then(function(d) {
       if (d && d.ok === false) { if (btn) btn.disabled = false; invRcnShow(invRcnBig('var(--red)', ckE(d.error || 'Not saved'))); invRcnSealBtns(); return; }
-      C.step = 'pallet'; invRcnGo(invRcnBig('var(--green)', '✅ SEALED — ' + ckE(C.box.units) + ' bag(s)'));
+      C.step = 'pallet'; invRcnGo(invRcnBig('var(--green)', '✅ SEALED — ' + ckE(C.box.units) + ' bag(s)' + (hand ? ' <span style="font-size:13px">(✋ counted by hand)</span>' : '')));
     });
   };
   window.invRcnShort = function() {
@@ -18985,6 +19026,6 @@ body.inv-bco[data-bco="recount"] #inv-recount-card { display:block !important; }
   }
 })();
 </script>
-<script src="xf-access.js?v=20261204a"></script>
+<script src="xf-access.js?v=20261205a"></script>
 </body>
 </html>
