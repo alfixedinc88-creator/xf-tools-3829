@@ -16864,5 +16864,20 @@ console.log('\n🔢 Stock Out Big Company → 🔢 Scan for Recount: label → o
       && /key: 'recount'[^\n]*sel: '#inv-recount-card'/.test(xa) && /key: 'rcnhint'[^\n]*sel: '#inv-pull-rcn-hint'/.test(xa) && /OUTBOX_PATHS\.add\('\/awd\/recount'\)/.test(wk), null);
 }
 
+// Owner (2026-12-05, the "10 part # in this file have a UPC problem" box on ⬇ Download sheet for vendor): "for the ones without the UPC code,
+// I want to click on it and add the UPC code right there — all at the same time, don't do it one by one".
+console.log('\n🔢 Vendor download: the UPC problems listed with boxes — type them all, 💾 Save all once, then it downloads');
+{
+  const { readFileSync: rfUF } = await import('node:fs');
+  const rh = rfUF(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('function rvoUpcFixAsk(list) {'), rh.indexOf('async function rvoCsv() {'));
+  check('the plain OK / Cancel box is now a list: Part # · Problem · 📦 Outside box UPC · 🛍 Inside bag UPC (Enter = next box); 💾 Save all & download / ⬇ Download anyway / Cancel',
+    /if \(upcBad\.length && !\(typeof rvoUpcFixAsk === 'function' \? await rvoUpcFixAsk\(upcBad\) : /.test(rh)
+      && /📦 Outside box UPC/.test(src) && /🛍 Inside bag UPC/.test(src) && /💾 Save all & download/.test(src) && /⬇ Download anyway/.test(src) && /if \(e\.key === 'Enter'\)/.test(src), null);
+  check('…ONE check then ONE save for every part # typed (our UPC codes, /inventory/upc-manager/save — the same as 🔢 Check every UPC → ✏️, kept in History); a wrong code → said in red on its row, nothing saved; saved → each row marked right and the file uses the new codes',
+    /var pv = await post\(\{ rows: rows, dryRun: true \}\);/.test(src) && /var sv = await post\(\{ rows: rows, confirm: conf \}\);/.test(src) && /wFetch\(W \+ '\/inventory\/upc-manager\/save'/.test(src)
+      && /if \(bad\.length\) \{[^}]*Nothing saved yet/.test(src) && /rvoUpcOkPost\(x\.part, x\.outside, x\.inside, 'saved from the vendor download'\); rvoRowUpcSet\(x\.part, x\.outside, x\.inside\);/.test(src), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
