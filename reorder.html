@@ -3925,7 +3925,7 @@ function rvoSugOf(r) {
 function rvoSugHtml(r) {
   var i = RVO.rows.indexOf(r);
   return rvoSugOf(r).map(function (sg, n) {
-    var fba = (sg.fba || []).map(function (f) { return f.asin ? '<a href="https://www.amazon.com/dp/' + encodeURIComponent(f.asin) + '" target="_blank" rel="noopener" style="font-family:var(--mono)">' + escHtml(f.asin) + '</a> <span style="font-family:var(--mono)">' + escHtml(f.sku) + '</span>' + (f.name ? ' — ' + escHtml(f.name) : '') : ''; }).filter(Boolean);
+    var fba = (sg.fba || []).map(function (f) { return f.asin ? rvoAsinHtml(f.asin) + ' <span style="font-family:var(--mono)">' + escHtml(f.sku) + '</span>' + (f.name ? ' — ' + escHtml(f.name) : '') : ''; }).filter(Boolean);
     return '<div style="font-size:10.5px;white-space:normal;margin-top:4px;padding:4px 6px;border:1px dashed #86efac;background:#f0fdf4;border-radius:6px;color:#14532d">'
       + '💡 <b style="font-family:var(--mono);font-size:12px">' + escHtml(sg.part) + '</b> <span title="How closely the titles match">' + sg.score + '% match</span>'
       + ' <button onclick="rvoUseSug(' + i + ',' + n + ')" style="border:1px solid #16a34a;background:#16a34a;color:#fff;border-radius:5px;padding:0 6px;cursor:pointer;font-size:11px">✔ Use</button>'
@@ -4164,7 +4164,7 @@ function rvoCols() {
             + rvoSugHtml(r)
             + (RVO.titlesState === 'loading' ? '<div style="font-size:10.5px;color:var(--text3)">Finding listing title & part # suggestions…</div>'
               : RVO.titlesState === 'done' && !rvoTitlesOf(r).length ? '<div style="font-size:10.5px;color:var(--text3)">No listing title found</div>' : '') : ''); } },
-    { k: 'asin', label: 'FBA ASIN', w: 110, sort: function (r) { return r.asin || '~'; }, cell: function (r) { if (rvoInlOn()) return rvoInlBox(r, 'asin'); return r.asin ? '<a href="https://www.amazon.com/dp/' + encodeURIComponent(r.asin) + '" target="_blank" rel="noopener" style="font-family:var(--mono)">' + escHtml(r.asin) + '</a>' : '—'; } },
+    { k: 'asin', label: 'FBA ASIN', w: 110, sort: function (r) { return r.asin || '~'; }, cell: function (r) { if (rvoInlOn()) return rvoInlBox(r, 'asin'); return r.asin ? rvoAsinHtml(r.asin) : '—'; } }, // 📋 click = copy, ↗ = Amazon (owner 2026-12-06)
     { k: 'desc', label: 'Description', w: 220, sort: function (r) { return (r.description || '~').toUpperCase(); }, cell: function (r) { if (rvoInlOn()) return rvoInlBox(r, 'description'); if (r.description) return escHtml(r.description); var t = rvoTitlesOf(r)[0];
       return t ? '<i title="Not saved yet — from the ' + escHtml(t.platform) + ' listing. ✏️ to save it.">' + escHtml(t.title) + '</i><div style="font-size:10px;color:var(--text3)">from ' + escHtml(t.platform) + ' listing</div>' : miss(''); }, wrap: true },
     { k: 'vendor', label: 'Vendor', w: 110, sort: function (r) { return r.vendor || '~'; }, cell: function (r) {
@@ -6001,11 +6001,25 @@ function rvoNvMap(sku) {
 // 🅰 Owner (2026-12-05): "I want to see which FBA listing it comes from; if it was not from an FBA listing, I want to give that SKU a map, to tell
 // the system next time to order some other SKU" — the row's FBA listing (name · ASIN ↗), 🏬 our shelves, or no FBA listing + 📦 Order as… (the same
 // per-part setting as the NO vendor list / 🏷 part # card: the planner orders that pack size until the part has an FBA listing).
+// 📋 Owner (2026-12-06): "I want to click on the ASIN and copy it easily — every time I click it, it links me to the Amazon page. You can keep
+// that, but I need to be able to copy it". Click the ASIN = copied; the small ↗ next to it still opens the Amazon page.
+function rvoCopyAsin(el) {
+  var a = String((el && el.getAttribute('data-a')) || '').trim(); if (!a) return;
+  var ok = function () { try { if (!el.getAttribute('data-t')) el.setAttribute('data-t', el.textContent); el.textContent = '✓ copied'; setTimeout(function () { el.textContent = el.getAttribute('data-t'); }, 1200); } catch (e) {} if (typeof showToast === 'function') showToast('📋 Copied ' + a); };
+  var old = function () { try { var t = document.createElement('textarea'); t.value = a; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); var y = document.execCommand('copy'); t.remove(); if (y) return ok(); } catch (e) {} prompt('Copy the ASIN:', a); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(a).then(ok, old); else old();
+}
+function rvoAsinHtml(asin) {
+  var a = String(asin || ''), e = escHtml(a).replace(/"/g, '');
+  return '<span class="rvo-asin-cp" data-a="' + e + '" onclick="event.stopPropagation(); rvoCopyAsin(this)" title="Click = copy the ASIN" style="font-family:var(--mono);cursor:copy;color:var(--accent,#2563eb);text-decoration:underline dotted">' + e + '</span>'
+    + ' <a href="https://www.amazon.com/dp/' + encodeURIComponent(a) + '" target="_blank" rel="noopener" title="Open on Amazon" style="text-decoration:none">↗</a>';
+}
 function rvoUpcSrcHtml(r) {
   var x = r.src || (r.fbaSku ? { kind: 'fba' } : null), e = function (v) { return escHtml(String(v == null ? '' : v)); };
   if (!x) return '<span style="color:var(--text3)">—</span>';
   if (x.kind === 'fba') return '<span style="color:#b45309;font-weight:700">🅰 FBA listing</span> ' + e(r.sku) + (x.name ? '<div style="color:var(--text2)">' + e(String(x.name).slice(0, 60)) + '</div>' : '')
-    + (x.asin ? '<a href="https://www.amazon.com/dp/' + encodeURIComponent(x.asin) + '" target="_blank" rel="noopener" style="font-family:var(--mono)">' + e(x.asin) + ' ↗</a>' : '');
+    + (x.asin ? '<div><span class="rvo-asin-cp" data-a="' + e(x.asin).replace(/"/g, '') + '" onclick="rvoCopyAsin(this)" title="Click = copy the ASIN" style="font-family:var(--mono);cursor:copy;color:var(--accent,#2563eb);text-decoration:underline dotted">' + e(x.asin) + '</span>'
+      + ' <a href="https://www.amazon.com/dp/' + encodeURIComponent(x.asin) + '" target="_blank" rel="noopener" title="Open on Amazon" style="text-decoration:none">↗</a></div>' : '');
   var opk = '<button type="button" class="rvo-upcfix-opk btn btn-secondary" style="font-size:11px;padding:2px 7px;margin-top:3px" data-p="' + e(r.sku).replace(/"/g, '') + '" data-c="' + e(x.orderAs || '').replace(/"/g, '') + '" onclick="rvoOrderPack(this.dataset.p, this.dataset.c, this)">' + (x.orderAs ? '📦 ' + e(x.orderAs) + ' ✓ — change' : '📦 Order as…') + '</button>';
   if (x.kind === 'shelf') return '<span style="font-weight:700">🏬 Our shelves</span> — not an FBA listing (other channels sell ' + e(x.perMonth || '?') + ' bags a month)<br>' + opk;
   return '<span style="font-weight:700;color:var(--red,#c52a1a)">No FBA listing</span> — ' + (x.orderAs ? 'set to order as ' + e(x.orderAs) + (x.by ? ' (' + e(x.by) + ')' : '') : 'the pack most orders are in') + '<br>' + opk;
@@ -6019,30 +6033,38 @@ function rvoUpcFixAsk(list) {
     var box = function (i, k, v) { return '<input class="rvo-upcfix-in" data-i="' + i + '" data-k="' + k + '" value="' + escHtml(v || '').replace(/"/g, '&quot;') + '" inputmode="numeric" placeholder="' + (k === 'out' ? 'outside box UPC' : 'inside bag UPC') + '" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:13px;background:var(--bg2);color:var(--text)">'; };
     ov.innerHTML = '<div style="background:var(--bg2,#fff);color:var(--text);border-radius:12px;max-width:980px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.3)">'
       + '<div style="padding:14px 16px 6px"><div style="font-size:16px;font-weight:800">⚠ ' + list.length + ' part # in this file have a UPC problem</div>'
-      + '<div style="font-size:12px;color:var(--text3);margin-top:3px">“Ordered for” = the FBA listing it is ordered for; not an FBA listing → <b>📦 Order as…</b> another pack size of the same part (the next 🧾 Calculate orders that one). Type the UPCs right here (Enter = next box), then <b>💾 Save all</b> — one save for all of them (our UPC codes, kept in Inventory → History). A box left empty keeps what the part # has now. Fix them with 🔢 Check every UPC first, if you like.</div></div>'
-      + '<div style="overflow:auto;padding:0 16px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr><th style="text-align:left;padding:4px">Part #</th><th style="text-align:left;padding:4px">Problem</th><th style="text-align:left;padding:4px">Ordered for</th><th style="text-align:left;padding:4px;width:170px">📦 Outside box UPC</th><th style="text-align:left;padding:4px;width:170px">🛍 Inside bag UPC</th></tr>'
+      + '<div style="font-size:12px;color:var(--text3);margin-top:3px">“Ordered for” = the FBA listing it is ordered for; not an FBA listing → <b>📦 Order as…</b> another pack size of the same part (the next 🧾 Calculate orders that one). Type the UPCs right here (Enter = next box), then <b>💾 Save</b> on that row (one at a time), or <b>💾 Save all</b> at the end (our UPC codes, kept in Inventory → History). Click an ASIN = copy it (↗ = Amazon page). A box left empty keeps what the part # has now. Fix them with 🔢 Check every UPC first, if you like.</div></div>'
+      + '<div style="overflow:auto;padding:0 16px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr><th style="text-align:left;padding:4px">Part #</th><th style="text-align:left;padding:4px">Problem</th><th style="text-align:left;padding:4px">Ordered for</th><th style="text-align:left;padding:4px;width:170px">📦 Outside box UPC</th><th style="text-align:left;padding:4px;width:170px">🛍 Inside bag UPC</th><th style="padding:4px;width:70px"></th></tr>'
       + list.map(function (r, i) { return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 4px;font-family:var(--mono);font-weight:700">' + escHtml(r.sku) + '</td><td style="padding:5px 4px;color:var(--red,#c52a1a)">' + escHtml(why(r)) + '</td><td class="rvo-upcfix-src" style="padding:5px 4px;font-size:11.5px;max-width:230px">' + rvoUpcSrcHtml(r) + '</td>'
-        + '<td style="padding:5px 4px">' + box(i, 'out', r.outsideUpc) + '</td><td style="padding:5px 4px">' + box(i, 'inn', r.insideUpc) + '</td></tr>'
-        + '<tr class="rvo-upcfix-msg" data-i="' + i + '" style="display:none"><td colspan="5" style="padding:0 4px 5px;font-size:11.5px"></td></tr>'; }).join('') + '</table></div>'
+        + '<td style="padding:5px 4px">' + box(i, 'out', r.outsideUpc) + '</td><td style="padding:5px 4px">' + box(i, 'inn', r.insideUpc) + '</td>'
+        + '<td style="padding:5px 4px"><button type="button" class="btn btn-secondary rvo-upcfix-one" data-i="' + i + '" style="font-size:11.5px;padding:4px 8px;white-space:nowrap">💾 Save</button></td></tr>'
+        + '<tr class="rvo-upcfix-msg" data-i="' + i + '" style="display:none"><td colspan="6" style="padding:0 4px 5px;font-size:11.5px"></td></tr>'; }).join('') + '</table></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--border)">'
       + '<span id="rvo-upcfix-st" style="flex:1;min-width:160px;font-size:12px;color:var(--text3);align-self:center"></span>'
       + '<button class="btn btn-secondary" id="rvo-upcfix-cancel">Cancel</button><button class="btn btn-secondary" id="rvo-upcfix-skip">⬇ Download anyway</button><button class="btn btn-primary" id="rvo-upcfix-save">💾 Save all & download</button></div></div>';
     document.body.appendChild(ov);
     var ins = [].slice.call(ov.querySelectorAll('.rvo-upcfix-in'));
     ins.forEach(function (el, k) { el.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); if (ins[k + 1]) { ins[k + 1].focus(); ins[k + 1].select(); } } }; });
+    ins.forEach(function (el) { el.addEventListener('input', function () { var ob = ov.querySelector('.rvo-upcfix-one[data-i="' + el.getAttribute('data-i') + '"]'); if (ob && ob.textContent !== '💾 Save') { ob.textContent = '💾 Save'; ob.style.color = ''; } }); }); // typed again → save again
     var first = ins.filter(function (el) { return !el.value; })[0] || ins[0]; if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
     var end = function (v) { ov.remove(); done(v); };
     document.getElementById('rvo-upcfix-cancel').onclick = function () { end(false); };
     document.getElementById('rvo-upcfix-skip').onclick = function () { end(true); };
-    document.getElementById('rvo-upcfix-save').onclick = async function () {
-      var btn = this, st = document.getElementById('rvo-upcfix-st'), D = function (v) { return String(v || '').replace(/\D/g, ''); };
+    // 💾 Owner (2026-12-06): "I want I can save each one, so I don't have to wait until everything is in, then save" — 💾 Save on each row
+    // saves just that part # (the same check + save as 💾 Save all); a saved row counts as done, so Save all only saves what is left.
+    var savedN = 0;
+    var saveRows = async function (btn, only) {
+      var st = document.getElementById('rvo-upcfix-st'), D = function (v) { return String(v || '').replace(/\D/g, ''); };
       var rows = [], idx = [];
       list.forEach(function (r, i) {
+        if (only != null && i !== only) return;
         var o = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="out"]') || {}).value), n = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="inn"]') || {}).value);
         if (o === D(r.outsideUpc) && n === D(r.insideUpc)) return; // nothing typed / changed
         rows.push({ part: r.sku, outside: o, inside: n }); idx.push(i);
       });
-      if (!rows.length) { st.textContent = 'Nothing typed yet — type a UPC, or ⬇ Download anyway.'; return; }
+      if (!rows.length && only != null) { st.textContent = list[only].sku + ': nothing typed / changed yet.'; return false; }
+      if (!rows.length && savedN) return true; // everything typed is saved already → download
+      if (!rows.length) { st.textContent = 'Nothing typed yet — type a UPC, or ⬇ Download anyway.'; return false; }
       var msg = function (i, html, ok) { var tr = ov.querySelector('.rvo-upcfix-msg[data-i="' + i + '"]'); if (!tr) return; tr.style.display = html ? '' : 'none'; tr.firstChild.innerHTML = html; tr.firstChild.style.color = ok ? 'var(--green,#0e7f3e)' : 'var(--red,#c52a1a)'; };
       var post = function (b) { return wFetch(W + '/inventory/upc-manager/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(function (x) { return x.json(); }); };
       btn.disabled = true; st.textContent = 'Checking ' + rows.length + '…';
@@ -6052,20 +6074,26 @@ function rvoUpcFixAsk(list) {
         (pv.rows || []).forEach(function (x, k) { var i = idx[k];
           if (x.status === 'error') { bad.push(x.part); msg(i, '✗ ' + escHtml((x.problems || []).join('; '))); }
           else { msg(i, ''); (x.warn || []).forEach(function (w) { warn.push(x.part + ': ' + w); }); if (x.needsConfirm) conf.push(x.part); } });
-        if (bad.length) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ ' + bad.length + ' not right (in red) — fix them, or clear their boxes. Nothing saved yet.</span>'; btn.disabled = false; return; }
-        if (warn.length && !confirm('🔢 Check these first:\n\n' + warn.slice(0, 20).join('\n') + '\n\nOK = save them all anyway')) { btn.disabled = false; st.textContent = ''; return; }
+        if (bad.length) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ ' + bad.length + ' not right (in red) — fix them, or clear their boxes. Nothing saved yet.</span>'; btn.disabled = false; return false; }
+        if (warn.length && !confirm('🔢 Check these first:\n\n' + warn.slice(0, 20).join('\n') + '\n\nOK = save ' + (rows.length === 1 ? 'it' : 'them all') + ' anyway')) { btn.disabled = false; st.textContent = ''; return false; }
         st.textContent = 'Saving ' + rows.length + '…';
         var sv = await post({ rows: rows, confirm: conf }); if (!sv || !sv.ok) throw new Error((sv && sv.error) || 'not saved');
         var saved = (sv.saved || []).map(function (x) { return String(x.part || x).toUpperCase(); });
         rows.forEach(function (x, k) { var i = idx[k];
           if (saved.indexOf(String(x.part).toUpperCase()) < 0) { msg(i, '✗ not saved'); return; }
-          rvoUpcOkPost(x.part, x.outside, x.inside, 'saved from the vendor download'); rvoRowUpcSet(x.part, x.outside, x.inside); msg(i, '✓ saved', true); });
+          rvoUpcOkPost(x.part, x.outside, x.inside, 'saved from the vendor download'); rvoRowUpcSet(x.part, x.outside, x.inside); msg(i, '✓ saved', true);
+          list[i].outsideUpc = x.outside; list[i].insideUpc = x.inside; savedN++; // saved = done (Save all skips it)
+          var ob = ov.querySelector('.rvo-upcfix-one[data-i="' + i + '"]'); if (ob) { ob.textContent = '✓ Saved'; ob.style.color = 'var(--green,#0e7f3e)'; } });
         var miss = rows.length - saved.length;
-        if (miss > 0) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ ' + miss + ' not saved (in red) — ⬇ Download anyway, or Cancel</span>'; btn.disabled = false; return; }
-        showToast('🔢 Saved ' + saved.length + ' part #' + (saved.length === 1 ? '' : 's') + ' (our UPC codes) — downloading');
-        end(true);
-      } catch (e) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ Not saved — ' + escHtml(e.message || 'check WiFi') + '</span>'; btn.disabled = false; }
+        if (miss > 0) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ ' + miss + ' not saved (in red) — ⬇ Download anyway, or Cancel</span>'; btn.disabled = false; return false; }
+        btn.disabled = false;
+        if (only != null) { st.innerHTML = '<span style="color:var(--green,#0e7f3e)">✓ ' + escHtml(rows[0].part) + ' saved (' + savedN + ' saved so far)</span>'; showToast('🔢 Saved ' + rows[0].part + ' (our UPC codes)'); }
+        else showToast('🔢 Saved ' + saved.length + ' part #' + (saved.length === 1 ? '' : 's') + ' (our UPC codes) — downloading');
+        return true;
+      } catch (e) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ Not saved — ' + escHtml(e.message || 'check WiFi') + '</span>'; btn.disabled = false; return false; }
     };
+    document.getElementById('rvo-upcfix-save').onclick = async function () { if (await saveRows(this)) end(true); };
+    [].slice.call(ov.querySelectorAll('.rvo-upcfix-one')).forEach(function (b) { b.onclick = function () { saveRows(b, +b.getAttribute('data-i')); }; });
   });
 }
 async function rvoCsv() {

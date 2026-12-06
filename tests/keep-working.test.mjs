@@ -17256,5 +17256,48 @@ console.log('\n🔎 Scan for Whole Box: "already on PALLET" says how it got ther
       && /why: me\.note \|\| '', off: \{ sscc: ss, pallet: me\.pallet/.test(ih) && /🔎 How it got there: <b>/.test(ih) && /class="inv-pk-off"/.test(ih), { posts, logs, scans });
 }
 
+// Owner (2026-12-06, the UPC problem pop-up on ⬇ Download sheet for vendor): "I want I can save each one, so don't have to wait until put everything
+// in then save; and the ASIN — I want to click on it and copy it easily; every time I click it, it links me to the Amazon page. You can keep that,
+// but I need to be able to copy it".
+console.log('\n💾 Vendor download UPC pop-up: 💾 Save on each row · 📋 click the ASIN = copy (↗ still opens Amazon)');
+{
+  const { readFileSync: rfSE } = await import('node:fs');
+  const rh = rfSE(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('function rvoUpcFixAsk(list) {'), rh.indexOf('async function rvoCsv() {'));
+  // run the pop-up with a tiny DOM: type row 0, 💾 Save it alone → ONE check + ONE save of just that part #; then Save all only saves row 1
+  const els = {}, mk = (id) => els[id] = els[id] || { id, style: {}, textContent: '', innerHTML: '', onclick: null, attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, select() {}, addEventListener() {}, firstChild: { style: {}, innerHTML: '' } };
+  const ins = [0, 1].flatMap(i => ['out', 'inn'].map(k => Object.assign(mk('in' + i + k), { attrs: { 'data-i': String(i), 'data-k': k }, value: '' })));
+  const ones = [0, 1].map(i => Object.assign(mk('one' + i), { attrs: { 'data-i': String(i) }, textContent: '💾 Save' }));
+  const msgs = [0, 1].map(i => mk('msg' + i));
+  const ov = { style: {}, remove() { ov.gone = true; }, set innerHTML(h) { ov.html = h; }, querySelectorAll(q) { return q === '.rvo-upcfix-in' ? ins : q === '.rvo-upcfix-one' ? ones : []; },
+    querySelector(q) { let m = q.match(/rvo-upcfix-in\[data-i="(\d)"\]\[data-k="(\w+)"\]/); if (m) return els['in' + m[1] + m[2]]; m = q.match(/rvo-upcfix-one\[data-i="(\d)"\]/); if (m) return els['one' + m[1]]; m = q.match(/rvo-upcfix-msg\[data-i="(\d)"\]/); if (m) return els['msg' + m[1]]; return null; } };
+  const doc = { getElementById: (id) => id === 'rvo-upcfix' ? null : mk(id), createElement: () => ov, body: { appendChild() {} } };
+  const posts = [], okPosts = [];
+  const wFetch = (u, o) => { const b = JSON.parse(o.body); posts.push(b); return Promise.resolve({ json: () => b.dryRun ? { ok: true, rows: b.rows.map(r => ({ part: r.part, status: 'ok' })) } : { ok: true, saved: b.rows.map(r => ({ part: r.part })) } }); };
+  const list = [{ sku: '33-5-3=10X', outsideUpc: '', insideUpc: '' }, { sku: '33-5-3=5X', outsideUpc: '', insideUpc: '' }];
+  let result = null;
+  const ask = new Function('document', 'escHtml', 'rvoUpcSrcHtml', 'wFetch', 'W', 'showToast', 'rvoUpcOkPost', 'rvoRowUpcSet', 'confirm', 'setTimeout', src + '; return rvoUpcFixAsk;')(
+    doc, v => String(v), () => '', wFetch, 'https://w', () => {}, (p, o, n) => okPosts.push(p + ':' + o + ':' + n), () => {}, () => true, () => 0);
+  ask(list).then(v => { result = v; });
+  els.in0out.value = '810139932161'; els.in0inn.value = '810139932192';
+  await ones[0].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  const afterOne = posts.map(b => (b.dryRun ? 'check:' : 'save:') + b.rows.map(r => r.part).join('+')).join(','), oneTxt = ones[0].textContent, stillOpen = !ov.gone;
+  els.in1out.value = '810139932178';
+  await els['rvo-upcfix-save'].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  const all = posts.map(b => (b.dryRun ? 'check:' : 'save:') + b.rows.map(r => r.part).join('+')).join(',');
+  check('💾 Save on one row: ONE check + ONE save of just that part # (the same /inventory/upc-manager/save, kept in History) → "✓ Saved", the pop-up stays open; 💾 Save all then saves only what is left (row 1) and downloads — nothing saved twice',
+    afterOne === 'check:33-5-3=10X,save:33-5-3=10X' && oneTxt === '✓ Saved' && stillOpen
+      && all === 'check:33-5-3=10X,save:33-5-3=10X,check:33-5-3=5X,save:33-5-3=5X' && result === true && okPosts.join() === '33-5-3=10X:810139932161:810139932192,33-5-3=5X:810139932178:'
+      && /class="btn btn-secondary rvo-upcfix-one" data-i="' \+ i \+ '"[^>]*>💾 Save<\/button>/.test(src), { afterOne, oneTxt, all, result, okPosts });
+  const sh = rh.slice(rh.indexOf('function rvoUpcSrcHtml(r) {'), rh.indexOf('function rvoUpcFixAsk(list) {'));
+  const a = new Function('escHtml', sh + '; return rvoUpcSrcHtml;')(v => String(v))({ sku: '33-5-3=10X', src: { kind: 'fba', name: 'tee', asin: 'B0F39GBHWF' } });
+  const ah = rh.slice(rh.indexOf('function rvoAsinHtml(asin) {'), rh.indexOf('function rvoUpcSrcHtml(r) {'));
+  const b = new Function('escHtml', ah + '; return rvoAsinHtml;')(v => String(v))('B0D49VSL9N');
+  check('📋 ASIN: click it = copied (rvoCopyAsin), the small ↗ next to it still opens the Amazon page — in the UPC pop-up, the FBA ASIN column and the part # card',
+    /class="rvo-asin-cp" data-a="B0F39GBHWF" onclick="rvoCopyAsin\(this\)"/.test(a) && /<a href="https:\/\/www\.amazon\.com\/dp\/B0F39GBHWF"[^>]*>↗<\/a>/.test(a)
+      && /class="rvo-asin-cp" data-a="B0D49VSL9N" onclick="event\.stopPropagation\(\); rvoCopyAsin\(this\)"/.test(b) && /amazon\.com\/dp\/B0D49VSL9N/.test(b)
+      && /return r\.asin \? rvoAsinHtml\(r\.asin\) : '—';/.test(rh) && /return f\.asin \? rvoAsinHtml\(f\.asin\) \+ /.test(rh) && /navigator\.clipboard\.writeText\(a\)/.test(rh), { a, b });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
