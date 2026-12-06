@@ -5747,6 +5747,9 @@ function rvoPartFind() {
           if (c(n.outside_upc) && c(n.outside_upc) !== c(o.outside_upc)) miss.push('📦 box');
           if (c(n.inside_upc) && c(n.inside_upc) !== c(o.inside_upc)) miss.push('🛍 bag');
           return miss.length ? '<div style="margin-bottom:8px;color:var(--orange)">' + miss.join(' + ') + ' code below is from another list — NOT in our UPC codes yet. 💾 Save puts it in.</div>' : ''; })()
+      // 📝 Owner (2026-12-06): "some descriptions on the vendor download sheet are not right … in this page change the descriptions?"
+      + '<div style="color:var(--text)">📝 Description (used on the vendor CSV)</div>'
+      + '<input type="text" id="rvo-p-desc" value="' + e(n.description || '') + '" placeholder="e.g. 1/2&quot; push fit ball valve" style="width:100%;box-sizing:border-box;font-size:13px;padding:6px 8px;border-radius:6px;border:1px solid var(--border);margin:2px 0 8px">'
       + '<div style="color:var(--text)">📦 Outside box UPC (used on the vendor CSV)</div>' + inp('rvo-p-out', n.outside_upc, 'e.g. 840428932787')
       + '<div style="color:var(--text)">🛍 Inside bag UPC</div>' + inp('rvo-p-in', n.inside_upc, 'e.g. 840428932756')
       + '<div style="color:var(--text)">🏭 Vendor — this part # shows up only under this vendor</div>'
@@ -5766,6 +5769,8 @@ function rvoPartSave() {
   if (out !== clean(n.outside_upc)) fields.outside_upc = out;
   if (inn !== clean(n.inside_upc)) fields.inside_upc = inn;
   if (ven !== (n.vendor || '')) fields.vendor = ven;
+  var dEl = document.getElementById('rvo-p-desc'), desc = dEl ? String(dEl.value || '').trim() : null;
+  if (desc != null && desc !== String(n.description || '').trim()) { if (!desc) { alert('📝 The description can\'t be empty — type the right one'); return; } fields.description = desc; }
   var items = Object.keys(fields).length ? [{ part: RVP.part, fields: fields, was: n }] : [];
   var allBox = document.getElementById('rvo-p-all');
   if (ven && allBox && allBox.checked) RVP.siblings.forEach(function (sp) { items.push({ part: sp, fields: { vendor: ven } }); });
@@ -5787,6 +5792,7 @@ function rvoPartSave() {
       [out, inn].filter(Boolean).forEach(function (u) { wFetch(W + '/inventory/upc-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ upc: u, part: RVP.part }) }).catch(function () {}); });
       // 🔢 Owner (2026-10-17, 26-4-3=100): our UPC codes (what scans and the vendor file use first) get the new codes too —
       // a ✏️ fix alone could never change them.
+      if (fields.description) (RVO.rows || []).forEach(function (r) { if (String(r.sku || '').toUpperCase() === String(part).toUpperCase()) r.description = fields.description; }); // 📝 straight onto its row → the vendor file
       showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + ' — press Calculate to see it');
       if (oursNew || fields.outside_upc != null || fields.inside_upc != null) rvoUpcWriteOurs(part, out, inn).then(function (m) { if (m) showToast(m); done(m); });
       else done();
