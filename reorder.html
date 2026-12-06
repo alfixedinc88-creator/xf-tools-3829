@@ -4116,6 +4116,61 @@ function rvoCostHtml(rows) {
     + (t.unpriced.length ? '<br><b style="color:var(--red)">⚠ ' + t.unpriced.length + ' part # with NO price — not in this total:</b> ' + t.unpriced.slice(0, 20).map(function (s) { return '<span style="font-family:var(--mono)">' + escHtml(s) + '</span>'; }).join(', ') + (t.unpriced.length > 20 ? ' …' : '') : ' · <span style="color:var(--green)">✓ every part # priced</span>')
     + '</div>';
 }
+// 📊 Owner (2026-12-06): "order for 3 months, lead time 3 months — why is it so little? only ~$50k, normally we order up to $300k".
+// The order is: sales for (lead + order for) months − what we have (shelves, Amazon FBA, 🚢 on the water, 🏭 still owed by the vendor).
+// This shows each of those in $ (the same price per piece as 💲), for the vendor picked, so a big "have" is easy to find — e.g. a
+// container that came in by hand (not 📦 Received) still counted on the water, or an old order the vendor will never ship still owed.
+function rvoWhy$(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
+function rvoWhyCalc() {
+  var v = document.getElementById('rvo-vendor').value, st = {};
+  (RVO.incTitles || []).forEach(function (t) { st[t.title] = t; });
+  var T = { need: 0, shelf: 0, fba: 0, water: 0, owed: 0, other: 0, short: 0, extra: 0, cut: 0, noPrice: 0, titles: {} };
+  (RVO.rows || []).forEach(function (r) {
+    if (r.discontinued || (v === '__none' ? r.vendor : (v && r.vendor !== v))) return;
+    var fl = ((r.calc || {}).famListings || []).filter(function (x) { return x.sku === r.sku; })[0], need = fl ? Math.max(0, fl.target || 0) : 0;
+    var pr = r.price > 0 ? r.price : 0, ps = r.packSize || 1;
+    if (!pr) { if (need > 0) T.noPrice++; return; }
+    var sc = r.salesCheck || {}; if (sc.high && sc.factor > 0 && sc.factor < 1) T.cut += need * (1 / sc.factor - 1) * pr;
+    var shelf = Math.max(0, r.stockPcs || 0) + Math.max(0, r.otherPackPcs || 0), fba = Math.max(0, r.fbaPcs || 0), oth = Math.max(0, r.otherIncPcs || 0), inc = 0;
+    Object.keys(r.incoming || {}).forEach(function (k) { var pc = Math.max(0, r.incoming[k] || 0) * ps; if (!pc) return; inc += pc;
+      var t = st[k] || {}, x = T.titles[k] = T.titles[k] || { title: k, stage: t.stage || '', vendor: t.vendor || '', date: t.orderDate || String(t.at || '').slice(0, 10), money: 0 };
+      x.money += pc * pr; if (t.stage === 'production') T.owed += pc * pr; else T.water += pc * pr; });
+    var have = shelf + fba + inc + oth;
+    T.need += need * pr; T.shelf += shelf * pr; T.fba += fba * pr; T.other += oth * pr;
+    if (need > have) T.short += (need - have) * pr; else T.extra += (have - need) * pr;
+  });
+  return T;
+}
+function rvoWhyHtml(inOrder) {
+  if (!RVO.loaded || !(RVO.rows || []).length) return '';
+  var T = rvoWhyCalc(), m = RVO.meta || {}, $ = rvoWhy$, now = Date.now(), order = rvoCost(inOrder).money;
+  var age = function (d) { var t = Date.parse(String(d || '').slice(0, 10)); return t ? Math.floor((now - t) / 86400000) : null; };
+  var ts = Object.keys(T.titles).map(function (k) { return T.titles[k]; }).sort(function (a, b) { return b.money - a.money; });
+  var old = ts.filter(function (t) { var a = age(t.date); return a != null && (t.stage === 'production' ? a > 180 : a > 75); });
+  var row = function (lbl, n, c) { return '<tr><td style="padding:1px 10px 1px 0">' + lbl + '</td><td style="text-align:right;font-family:var(--mono);font-weight:700' + (c ? ';color:' + c : '') + '">' + n + '</td></tr>'; };
+  return '<details class="rvo-why" style="margin-top:6px;padding:7px 10px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;font-size:13px"' + (old.length ? ' open' : '') + '>'
+    + '<summary style="cursor:pointer;font-weight:700">📊 Why this much? Needed ' + $(T.need) + ' − already covered ' + $(T.need - T.short) + ' = short ' + $(T.short) + ' → this order ' + $(order)
+    + (old.length ? ' <span style="color:var(--red)">· ⚠ ' + old.length + ' old shipment(s) / order(s) still counted — check them</span>' : '') + '</summary>'
+    + '<div style="margin-top:6px;color:var(--text3);font-size:12px">' + escHtml(document.getElementById('rvo-vendor').value === '__none' ? 'no vendor' : document.getElementById('rvo-vendor').value || 'all vendors')
+    + ' · every part # with a price, at the same price per piece as 💲</div>'
+    + '<table style="border-collapse:collapse;margin-top:4px">'
+    + row('Sales for ' + (m.lead + m.cover) + ' months (' + m.lead + ' lead + ' + m.cover + ' order for, from the last ' + m.days + ' days of sales)', $(T.need))
+    + row('− on our shelves (SKU Mgr, every pack size)', $(T.shelf), '#1A56DB')
+    + row('− at Amazon (FBA)', $(T.fba), '#1A56DB')
+    + row('− 🚢 on the water (shipped containers, not 📦 Received yet)', $(T.water), '#1A56DB')
+    + row('− 🏭 still owed by the vendor (ordered, not shipped yet)', $(T.owed), '#1A56DB')
+    + (T.other ? row('− other pack sizes on the way', $(T.other), '#1A56DB') : '')
+    + row('= still short (what this order is for)', $(T.short), '#047857')
+    + row('→ this order (rounded up to whole cases)', $(order), '#047857')
+    + '</table>'
+    + (T.extra > 1 ? '<div style="margin-top:4px">ℹ Part #s that already have more than ' + (m.lead + m.cover) + ' months: ' + $(T.extra) + ' more than needed (not ordered; it does not lower other part #s).</div>' : '')
+    + (T.cut > 1 ? '<div style="margin-top:4px">📈 ' + $(T.cut) + ' not ordered because the last ' + m.days + ' days sold more than normal (another seller out of stock?) — see 📈 on those rows.</div>' : '')
+    + (T.noPrice ? '<div style="margin-top:4px;color:var(--red)">⚠ ' + T.noPrice + ' part # need stock but have NO price — not in these $.</div>' : '')
+    + (ts.length ? '<div style="margin-top:6px"><b>What is counted as on the way</b> (biggest first):<br>' + ts.slice(0, 15).map(function (t) { var a = age(t.date), bad = old.indexOf(t) >= 0;
+        return (t.stage === 'production' ? '🏭 ' : '🚢 ') + '<b>' + escHtml(t.title) + '</b> ' + escHtml(t.vendor) + ' ' + $(t.money) + (t.date ? ' <span style="color:var(--text3)">(' + escHtml(t.date) + (a != null ? ', ' + a + ' days ago' : '') + ')</span>' : '')
+          + (bad ? ' <b style="color:var(--red)">⚠ ' + (t.stage === 'production' ? 'ordered more than 6 months ago and still owed — ask the vendor, or ✗ Clear what will not come' : 'on the water more than 75 days — if it already came in (stocked by hand, not 📦 Received) it is counted TWICE and this order is too small: press 📦 Received, or 🗑 Remove if it is already in SKU Mgr') + '</b>' : ''); }).join('<br>') + '</div>' : '')
+    + '</details>';
+}
 function rvoQty(r) { return r.discontinued ? 0 : RVO.edits[r.sku] != null ? RVO.edits[r.sku] : r.orderUnits; } // 🚫 discontinued: never in the vendor file
 function rvoVisible() {
   var v = document.getElementById('rvo-vendor').value, q = (document.getElementById('rvo-q').value || '').trim().toUpperCase();
@@ -4235,6 +4290,7 @@ function rvoRender() {
     + (m.dataFrom ? ' (sales data starts ' + escHtml(m.dataFrom) + ')' : '') + ' · covering ' + m.lead + ' mo lead time + ' + m.cover + ' mo'
     + (incTot ? ' · <b style="color:#1A56DB">' + fmt0(incTot) + '</b> units on the way already subtracted' : '')
     + rvoCostHtml(inOrder)
+    + rvoWhyHtml(inOrder)
     // 📅 Owner (2026-10-13): "are the sales numbers right?" — the days of sales really used, and how up to date each channel is.
     + (function () { var w = m.salesWindow; if (!w) return '';
       var late = Object.keys(w.chanThrough || {}).filter(function (c) { var z = w.chanThrough[c]; return !z || (Date.now() - Date.parse(String(z).slice(0, 10))) / 86400000 > 10; });
