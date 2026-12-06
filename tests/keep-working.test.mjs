@@ -17454,5 +17454,35 @@ console.log('\n🔎 Reorder → Part look-up: sales 30 / 90 days, stock (shelves
   sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '941-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '941-%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '941-%'; DELETE FROM master_list WHERE base_sku = '941-1-1'; DELETE FROM reorder_incoming WHERE part LIKE '941-%'; DELETE FROM reorder_title WHERE title IN ('LK-PO 11/1','LK-CT 11/20')");
 }
 
+// Owner (2026-12-06): "under Reorder I want to see all, I don't have to scroll over to see the rest". 🖥 Fit to screen (on by default):
+// the 🚢 / 🏭 on-the-way title columns go inside the On the way column, the 2 UPC columns into one, narrower columns, the table fills
+// the screen. Every number and button is still there; untick → the wide table exactly as before.
+console.log('\n🖥 Reorder: Fit to screen — the whole table without scrolling sideways');
+{
+  const { readFileSync: rfF } = await import('node:fs');
+  const ro = rfF(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const a = ro.indexOf('function rvoFitOn()'), z = ro.indexOf('function rvoSortBy(k) {');
+  const ls = {};
+  const F = new Function('localStorage', 'escHtml', 'fmt0', 'rvoRender', ro.slice(a, z) + '; return { rvoFitOn, rvoFitSet, rvoFitCols, RVO_FITW };')(
+    { getItem: k => ls[k] ?? null, setItem: (k, v) => { ls[k] = v; } }, x => String(x), n => String(n), () => {});
+  const titles = [{ title: '9-14-26 ORDERS', stage: 'shipped' }, { title: '12-1-26 JQ', stage: 'production' }];
+  const c = (k, label) => ({ k, label, w: 100, cell: r => k + ':' + (r[k] ?? '') });
+  const wide = [c('chk', ''), c('edit', ''), c('sku', 'Part #'), c('asin', 'FBA ASIN'), c('desc', 'Description'), c('vendor', 'Vendor'), c('oupc', 'Outside box UPC'), c('iupc', 'Inside bag UPC'),
+    c('sold', 'Sold (pcs)'), c('mo', 'Per month (pcs)'), c('stock', 'In stock'), c('fba', 'FBA (pcs)'), c('inc0', '🚢 9-14-26 ORDERS'), c('inc1', '🚢 12-1-26 JQ'), c('incTot', 'On the way'),
+    c('need', 'Need'), c('case', 'Case qty'), c('order', 'Order'), c('note', 'Note')];
+  const fit = F.rvoFitCols(wide, titles), r = { sku: '27-6-6=10XX', oupc: '840428910365', iupc: '840428909918', incTot: 50, incoming: { '9-14-26 ORDERS': 10, '12-1-26 JQ': 40 } };
+  const on = fit.find(x => x.k === 'incTot').cell(r), upc = fit.find(x => x.k === 'upc').cell(r);
+  const sumW = fit.reduce((s, x) => s + (F.RVO_FITW[x.k] || 0), 0);
+  check('Fit to screen: 19 columns → 16 (the 2 🚢/🏭 title columns go into On the way, the 2 UPCs share one); On the way shows its total + "🚢 9-14-26 ORDERS: 10" + "🏭 12-1-26 JQ: 40"; UPC shows box over bag; every other column kept in order; the narrow widths add up to under 1,800 px',
+    fit.length === 16 && fit.map(x => x.k).join() === 'chk,edit,sku,asin,desc,vendor,upc,sold,mo,stock,fba,incTot,need,case,order,note'
+      && /^incTot:50/.test(on) && /🚢 9-14-26 ORDERS: <b>10<\/b>/.test(on) && /🏭 12-1-26 JQ: <b>40<\/b>/.test(on)
+      && /title="Outside box UPC">oupc:840428910365<\/div><div title="Inside bag UPC">iupc:840428909918/.test(upc) && sumW < 1800 && fit.find(x => x.k === 'mo').label === 'Per mo' && fit.find(x => x.k === 'mo').tip === 'Per month (pcs)', { keys: fit.map(x => x.k), on, sumW });
+  const def = F.rvoFitOn(); F.rvoFitSet(false); const off = F.rvoFitOn();
+  check('…on by default; unticked → remembered, and the table is the wide one exactly as before (same columns, its own saved widths); a 🖥 check box + 🧩 check mark',
+    def === true && off === false && ls.rvo_fit === '0' && /return rvoFitOn\(\) \? rvoFitCols\(cols, titles\) : cols;/.test(ro) && /fit \? 'rvo_widths_fit' : 'rvo_widths'/.test(ro)
+      && /<input type="checkbox" id="rvo-fit" onchange="rvoFitSet\(this\.checked\)"> 🖥 Fit to screen<\/label>/.test(ro)
+      && /key: 'fitscreen'[^\n]*sel: '#ro-panel-reorder label:has\(#rvo-fit\)'/.test(rfF(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

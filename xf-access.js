@@ -378,6 +378,7 @@ document.addEventListener('input', function (e) {
     { key: 'reorder', file: 'reorder.html', name: '📦 Reorder Planner', needs: 'Mgmt', card: card('reorder.html'), tabs: [
       { key: 'reorder', label: '🧾 Reorder', sel: '#ro-tab-reorder', parts: [
         { key: 'editinline', label: '✏️ Edit in table', sel: '#ro-panel-reorder label:has(#rvo-inline)' },
+        { key: 'fitscreen', label: '🖥 Fit to screen (whole table, no scrolling sideways)', sel: '#ro-panel-reorder label:has(#rvo-fit)' },
         { key: 'cost', label: '💲 This order costs $ (total, per vendor)', sel: '.rvo-cost' },
         { key: 'whytotal', label: '📊 Why this much? (needed − what we have, in $)', sel: '.rvo-why' },
         { key: 'notours', label: '🔗 All listings NOT under our SKU', sel: '#ro-panel-reorder button[onclick*="roTab(\'listings\')"]' },
