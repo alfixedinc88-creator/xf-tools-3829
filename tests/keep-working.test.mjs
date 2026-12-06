@@ -17186,7 +17186,7 @@ console.log('\n🛑 One Amazon label = one box: the same label never goes on a 2
 
 // Owner (2026-12-05, photo of 📦 Scan for Whole Box): "after it gives us the location, we can click None found and it gives us another location, like
 // the Stock Out before; and make one more tab showing how many pallets our shipment has and what is on it — I thought we had that before".
-console.log('\n✗ Scan for Whole Box: None found here → another spot · 🟫 Pallets tab');
+console.log('\n✗ Scan for Whole Box: None found here → another spot (🟫 Pallets tab removed 2026-12-06)');
 {
   const { readFileSync: rfWN } = await import('node:fs');
   const ih = rfWN(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rfWN(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
@@ -17211,10 +17211,9 @@ console.log('\n✗ Scan for Whole Box: None found here → another spot · 🟫 
     got === true && alt && alt.awdKind === 'full' && alt.forPart === '24-5-2=50' && list[0].noneFound
       && pull[0].noneFound && scans.join() === '301952611628599999' && logs.join() === 'none found' && /finding another spot/.test(shown[0])
       && /class="inv-pk-nf" onclick="invPkNoneFound\(\\'' \+ m \+ '\\'\)"[^>]*>✗ None found here — show me another spot/.test(ih), { got, alt, scans, logs });
-  check('…🟫 Pallets tab on the Big Company screen: Box check\'s 🟫 Pallets panel (how many pallets, what is on each) open on its own tab; 🧩 check marks',
-    /id="bco-sub-pallets" onclick="invBcoSub\('pallets'\)">🟫 Pallets/.test(ih) && /SUBS\.push\('pallets'\);/.test(ih) && /body\.inv-bco\[data-bco="pallets"\] #inv-boxcheck-card > :not\(\.inv-bc-more\),/.test(ih)
-      && /if \(k === 'pallets'\) \{ var pm = document\.querySelector\('#inv-boxcheck-card \.inv-bc-more'\); if \(pm\) pm\.open = true;/.test(ih)
-      && /key: 'palletstab'[^\n]*sel: '#bco-sub-pallets'/.test(xa) && /key: 'wbnonefound'[^\n]*sel: '\.inv-pk-nf'/.test(xa), null);
+  check('…🟫 Pallets tab taken off again (owner 2026-12-06: "Box check - pallet already has the pallet info"): no 🟫 Pallets tab / check mark; Box check\'s 🟫 Pallets panel (#inv-bc-pallets) still there; ✗ None found check mark kept',
+    !/bco-sub-pallets/.test(ih) && !/SUBS\.push\('pallets'\)/.test(ih) && !/data-bco="pallets"/.test(ih) && /id="inv-bc-pallets"/.test(ih)
+      && !/key: 'palletstab'/.test(xa) && /key: 'boxpallets'[^\n]*#inv-bc-pallets/.test(xa) && /key: 'wbnonefound'[^\n]*sel: '\.inv-pk-nf'/.test(xa), null);
 }
 
 // Owner (2026-12-05): "one of our scanners says no internet, but we do have internet there". One failed request (or one the page cancelled)

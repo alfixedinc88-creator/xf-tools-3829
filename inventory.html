@@ -622,7 +622,6 @@ window.invCredLogin = async function() {
   <button class="itab" id="bco-sub-pickrl" onclick="invBcoSub('pickrl')">🏷 Pick for Relabeling</button>
   <button class="itab" id="bco-sub-relabel" onclick="invBcoSub('relabel')">♻ Pack for Relabeling</button>
   <button class="itab" id="bco-sub-recount" onclick="invBcoSub('recount')">🔢 Scan for Recount</button>
-  <button class="itab" id="bco-sub-pallets" onclick="invBcoSub('pallets')">🟫 Pallets</button>
 </div>
 <style>
 /* 🏢 Big Company screen: one part per tab (the cards keep their own show / hide; this only hides the other tabs' cards) */
@@ -632,8 +631,6 @@ body.inv-bco[data-bco="awd"] #inv-panel-scan > :not(#inv-awdship-card):not([id$=
 body.inv-bco[data-bco="label"] #inv-panel-scan > :not(#inv-amlscan-card):not([id$="-modal"]),
 body.inv-bco[data-bco="item"] #inv-panel-scan > :not(#inv-bcitem-card):not([id$="-modal"]),
 body.inv-bco[data-bco="box"] #inv-panel-scan > :not(#inv-boxcheck-card):not([id$="-modal"]),
-body.inv-bco[data-bco="pallets"] #inv-panel-scan > :not(#inv-boxcheck-card):not([id$="-modal"]),
-body.inv-bco[data-bco="pallets"] #inv-boxcheck-card > :not(.inv-bc-more),
 body.inv-bco[data-bco="relabel"] #inv-panel-scan > :not(#inv-relabel-card):not([id$="-modal"]),
 body.inv-bco[data-bco="recount"] #inv-panel-scan > :not(#inv-recount-card):not([id$="-modal"]),
 body.inv-bco[data-bco="whole"] #inv-panel-scan > :not(#inv-wholebox-card):not([id$="-modal"]),
@@ -19285,7 +19282,6 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
 // Inventory tab 🏢 Stock Out Big Company): the Inventory tab bar is hidden, the title says Big Company, and each part is a tab.
 (function() {
   var KEY = 'inv_bco_sub', SUBS = ['pick', 'awd', 'label', 'item', 'box', 'whole', 'pickrl', 'relabel', 'recount'];
-  SUBS.push('pallets'); // 🟫 the shipment's pallets on their own tab (owner 2026-12-05)
   var on = function() { return document.body.classList.contains('inv-bco'); };
   window.invBcoSub = function(k) {
     if (SUBS.indexOf(k) < 0) k = 'pick';
@@ -19294,8 +19290,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     try { sessionStorage.setItem(KEY, k); } catch (e) {}
     if (k === 'awd') { var c = document.getElementById('inv-awdship-card'); if (c && !c.open) c.open = true; } // opens → loads (its own ontoggle)
     if (k === 'recount' && typeof window.invRcnLoad === 'function') window.invRcnLoad(); // 🔢 the recount list + who did which label
-    // 🟫 Owner (2026-12-05): "one more tab showing how many pallets our shipment has and what is on each" — Box check's 🟫 Pallets panel, open, on its own tab
-    if (k === 'pallets') { var pm = document.querySelector('#inv-boxcheck-card .inv-bc-more'); if (pm) pm.open = true; if (typeof window.invBcPallets === 'function') window.invBcPallets(); }
+    // 🟫 Pallets tab removed (owner 2026-12-06): "Box check - pallet already has the pallet info, we don't need the Pallets tab"
     if ((k === 'whole' || k === 'pickrl') && typeof window.invPkLoad === 'function') window.invPkLoad(k === 'whole' ? 'whole' : 'pickrl'); // 📦 / 🏷 my spots
     var f = { label: 'inv-amlscan-inp', item: 'inv-bcitem-inp', box: 'inv-bc-inp', pick: 'inv-search-inp', relabel: 'inv-rl-inp', recount: 'inv-rcn-inp', whole: 'inv-wb-inp', pickrl: 'inv-pr-inp' }[k];
     setTimeout(function() { var x = f && document.getElementById(f); if (x && x.offsetParent) try { x.focus(); } catch (e) {} }, 60);
@@ -19344,6 +19339,6 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
   }
 })();
 </script>
-<script src="xf-access.js?v=20261205b"></script>
+<script src="xf-access.js?v=20261206p"></script>
 </body>
 </html>
