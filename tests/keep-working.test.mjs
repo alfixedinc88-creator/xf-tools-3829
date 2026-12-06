@@ -17484,5 +17484,24 @@ console.log('\n🖥 Reorder: Fit to screen — the whole table without scrolling
       && /key: 'fitscreen'[^\n]*sel: '#ro-panel-reorder label:has\(#rvo-fit\)'/.test(rfF(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), null);
 }
 
+// 📝 Owner (2026-12-06): "for the download sheet for vendor some of the descriptions are not right … in this page [🏷 Barcode / vendor for a part #]
+// change the descriptions?"
+{
+  console.log('\n📝 Reorder → 🏷 Barcode / vendor for a part #: change the description used on the vendor file');
+  await post('/reorder/vendor-catalog/import', { vendor: 'JQ', last: true, rows: [{ part: '88-2-2=1', description: 'BALL VALVE WRONG NAME' }] });
+  const a = await get('/reorder/fix/part-info?part=88-2-2=1');
+  const sv = await post('/reorder/fix/batch', { items: [{ part: '88-2-2=1', fields: { description: '1/2" push fit ball valve' }, was: a.now }] });
+  const b2 = await get('/reorder/fix/part-info?part=88-2-2=1');
+  const st = await get('/reorder/fix/orders-status').catch(() => ({}));
+  check('the popup shows the description the vendor file uses (the vendor sheet\'s "BALL VALVE WRONG NAME"); 💾 Save with a new one → saved as our fix (kept when the vendor sheet is imported again), shown next time',
+    a.ok && a.now.description === 'BALL VALVE WRONG NAME' && sv.ok && b2.now.description === '1/2" push fit ball valve', { a: a.now, b: b2.now, sv });
+  await post('/reorder/vendor-catalog/import', { vendor: 'JQ', last: true, rows: [{ part: '88-2-2=1', description: 'BALL VALVE WRONG NAME' }] });
+  const b3 = await get('/reorder/fix/part-info?part=88-2-2=1');
+  check('…the vendor sheet imported again → our description stays', b3.now.description === '1/2" push fit ball valve', b3.now);
+  const rh = (await import('node:fs')).readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  check('page: a "📝 Description (used on the vendor CSV)" box in the popup; an empty one is refused; saved straight onto its row (the next vendor file has it)',
+    /📝 Description \(used on the vendor CSV\)/.test(rh) && /id="rvo-p-desc"/.test(rh) && /fields\.description = desc;/.test(rh) && /r\.description = fields\.description;/.test(rh), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

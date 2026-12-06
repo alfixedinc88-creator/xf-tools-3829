@@ -3717,7 +3717,10 @@ async function reorderPartInfo(env, raw) {
   return { ok: true, part: P, base, itemName: nm.length ? String(nm[0][0]).trim() : '', itemNameSrc: nm.length ? nm[0][1] : '', known: !!(fix || catalog.length || upc || edit || builtIn || sm.length),
     now: { outside_upc: pick(ours && ours.outside_upc, fix && fix.outside_upc, ...catalog.map(c => c.outside_upc), builtIn && builtIn.outside_upc),
       inside_upc: pick(ours && ours.inside_upc, fix && fix.inside_upc, ...catalog.map(c => c.inside_upc), builtIn && builtIn.inside_upc),
-      vendor: pick(fix && reorderVendorName(fix.vendor), ...sm.map(r => reorderVendorName(r.vendor))) },
+      vendor: pick(fix && reorderVendorName(fix.vendor), ...sm.map(r => reorderVendorName(r.vendor))),
+      // 📝 Owner (2026-12-06): "some descriptions on the vendor download sheet are not right — change them on this page": the vendor file's
+      // description = a saved ✏️ fix first, then the vendor's sheet
+      description: pick(fix && fix.description, ...catalog.map(c => c.description)) },
     retired: (await upcRetiredMap(env)).get(P) || null,
     caseOf: ((await all('SELECT target FROM reorder_case_of WHERE part = ?', [P]))[0] || {}).target || '',
     // 🚫 Owner (2026-10-21): discontinued can be set from 🏷 Barcode / vendor (search the part #) too.
