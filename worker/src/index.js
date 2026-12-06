@@ -4520,6 +4520,17 @@ async function reorderVendorOrder(env, url) {
     for (const k in incoming) if (!tset.has(k) && U(reorderGetBaseSku(k)) === b) famOtherInc += incUnitsOf(k) * pack(k);
     const famTarget = famRows.reduce((a, x) => a + x.target, 0), famHave = famRows.reduce((a, x) => a + x.have, 0) + famOtherShelf + famOtherInc;
     const famNeed = Math.max(0, famTarget - famHave), famShort = famRows.reduce((a, x) => a + x.short, 0);
+    // 🔎 Owner (2026-12-06): "a tab to search a SKU or parent SKU: sales 30 / 90 days, pieces left in stock, on the sea, still making, and how
+    // many you recommend". The SAME pieces as famHave, per pack size: shelf (SKU Mgr) + at Amazon (FBA) + on the way, split by the title's
+    // stage (🚢 shipped = on the sea, else 🏭 still making). Sum of every pack = famHave exactly (each piece once).
+    const famPk = {}, fpk = s => famPk[s] = famPk[s] || { sku: s, pack: pack(s), shelfPcs: 0, fbaPcs: 0, seaPcs: 0, makingPcs: 0 };
+    targets.forEach(x => { const xs = bySku[x.sku]; if (xs && xs.units) fpk(x.sku).shelfPcs += xs.units * pack(x.sku); if (countFba && x.fbaAvailPieces) fpk(x.sku).fbaPcs += x.fbaAvailPieces; });
+    [...bo.skus].forEach(s => { if (!tset.has(s) && bySku[s] && bySku[s].units > 0) fpk(s).shelfPcs += bySku[s].units * pack(s); });
+    for (const k in incoming) if (tset.has(k) || U(reorderGetBaseSku(k)) === b) { const tot = incUnitsOf(k) * pack(k); if (!(tot > 0)) continue;
+      const sea = Math.min(tot, Object.entries(incoming[k]).reduce((a, [ti, q]) => a + (stageOf[ti] === 'shipped' && q > 0 ? q * pack(k) : 0), 0));
+      fpk(k).seaPcs += sea; fpk(k).makingPcs += tot - sea; }
+    const famPacks = Object.values(famPk).map(o => ({ sku: o.sku, pack: o.pack, shelfPcs: Math.round(o.shelfPcs), fbaPcs: Math.round(o.fbaPcs), seaPcs: Math.round(o.seaPcs), makingPcs: Math.round(o.makingPcs) }))
+      .sort((x, y) => x.sku.localeCompare(y.sku, undefined, { numeric: true }));
     const famSoldPcs = Math.round(dSum), negSkus = [...bo.skus].filter(s => bySku[s] && bySku[s].negCases < 0).map(s => s + ' ' + Math.round(bySku[s].negCases * 100) / 100 + ' cs');
     for (const t of targets) {
       const share = targets.length === 1 ? 1 : dSum > 0 ? (t.demand || 0) / dSum : 1 / targets.length;
@@ -4650,7 +4661,7 @@ async function reorderVendorOrder(env, url) {
         // 🔍 How the number was made (whole family), shown with the row's 🔍 button.
         calc: { months: Math.round(months * 10) / 10, horizon: H, famSoldPcs, famTarget: Math.round(famTarget), famHave: Math.round(famHave),
           famListings: famRows.map(x => ({ sku: x.sku, target: Math.round(x.target), have: Math.round(x.have), short: Math.round(x.short) })),
-          famOtherShelf: Math.round(famOtherShelf), famOtherList, famOtherInc: Math.round(famOtherInc), famNeed: Math.round(famNeed),
+          famOtherShelf: Math.round(famOtherShelf), famOtherList, famOtherInc: Math.round(famOtherInc), famNeed: Math.round(famNeed), famPacks,
           rowNeedPcs: Math.round(needPcs), negative: negSkus, badPack: badPack[b] || [], salesCheck: sc,
           // every part # of the family that sold, per channel, 30 / 90 days (units and pieces)
           famSales: Object.keys(ch3090).filter(k => U(reorderGetBaseSku(k)) === b).sort().flatMap(k => Object.entries(sales3090(k)).filter(([, c]) => c.u90 > 0).map(([ch, c]) => ({ sku: k, ch, ...c }))).sort((x, y) => y.p90 - x.p90) }, // biggest first
