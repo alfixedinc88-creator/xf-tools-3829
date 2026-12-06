@@ -379,6 +379,7 @@ document.addEventListener('input', function (e) {
       { key: 'reorder', label: '🧾 Reorder', sel: '#ro-tab-reorder', parts: [
         { key: 'editinline', label: '✏️ Edit in table', sel: '#ro-panel-reorder label:has(#rvo-inline)' },
         { key: 'cost', label: '💲 This order costs $ (total, per vendor)', sel: '.rvo-cost' },
+        { key: 'whytotal', label: '📊 Why this much? (needed − what we have, in $)', sel: '.rvo-why' },
         { key: 'notours', label: '🔗 All listings NOT under our SKU', sel: '#ro-panel-reorder button[onclick*="roTab(\'listings\')"]' },
         { key: 'weird', label: '📋 Weird list (copy / CSV)', sel: '#ro-panel-reorder button[onclick="rvoWeirdCopy()"], #ro-panel-reorder button[onclick="rvoWeirdCsv()"]' },
         { key: 'csv', label: '⬇ Download CSV for vendor', sel: '#ro-panel-reorder button[onclick="rvoCsv()"]' },

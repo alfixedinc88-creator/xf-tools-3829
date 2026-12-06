@@ -17346,5 +17346,44 @@ console.log('\n🏷 Vendor download UPC pop-up: ASIN / FNSKU typed → saved as 
   sq.prepare("DELETE FROM fba_catalog WHERE sku = '930-4-1=5XX'").run();
 }
 
+// Owner (2026-12-06): "Reorder: order for 3 months, lead time 3 months — why is it so little? only ~$50k, normally up to $300k".
+// 📊 Why this much? shows, in $, the sales for (lead + order for) months and everything taken off: shelves, Amazon, 🚢 on the water,
+// 🏭 still owed — and flags an old container / order still counted (e.g. came in by hand, not 📦 Received → counted twice).
+console.log('\n📊 Reorder: "Why this much?" — needed − what we have, in $ (owner: "why is the order so little?")');
+{
+  const { readFileSync: rfW } = await import('node:fs');
+  const ro = rfW(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const els = { 'rvo-vendor': { value: 'JQ' } };
+  const fam = (sku, target) => ({ famListings: [{ sku, target }] });
+  const old = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10), fresh = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
+  const RVO = { loaded: true, meta: { lead: 3, cover: 3, days: 90 }, incTitles: [
+      { title: 'JQ 8-1-26', stage: 'shipped', vendor: 'JQ', at: old }, { title: 'JQ 11-20-26', stage: 'production', vendor: 'JQ', orderDate: fresh }],
+    rows: [
+      // 8-8-8=10X: 6 mo need 6,000 pcs @ $0.50; shelf 1,000 + FBA 500 + 2,000 on the water (old) → short 2,500 → 25 cases of 100
+      { sku: '8-8-8=10X', vendor: 'JQ', packSize: 10, price: 0.5, stockPcs: 1000, otherPackPcs: 0, fbaPcs: 500, otherIncPcs: 0, incoming: { 'JQ 8-1-26': 200 }, calc: fam('8-8-8=10X', 6000), orderUnits: 250, casePcs: 1000, caseQty: 100 },
+      // 9-9-9=5: need 1,000 @ $1, 3,000 still owed → 2,000 extra, nothing to order
+      { sku: '9-9-9=5', vendor: 'JQ', packSize: 5, price: 1, stockPcs: 0, otherPackPcs: 0, fbaPcs: 0, otherIncPcs: 0, incoming: { 'JQ 11-20-26': 600 }, calc: fam('9-9-9=5', 1000), orderUnits: 0 },
+      // 7-7-7=2: sales check cut (factor 0.5): need 400 @ $2, nothing on hand
+      { sku: '7-7-7=2', vendor: 'JQ', packSize: 2, price: 2, stockPcs: 0, otherPackPcs: 0, fbaPcs: 0, otherIncPcs: 0, incoming: {}, calc: fam('7-7-7=2', 400), salesCheck: { high: true, factor: 0.5 }, orderUnits: 200, casePcs: 400, caseQty: 200 },
+      // no price: not in $ but named; another vendor: not counted under JQ; discontinued: not counted
+      { sku: '6-6-6=1', vendor: 'JQ', packSize: 1, price: 0, stockPcs: 0, calc: fam('6-6-6=1', 50), orderUnits: 50 },
+      { sku: '5-5-5=1', vendor: 'EFF', packSize: 1, price: 9, stockPcs: 0, calc: fam('5-5-5=1', 10000), orderUnits: 10000 },
+      { sku: '4-4-4=1', vendor: 'JQ', packSize: 1, price: 9, stockPcs: 0, calc: fam('4-4-4=1', 10000), discontinued: { by: 'X' }, orderUnits: 0 }] };
+  const a = ro.indexOf('function rvoWhy$('), z = ro.indexOf('function rvoQty(r) {');
+  const cost = rows => ({ money: rows.reduce((s, r) => s + (r.price > 0 ? r.orderUnits * r.packSize * r.price : 0), 0) });
+  const fns = new Function('RVO', 'document', 'escHtml', 'rvoCost', ro.slice(a, z) + '; return { rvoWhyCalc, rvoWhyHtml };')(RVO, { getElementById: id => els[id] }, s => String(s), cost);
+  const T = fns.rvoWhyCalc(), r2 = x => Math.round(x * 100) / 100;
+  // expected: need 3000 + 1000 + 800 = 4800; shelf 500; fba 250; water 1000 (200×10×0.5); owed 3000 (600×5×1); short 1250 + 0 + 800 = 2050; extra 2000; cut 800
+  check('JQ: needed $4,800 = $3,000 (8-8-8=10X) + $1,000 (9-9-9=5) + $800 (7-7-7=2); shelves $500, Amazon $250, 🚢 on the water $1,000, 🏭 still owed $3,000; short $2,050 ($1,250 + $800); extra $2,000 (9-9-9=5 has more than 6 months); 📈 sales check $800 not ordered; 1 part # with no price; EFF and 🚢 discontinued not counted',
+    r2(T.need) === 4800 && r2(T.shelf) === 500 && r2(T.fba) === 250 && r2(T.water) === 1000 && r2(T.owed) === 3000 && r2(T.short) === 2050 && r2(T.extra) === 2000 && r2(T.cut) === 800 && T.noPrice === 1
+      && r2(T.need - T.short) + r2(T.short) === r2(T.need), T);
+  const h = fns.rvoWhyHtml(RVO.rows.filter(r => r.vendor === 'JQ' && !r.discontinued && r.orderUnits > 0));
+  check('…the line: "Needed $4,800 − already covered $2,750 = short $2,050 → this order $2,050"; the 🚢 container shipped 120 days ago still on the water → ⚠ counted TWICE if it came in by hand (open by itself); the fresh 🏭 order is not flagged; 🧩 check mark',
+    /📊 Why this much\? Needed \$4,800 − already covered \$2,750 = short \$2,050 → this order \$2,050/.test(h) && /⚠ 1 old shipment/.test(h) && /class="rvo-why"[^>]* open>/.test(h)
+      && /🚢 <b>JQ 8-1-26<\/b> JQ \$1,000 <span[^>]*>[^<]*<\/span> <b style="color:var\(--red\)">⚠ on the water more than 75 days — if it already came in/.test(h)
+      && /🏭 <b>JQ 11-20-26<\/b> JQ \$3,000 <span style="color:var\(--text3\)">\([^)]*\)<\/span>(<br>|<\/div>)/.test(h)
+      && /key: 'whytotal'[^\n]*sel: '\.rvo-why'/.test(rfW(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')) && /\+ rvoWhyHtml\(inOrder\)/.test(ro), h.slice(0, 2500));
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
