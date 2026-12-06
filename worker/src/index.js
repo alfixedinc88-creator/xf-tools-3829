@@ -5747,7 +5747,11 @@ async function upcKnownPart(env, p) {
   const one = async (sql) => !!(await d1First(env, sql, [p]).catch(() => null));
   return await one('SELECT 1 AS x FROM master_list WHERE UPPER(TRIM(part_num)) = ? LIMIT 1') || await one('SELECT 1 AS x FROM upc WHERE UPPER(TRIM(sku)) = ? LIMIT 1')
     || await one('SELECT 1 AS x FROM products WHERE UPPER(TRIM(sku)) = ? LIMIT 1') || await one('SELECT 1 AS x FROM upc_edit WHERE part = ? LIMIT 1')
-    || vendorUpcMap().allParts.has(p) || ((await invUpcSheetCached(env)).values || []).some(r => String(r[1] || '').trim().toUpperCase() === p);
+    || vendorUpcMap().allParts.has(p) || ((await invUpcSheetCached(env)).values || []).some(r => String(r[1] || '').trim().toUpperCase() === p)
+    // 🔢 Owner (2026-12-06, 30-4-1=5XX on the vendor download: "not in SKU Mgr, the UPC list or Products"): an FBA listing of ours, or a part #
+    // already ordered from a vendor, is a real part # too — its UPC can be saved
+    || await one("SELECT 1 AS x FROM fba_catalog WHERE UPPER(TRIM(sku)) = ?1 OR RTRIM(UPPER(TRIM(sku)), '-') = ?1 LIMIT 1")
+    || await one('SELECT 1 AS x FROM reorder_incoming WHERE UPPER(TRIM(part)) = ? LIMIT 1');
 }
 // GET /inventory/upc-manager?q=  — a part #, a parent # (every pack size) or a UPC → each part # with the UPCs it uses
 // now and where every one of its UPCs is kept. Also how many rows the UPC sheet has.

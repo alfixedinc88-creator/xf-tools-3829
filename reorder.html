@@ -5870,7 +5870,11 @@ async function rvoOrderPack(part, cur, btn) {
     var res = await wFetch(W + '/reorder/fix/order-pack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: part, as: a.trim() }) });
     var d = await res.json(); if (!d.ok) throw new Error(d.error || 'Not saved');
     showToast(d.as ? '📦 ' + d.base + ' is ordered as ' + d.as + ' (until it has an FBA listing) — 🧾 Calculate again' : '↩ ' + d.base + ' back to the size most orders are in');
-    if (btn) { btn.textContent = d.as ? '📦 ' + d.as + ' ✓' : '📦 Order as…'; return; } // in the NO vendor list: Calculate again after
+    if (btn) { btn.textContent = d.as ? '📦 ' + d.as + ' ✓' : '📦 Order as…'; // in the NO vendor list: Calculate again after
+      // 📦 in the UPC pop-up (owner 2026-12-06, 31-1-5=5 → =5XX: "what should we do?"): this file still has the old pack size — say so
+      try { var tr = btn.closest && btn.closest('tr'), nx = tr && tr.nextElementSibling; if (d.as && nx && /rvo-upcfix-msg/.test(nx.className)) { nx.style.display = ''; nx.firstChild.style.color = 'var(--orange,#b45309)';
+        nx.firstChild.innerHTML = '📦 Saved: ' + escHtml(d.base) + ' is ordered as <b>' + escHtml(d.as) + '</b> from now on. This file still has ' + escHtml(part) + ' — <b>Cancel</b> → 🧾 <b>Calculate</b> → ⬇ download again, and it is ordered as ' + escHtml(d.as) + ' (with its own UPC). No UPC needed for ' + escHtml(part) + '.'; } } catch (e) {}
+      return; }
     rvoPartFind();
     if (RVO.loaded) rvoLoad();
   } catch (e) { alert('Not saved: ' + e.message); }
@@ -6024,6 +6028,36 @@ function rvoUpcSrcHtml(r) {
   if (x.kind === 'shelf') return '<span style="font-weight:700">🏬 Our shelves</span> — not an FBA listing (other channels sell ' + e(x.perMonth || '?') + ' bags a month)<br>' + opk;
   return '<span style="font-weight:700;color:var(--red,#c52a1a)">No FBA listing</span> — ' + (x.orderAs ? 'set to order as ' + e(x.orderAs) + (x.by ? ' (' + e(x.by) + ')' : '') : 'the pack most orders are in') + '<br>' + opk;
 }
+// 🏷 the rows where an ASIN / FNSKU was typed: one ✅ Amazon barcode choice per FBA listing (/inventory/amazon-barcode/choice, the same as
+// AWD → 🏷 Amazon barcode), then this download uses ASIN / FNSKU for it (rvoAmzAdd). Not an FBA listing, or another listing's ASIN → said in red.
+async function rvoUpcAmzSave(amz, btn, st, msg) {
+  var bad = 0, items = [], U = function (v) { return String(v || '').trim().toUpperCase(); };
+  var lst = []; try { var ad = await (await wFetch(W + '/inventory/amazon-barcode')).json(); lst = (ad && ad.list) || []; } catch (e) {}
+  amz.forEach(function (a) {
+    var x = a.r.src || {}, la = U(x.asin || a.r.asin);
+    if (x.kind !== 'fba' && !a.r.fbaSku) { bad++; msg(a.i, '✗ ' + escHtml(a.r.sku) + ' has no FBA listing — Amazon\'s barcode (ASIN / FNSKU) is only for an FBA listing. Type our UPC, or 📦 Order as… its FBA pack size.'); return; }
+    if (a.asin && la && a.asin !== la) { bad++; msg(a.i, '✗ ASIN ' + escHtml(a.asin) + ' is not this listing\'s ASIN (' + escHtml(la) + ') — check it'); return; }
+    var mine = lst.filter(function (y) { return U(y.part) === U(a.r.sku) || (la && U(y.asin) === la); });
+    var f = mine.filter(function (y) { return /^X0/i.test(y.fnsku || ''); })[0];
+    if (a.fnsku && f && U(f.fnsku) !== a.fnsku) { bad++; msg(a.i, '✗ FNSKU ' + escHtml(a.fnsku) + ' — Amazon has ' + escHtml(f.fnsku) + ' for this listing. Check it.'); return; }
+    a.asin = a.asin || la; a.fnsku = a.fnsku || (f ? U(f.fnsku) : ''); a.skus = mine.length ? mine.map(function (y) { return U(y.sku); }) : [U(a.r.sku)];
+    a.skus.forEach(function (k) { items.push({ sku: k, asin: a.asin, amazon: true }); });
+  });
+  var go = amz.filter(function (a) { return a.skus; });
+  if (go.length) {
+    if (btn) btn.disabled = true; st.textContent = 'Saving ' + go.length + ' as 🏷 Amazon\'s barcode…';
+    try {
+      var d = await (await wFetch(W + '/inventory/amazon-barcode/choice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items, _requestId: 'upcfix-amz-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) }) })).json();
+      if (!d || !d.ok) throw new Error((d && d.error) || 'not saved');
+      go.forEach(function (a) { a.ok = true; a.r.amzDone = true;
+        if (typeof window.rvoAmzAdd === 'function' && a.fnsku) window.rvoAmzAdd(a.r.sku, a.asin, a.fnsku);
+        msg(a.i, '✓ saved — 🏷 uses Amazon\'s barcode: outside box = ASIN ' + escHtml(a.asin) + (a.fnsku ? ', inside bag = FNSKU ' + escHtml(a.fnsku) + ' (on this vendor sheet)' : ' · no FNSKU (X0…) yet — the sheet keeps our UPC and says to ask'), true); });
+    } catch (e) { bad += go.length; go.forEach(function (a) { msg(a.i, '✗ Not saved — ' + escHtml(e.message || 'check WiFi')); }); }
+    if (btn) btn.disabled = false;
+  }
+  if (bad) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ ' + bad + ' not right (in red)</span>'; return false; }
+  return true;
+}
 function rvoUpcFixAsk(list) {
   return new Promise(function (done) {
     var ov = document.getElementById('rvo-upcfix'); if (ov) ov.remove();
@@ -6033,7 +6067,7 @@ function rvoUpcFixAsk(list) {
     var box = function (i, k, v) { return '<input class="rvo-upcfix-in" data-i="' + i + '" data-k="' + k + '" value="' + escHtml(v || '').replace(/"/g, '&quot;') + '" inputmode="numeric" placeholder="' + (k === 'out' ? 'outside box UPC' : 'inside bag UPC') + '" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:13px;background:var(--bg2);color:var(--text)">'; };
     ov.innerHTML = '<div style="background:var(--bg2,#fff);color:var(--text);border-radius:12px;max-width:980px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.3)">'
       + '<div style="padding:14px 16px 6px"><div style="font-size:16px;font-weight:800">⚠ ' + list.length + ' part # in this file have a UPC problem</div>'
-      + '<div style="font-size:12px;color:var(--text3);margin-top:3px">“Ordered for” = the FBA listing it is ordered for; not an FBA listing → <b>📦 Order as…</b> another pack size of the same part (the next 🧾 Calculate orders that one). Type the UPCs right here (Enter = next box), then <b>💾 Save</b> on that row (one at a time), or <b>💾 Save all</b> at the end (our UPC codes, kept in Inventory → History). Click an ASIN = copy it (↗ = Amazon page). A box left empty keeps what the part # has now. Fix them with 🔢 Check every UPC first, if you like.</div></div>'
+      + '<div style="font-size:12px;color:var(--text3);margin-top:3px">“Ordered for” = the FBA listing it is ordered for; not an FBA listing → <b>📦 Order as…</b> another pack size of the same part (the next 🧾 Calculate orders that one). Type the UPCs right here (Enter = next box), then <b>💾 Save</b> on that row (one at a time), or <b>💾 Save all</b> at the end (our UPC codes, kept in Inventory → History). A listing on Amazon\'s label: type its ASIN (B0…) and FNSKU (X0…) — saved as 🏷 uses Amazon\'s barcode. Click an ASIN = copy it (↗ = Amazon page). A box left empty keeps what the part # has now. Fix them with 🔢 Check every UPC first, if you like.</div></div>'
       + '<div style="overflow:auto;padding:0 16px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr><th style="text-align:left;padding:4px">Part #</th><th style="text-align:left;padding:4px">Problem</th><th style="text-align:left;padding:4px">Ordered for</th><th style="text-align:left;padding:4px;width:170px">📦 Outside box UPC</th><th style="text-align:left;padding:4px;width:170px">🛍 Inside bag UPC</th><th style="padding:4px;width:70px"></th></tr>'
       + list.map(function (r, i) { return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 4px;font-family:var(--mono);font-weight:700">' + escHtml(r.sku) + '</td><td style="padding:5px 4px;color:var(--red,#c52a1a)">' + escHtml(why(r)) + '</td><td class="rvo-upcfix-src" style="padding:5px 4px;font-size:11.5px;max-width:230px">' + rvoUpcSrcHtml(r) + '</td>'
         + '<td style="padding:5px 4px">' + box(i, 'out', r.outsideUpc) + '</td><td style="padding:5px 4px">' + box(i, 'inn', r.insideUpc) + '</td>'
@@ -6053,15 +6087,28 @@ function rvoUpcFixAsk(list) {
     // 💾 Owner (2026-12-06): "I want I can save each one, so I don't have to wait until everything is in, then save" — 💾 Save on each row
     // saves just that part # (the same check + save as 💾 Save all); a saved row counts as done, so Save all only saves what is left.
     var savedN = 0;
+    var msg0 = function (i, html, ok) { var tr = ov.querySelector('.rvo-upcfix-msg[data-i="' + i + '"]'); if (!tr) return; tr.style.display = html ? '' : 'none'; tr.firstChild.innerHTML = html; tr.firstChild.style.color = ok ? 'var(--green,#0e7f3e)' : 'var(--red,#c52a1a)'; };
     var saveRows = async function (btn, only) {
       var st = document.getElementById('rvo-upcfix-st'), D = function (v) { return String(v || '').replace(/\D/g, ''); };
-      var rows = [], idx = [];
+      var rows = [], idx = [], amz = [];
+      // 🏷 Owner (2026-12-06, 23-3-2=10 typed B078T3X7FS / X002XF3XRX): "it uses the Amazon label, not our UPC code — let us save it as it is".
+      // An ASIN (B0…) or FNSKU (X0…) typed here = this listing uses Amazon's barcode: saved as the same ✅ Amazon choice as AWD → 🏷 Amazon
+      // barcode (box = ASIN, bag = FNSKU on the vendor sheet, this download too), never as a UPC. Kept in that choice's history.
+      var R = function (i, k) { return String((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="' + k + '"]') || {}).value || '').toUpperCase().replace(/[\s-]/g, ''); };
+      var isA = function (v) { return /^B0[A-Z0-9]{8}$/.test(v); }, isF = function (v) { return /^X0[A-Z0-9]{8}$/.test(v); };
       list.forEach(function (r, i) {
         if (only != null && i !== only) return;
+        if (r.amzDone) return;
+        var ro = R(i, 'out'), rn = R(i, 'inn');
+        if (isA(ro) || isF(ro) || isA(rn) || isF(rn)) { amz.push({ i: i, r: r, asin: isA(ro) ? ro : isA(rn) ? rn : '', fnsku: isF(rn) ? rn : isF(ro) ? ro : '' }); return; }
         var o = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="out"]') || {}).value), n = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="inn"]') || {}).value);
         if (o === D(r.outsideUpc) && n === D(r.insideUpc)) return; // nothing typed / changed
         rows.push({ part: r.sku, outside: o, inside: n }); idx.push(i);
       });
+      if (amz.length) { var amzOk = typeof rvoUpcAmzSave === 'function' ? await rvoUpcAmzSave(amz, btn, st, msg0) : false;
+        amz.forEach(function (a) { if (a.ok) { savedN++; var ob = ov.querySelector('.rvo-upcfix-one[data-i="' + a.i + '"]'); if (ob) { ob.textContent = '✓ Saved'; ob.style.color = 'var(--green,#0e7f3e)'; } } });
+        if (!amzOk) return false;
+        if (!rows.length) { if (only != null) { st.innerHTML = '<span style="color:var(--green,#0e7f3e)">✓ ' + escHtml(list[only].sku) + ' saved — uses Amazon\'s barcode (' + savedN + ' saved so far)</span>'; return true; } return true; } }
       if (!rows.length && only != null) { st.textContent = list[only].sku + ': nothing typed / changed yet.'; return false; }
       if (!rows.length && savedN) return true; // everything typed is saved already → download
       if (!rows.length) { st.textContent = 'Nothing typed yet — type a UPC, or ⬇ Download anyway.'; return false; }
@@ -6131,6 +6178,7 @@ async function rvoCsv() {
       if (!o.some(function (y) { return y.fnsku === fx; })) o.push({ fnsku: fx, asin: x.asin, sku: x.sku }); });
   } catch (e) { amzErr = e.message || 'error'; }
   if (amzErr && !confirm('⚠ Could not check which part #s need Amazon\'s barcode (' + amzErr + ').\nTheir boxes / bags would get our UPC, not the ASIN / FNSKU.\n\nOK = download anyway.')) return;
+  if (typeof window !== 'undefined') window.rvoAmzAdd = function (part, asin, fnsku) { amzBc[String(part).toUpperCase()] = [{ fnsku: fnsku, asin: asin, sku: part }]; }; // 🏷 saved in the UPC pop-up → this file too
   var amzOf = function (r) { var L = amzBc[String(r.sku || '').toUpperCase()]; return L && L.length === 1 && L[0].asin && L[0].fnsku ? L[0] : null; };
   var amzWhy = function (L) { return L.length > 1 ? L.length + ' Amazon listings (FNSKU ' + L.map(function (x) { return x.fnsku || '?'; }).join(' / ') + ')' : !L[0].asin ? 'no ASIN on record' : 'no Amazon FNSKU (X0…) yet — set it to Amazon barcode in Seller Central, then 🏷 Listings → 🔄 Check live'; };
   var amzAsk = rows.filter(function (r) { var L = amzBc[String(r.sku || '').toUpperCase()]; return L && !amzOf(r); });

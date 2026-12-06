@@ -17299,5 +17299,52 @@ console.log('\n💾 Vendor download UPC pop-up: 💾 Save on each row · 📋 cl
       && /return r\.asin \? rvoAsinHtml\(r\.asin\) : '—';/.test(rh) && /return f\.asin \? rvoAsinHtml\(f\.asin\) \+ /.test(rh) && /navigator\.clipboard\.writeText\(a\)/.test(rh), { a, b });
 }
 
+// Owner (2026-12-06, the UPC problem pop-up): "what should we do for 31-1-5=5 (📦 31-1-5=5XX ✓ set)? and the other one (23-3-2=10, B078T3X7FS /
+// X002XF3XRX) uses the Amazon label, not our UPC code — let us save it as it is"; 30-4-1=5XX said "not in SKU Mgr, the UPC list or Products".
+console.log('\n🏷 Vendor download UPC pop-up: ASIN / FNSKU typed → saved as "uses Amazon\'s barcode"; 📦 Order as… says Calculate again; an FBA listing\'s part # can get a UPC');
+{
+  const { readFileSync: rfAZ } = await import('node:fs');
+  const rh = rfAZ(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoUpcAmzSave(amz, btn, st, msg) {'), rh.indexOf('async function rvoCsv() {'));
+  const els = {}, mk = (id) => els[id] = els[id] || { id, style: {}, textContent: '', innerHTML: '', onclick: null, attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, select() {}, addEventListener() {}, firstChild: { style: {}, innerHTML: '' } };
+  const ins = [0, 1, 2].flatMap(i => ['out', 'inn'].map(k => Object.assign(mk('in' + i + k), { attrs: { 'data-i': String(i), 'data-k': k }, value: '' })));
+  const ones = [0, 1, 2].map(i => Object.assign(mk('one' + i), { attrs: { 'data-i': String(i) }, textContent: '💾 Save' }));
+  [0, 1, 2].forEach(i => mk('msg' + i));
+  const ov = { style: {}, remove() { ov.gone = true; }, set innerHTML(h) {}, querySelectorAll(q) { return q === '.rvo-upcfix-in' ? ins : q === '.rvo-upcfix-one' ? ones : []; },
+    querySelector(q) { let m = q.match(/rvo-upcfix-in\[data-i="(\d)"\]\[data-k="(\w+)"\]/); if (m) return els['in' + m[1] + m[2]]; m = q.match(/rvo-upcfix-one\[data-i="(\d)"\]/); if (m) return els['one' + m[1]]; m = q.match(/rvo-upcfix-msg\[data-i="(\d)"\]/); if (m) return els['msg' + m[1]]; return null; } };
+  const doc = { getElementById: (id) => id === 'rvo-upcfix' ? null : mk(id), createElement: () => ov, body: { appendChild() {} } };
+  const calls = [], added = [];
+  const wFetch = (u, o) => { const b = o && o.body ? JSON.parse(o.body) : null; calls.push(u.replace('https://w', '') + (b && b.items ? ':' + b.items.map(x => x.sku + '/' + x.asin + '/' + x.amazon).join('+') : b && b.rows ? ':' + b.rows.map(r => r.part).join('+') : ''));
+    const res = /amazon-barcode$/.test(u) ? { ok: true, list: [{ sku: '23-3-2=10', part: '23-3-2=10', asin: 'B078T3X7FS', fnsku: 'X002XF3XRX' }] } : b && b.dryRun ? { ok: true, rows: b.rows.map(r => ({ part: r.part, status: 'ok' })) } : { ok: true, saved: (b && b.rows || []).map(r => ({ part: r.part })) };
+    return Promise.resolve({ json: () => res }); };
+  const win = { rvoAmzAdd: (p, a, f) => added.push(p + ':' + a + ':' + f) };
+  const list = [{ sku: '23-3-2=10', src: { kind: 'fba', asin: 'B078T3X7FS' } }, { sku: '31-1-5=5', src: { kind: 'nofba' } }, { sku: '23-3-2=25', src: { kind: 'fba', asin: 'B078T4D8DN' } }];
+  let result = null;
+  const ask = new Function('document', 'window', 'escHtml', 'rvoUpcSrcHtml', 'wFetch', 'W', 'showToast', 'rvoUpcOkPost', 'rvoRowUpcSet', 'confirm', 'setTimeout', src + '; return rvoUpcFixAsk;')(
+    doc, win, v => String(v), () => '', wFetch, 'https://w', () => {}, () => {}, () => {}, () => true, () => 0);
+  ask(list).then(v => { result = v; });
+  els.in0out.value = 'B078T3X7FS'; els.in0inn.value = 'X002XF3XRX';
+  await ones[0].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  const one = calls.join(','), m0 = els.msg0.firstChild.innerHTML, t0 = ones[0].textContent;
+  els.in1out.value = 'B0ZZZZZZZZ'; calls.length = 0;
+  await ones[1].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  const m1 = els.msg1.firstChild.innerHTML, noFba = calls.filter(c => /choice|upc-manager/.test(c)).length;
+  els.in1out.value = ''; els.in2out.value = '00840428945336'; calls.length = 0;
+  await els['rvo-upcfix-save'].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  check('23-3-2=10: ASIN B078T3X7FS + FNSKU X002XF3XRX typed → saved as ✅ uses Amazon\'s barcode (/inventory/amazon-barcode/choice — the same as AWD → 🏷 Amazon barcode, kept in its history), NOT as a UPC; this vendor sheet then has box = ASIN, bag = FNSKU; "✓ Saved"',
+    one === '/inventory/amazon-barcode,/inventory/amazon-barcode/choice:23-3-2=10/B078T3X7FS/true' && added.join() === '23-3-2=10:B078T3X7FS:X002XF3XRX' && /uses Amazon's barcode: outside box = ASIN B078T3X7FS, inside bag = FNSKU X002XF3XRX/.test(m0) && t0 === '✓ Saved', { one, added, m0, t0 });
+  check('…an ASIN typed for a part # with NO FBA listing → said in red, nothing saved; 💾 Save all then saves only the UPC row left (23-3-2=25), never 23-3-2=10 again, and downloads',
+    /has no FBA listing/.test(m1) && noFba === 0 && calls.join() === '/inventory/upc-manager/save:23-3-2=25,/inventory/upc-manager/save:23-3-2=25' && result === true, { m1, calls, result });
+  check('📦 Order as… in the pop-up (31-1-5=5 → 31-1-5=5XX) says what to do: Cancel → 🧾 Calculate → download again; no UPC needed for 31-1-5=5',
+    /This file still has ' \+ escHtml\(part\) \+ ' — <b>Cancel<\/b> → 🧾 <b>Calculate<\/b> → ⬇ download again/.test(rh) && /window\.rvoAmzAdd = function \(part, asin, fnsku\) \{ amzBc/.test(rh), null);
+  // server: a part # that is only an FBA listing of ours (30-4-1=5XX) can get its UPC saved
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('930-4-1=5XX','B0DJ3JZ3VP','gate valve',3)").run();
+  const pv = await post('/inventory/upc-manager/save', { rows: [{ part: '930-4-1=5XX', outside: '00840428935115', inside: '840428934958' }], dryRun: true });
+  const pv2 = await post('/inventory/upc-manager/save', { rows: [{ part: '939-9-9=5XX', outside: '00840428935115', inside: '' }], dryRun: true });
+  check('…server: 930-4-1=5XX only an FBA listing of ours (fba_catalog) → its UPC can be saved (no "not in SKU Mgr…"); a made-up part # still refused',
+    pv.ok && pv.rows[0].status !== 'error' && !(pv.rows[0].problems || []).length && /not in SKU Mgr/.test((pv2.rows[0].problems || []).join()), { pv: pv.rows, pv2: pv2.rows });
+  sq.prepare("DELETE FROM fba_catalog WHERE sku = '930-4-1=5XX'").run();
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
