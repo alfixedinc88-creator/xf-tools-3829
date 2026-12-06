@@ -411,7 +411,8 @@ document.addEventListener('input', function (e) {
         { key: 'save', label: '💾 Save all', sel: '#rls-save' },
         { key: 'nvmany', label: '☑ NO vendor list: tick all → 🔗 Map the ticked together', sel: '#rvo-nv-mapsel, #rvo-nv-all, .rvo-nv-ck' },
         { key: 'orderpack', label: '📦 No FBA listing: order it as another pack size (e.g. =10) — NO vendor list + 🏷 part # card', sel: '.rvo-nv-opk, .rvo-p-opk' },
-        { key: 'usetop', label: '✔ Use the top 💡 suggestion for all', sel: '.rls-only button[onclick="rlsUseTop()"]' } ] }] },
+        { key: 'usetop', label: '✔ Use the top 💡 suggestion for all', sel: '.rls-only button[onclick="rlsUseTop()"]' } ] },
+      { key: 'look', label: '🔎 Part look-up (sales 30 / 90 days, stock, on the sea, still making, recommend)', sel: '#ro-tab-look' }] },
     { key: 'sales', file: 'sales.html', name: '📊 Sales Dashboard', needs: 'Mgmt', card: card('sales.html'), tabs: [
       { key: 'overview', label: 'Overview', sel: '#db-tab-overview', parts: [
         { key: 'fresh', label: 'Data freshness', sel: '#db-fresh' },

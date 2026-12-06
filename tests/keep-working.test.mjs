@@ -17419,6 +17419,41 @@ console.log('\n🚫 Vendor download UPC pop-up: 🚫 Discontinue on each row →
       && /function rvoQty\(r\) \{ return r\.discontinued \? 0 :/.test(rh), null);
 }
 
+// Owner (2026-12-06): "make me one more tab, so I can search with SKU or parent SKU, to see all the sales we make for 30 and 90 days and how many
+// pieces we have left in stock, on the sea, still making, and how many pieces you recommend we should get".
+console.log('\n🔎 Reorder → Part look-up: sales 30 / 90 days, stock (shelves + Amazon), on the sea, still making, recommend — every piece once');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10), now = new Date().toISOString();
+  await call('/reorder/fix/history', { headers: H }); // reorder tables
+  // 941-1-1: FBA =10X (Amazon 30 bags, 12 bags at Amazon = 120 pcs), shelf =10X 1 case of 100 pcs + =5 (no FBA, eBay 20 bags) 1 case of 50 pcs;
+  // on the way: =10X 20 bags on a 🚢 shipped container (200 pcs) + 10 bags still being made (100 pcs); =5 8 bags still being made (40 pcs)
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('941-1-1=10X','B0TEST941','look tee',12)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('941-1-1=10X',?,30,'B0TEST941')").run(wk);
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('941-1-1=5',?,20)").run(wk);
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case, vendor) VALUES ('941-1-1','look tee','941-1-1=10X','C1=1-1-1',1,100,'JQ'), ('941-1-1','look tee','941-1-1=5','C1=1-1-2',1,50,'JQ')").run();
+  sq.prepare("INSERT INTO reorder_incoming (title, part, qty, vendor, cases, updated_at) VALUES ('LK-PO 11/1','941-1-1=10X',10,'JQ',1,?), ('LK-CT 11/20','941-1-1=10X',20,'JQ',2,?), ('LK-PO 11/1','941-1-1=5',8,'JQ',1,?)").run(now, now, now);
+  sq.prepare("INSERT OR REPLACE INTO reorder_title (title, stage, updated_at, created_at) VALUES ('LK-PO 11/1', 'production', ?, ?), ('LK-CT 11/20', 'shipped', ?, ?)").run(now, now, now, now);
+  const d = await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1');
+  const rows = (d.rows || []).filter(r => r.baseSku === '941-1-1'), c = (rows[0] || {}).calc || {}, P = {}; (c.famPacks || []).forEach(x => { P[x.sku] = x; });
+  const sum = (c.famPacks || []).reduce((a, x) => a + x.shelfPcs + x.fbaPcs + x.seaPcs + x.makingPcs, 0);
+  const x10 = P['941-1-1=10X'] || {}, x5 = P['941-1-1=5'] || {};
+  check('before → after (pieces): =10X shelves 100 · Amazon 120 · 🚢 on the sea 200 · 🏭 still making 100; =5 shelves 50 · still making 40 → 610 pcs = the family\'s "have" (' + c.famHave + ') ✅ every piece once',
+    x10.shelfPcs === 100 && x10.fbaPcs === 120 && x10.seaPcs === 200 && x10.makingPcs === 100 && x5.shelfPcs === 50 && x5.fbaPcs === 0 && x5.seaPcs === 0 && x5.makingPcs === 40 && sum === 610 && c.famHave === 610, { famPacks: c.famPacks, famHave: c.famHave });
+  // the page: the same rows → the tab's totals
+  const { readFileSync: rfLK } = await import('node:fs');
+  const rh = rfLK(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = rfLK(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8'), sw = rfLK(fileURLToPath(new URL('../sw.js', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('function rlkSum(rows) {'), rh.indexOf('async function rlkFind(force) {'));
+  const S = new Function('RVO', src + '; return rlkSum;')({ edits: {} })(rows);
+  const T = S.T, want = { p30: 0, p90: 0 }; (c.famSales || []).forEach(x => { want.p30 += x.p30; want.p90 += x.p90; });
+  const orderPcs = rows.reduce((a, r) => a + (r.discontinued ? 0 : r.orderUnits * r.packSize), 0);
+  check('the tab: 🛒 sold 30 / 90 days = every pack size, every channel (' + T.p30 + ' / ' + T.p90 + ' pcs: Amazon 300 + eBay 100); 🏬 left in stock 370 (shelves 150 + Amazon 120); 🚢 200; 🏭 140; 🧾 recommend = the 🧾 Reorder rows (' + orderPcs + ' pcs)',
+    T.p90 === want.p90 && T.p30 === want.p30 && T.p90 === 400 && T.shelf === 150 && T.fba === 120 && T.sea === 200 && T.making === 140 && T.have === 610 && T.orderPcs === orderPcs && S.lines.length === 2, { T, lines: S.lines });
+  check('…the 🔎 Part look-up tab (search a part # or parent #), in roTab\'s list; 🧩 check mark; reorder.html is already offline',
+    /id="ro-tab-look" onclick="roTab\('look'\)"[^>]*>🔎 Part look-up/.test(rh) && /id="ro-panel-look"/.test(rh) && /'listings','look'\]\.forEach/.test(rh) && /onkeydown="if\(event\.key==='Enter'\)rlkFind\(\)"/.test(rh)
+      && /key: 'look'[^\n]*sel: '#ro-tab-look'/.test(xa) && /reorder\.html/.test(sw), null);
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '941-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '941-%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '941-%'; DELETE FROM master_list WHERE base_sku = '941-1-1'; DELETE FROM reorder_incoming WHERE part LIKE '941-%'; DELETE FROM reorder_title WHERE title IN ('LK-PO 11/1','LK-CT 11/20')");
+}
+
 // Owner (2026-12-06): "under Reorder I want to see all, I don't have to scroll over to see the rest". 🖥 Fit to screen (on by default):
 // the 🚢 / 🏭 on-the-way title columns go inside the On the way column, the 2 UPC columns into one, narrower columns, the table fills
 // the screen. Every number and button is still there; untick → the wide table exactly as before.

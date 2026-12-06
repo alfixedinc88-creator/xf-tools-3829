@@ -1760,6 +1760,7 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
     <button class="sales-tab-btn" id="ro-tab-skumap" onclick="roTab('skumap')">🔗 SKU Map</button>
     <button class="sales-tab-btn" id="ro-tab-podash" onclick="roTab('podash')">🎯 PO Recommendations</button>
     <button class="sales-tab-btn active" id="ro-tab-reorder" onclick="roTab('reorder')">🧾 Reorder</button>
+    <button class="sales-tab-btn" id="ro-tab-look" onclick="roTab('look')" title="Search a part # or parent part #: sales 30 / 90 days, stock, on the sea, still making, what to order">🔎 Part look-up</button>
     <button class="sales-tab-btn" id="ro-tab-listings" onclick="roTab('listings')" title="Every eBay / Amazon / Walmart / Shopify listing that isn't under one of our part #s">🔗 Listings → our SKU</button>
   </div>
   <div class="sales-body">
@@ -2048,6 +2049,19 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
       <div id="rls-status-msg" style="font-size:12px;color:var(--text3);padding:4px 0"></div>
       <datalist id="rls-parts"></datalist>
       <div id="rls-wrap" style="overflow-x:auto"></div>
+    </div>
+    <div class="sales-panel" id="ro-panel-look">
+      <div class="sales-section-header"><div>
+        <div class="sales-section-title">🔎 Part look-up</div>
+        <div style="font-size:12px;color:var(--text3)">Type a part # (30-3-4=10X) or a parent part # (30-3-4): every pack size of it — 🛒 sold in the last 30 / 90 days, 🏬 left in stock (our shelves + at Amazon), 🚢 on the sea, 🏭 still making, and 🧾 how many we recommend ordering (the same numbers as 🧾 Reorder, with its Lead time / Order for).</div>
+      </div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
+        <input id="rlk-q" placeholder="part # or parent part #" style="font-family:var(--mono);font-size:14px;padding:7px 10px;border:1.5px solid var(--border);border-radius:8px;width:230px;background:var(--bg2);color:var(--text)" onkeydown="if(event.key==='Enter')rlkFind()">
+        <button class="btn btn-primary" id="rlk-go" onclick="rlkFind()">🔎 Search</button>
+        <button class="btn btn-secondary" style="font-size:12px" onclick="rlkFind(true)" title="Work the numbers out again (anything saved since)">🔄 Refresh</button>
+        <span id="rlk-st" style="font-size:12px;color:var(--text3)"></span>
+      </div>
+      <div id="rlk-out"></div>
     </div>
     <div class="sales-panel" id="ro-panel-skumap">
       <div class="sales-section-header">
@@ -6551,8 +6565,69 @@ function rlsCsv() {
 window.addEventListener('beforeunload', function (e) { if (Object.keys(RLS.pend).length) { e.preventDefault(); e.returnValue = ''; } });
 
 // ─── TAB SWITCHERS ───────────────────────────────────────────────────────────
+// 🔎 Owner (2026-12-06): "one more tab, so I can search with SKU or parent SKU, to see all the sales we make for 30 and 90 days, how many
+// pieces we have left in stock, on the sea, still making, and how many pieces you recommend we should get". Reads the same calculation as
+// 🧾 Reorder (/reorder/vendor-order, its Lead time / Order for / sales window): calc.famSales (every pack size, every channel, 30 / 90 days)
+// and calc.famPacks (each piece once: shelf + Amazon + 🚢 on the sea + 🏭 still making — adds up to the family's "have").
+var RLK = { d: null, at: 0, key: '' };
+async function rlkData(force) {
+  var g = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
+  var key = 'days=' + encodeURIComponent(g('rvo-days') || 90) + '&cover=' + encodeURIComponent(g('rvo-cover') || 3) + '&lead=' + encodeURIComponent(g('rvo-lead') || 3) + '&fbaStock=1&otherPacks=1';
+  if (!force && RLK.d && RLK.key === key && Date.now() - RLK.at < 10 * 60000) return RLK.d;
+  var d = await (await wFetch(W + '/reorder/vendor-order?' + key)).json(); if (!d || d.ok === false || !d.rows) throw new Error((d && d.error) || 'not loaded');
+  RLK.d = d; RLK.at = Date.now(); RLK.key = key; return d;
+}
+function rlkSum(rows) {
+  // one family = one calc (every row of a part carries the same family numbers) → take it once
+  var r0 = rows[0], c = (r0 && r0.calc) || {}, n = function (x) { return Math.round(+x || 0); };
+  var sold = {}; (c.famSales || []).forEach(function (x) { var o = sold[x.sku] = sold[x.sku] || { sku: x.sku, p30: 0, p90: 0, u30: 0, u90: 0, ch: [] }; o.p30 += n(x.p30); o.p90 += n(x.p90); o.u30 += +x.u30 || 0; o.u90 += +x.u90 || 0; o.ch.push(x); });
+  var packs = {}; (c.famPacks || []).forEach(function (x) { packs[x.sku] = x; });
+  var order = {}; rows.forEach(function (r) { order[r.sku] = r; });
+  var skus = Object.keys(sold).concat(Object.keys(packs), Object.keys(order)).filter(function (k, i, a) { return a.indexOf(k) === i; }).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+  var T = { p30: 0, p90: 0, shelf: 0, fba: 0, sea: 0, making: 0, orderPcs: 0 };
+  var lines = skus.map(function (k) { var s = sold[k] || {}, p = packs[k] || {}, o = order[k], ps = (o && o.packSize) || p.pack || 1;
+    var L = { sku: k, p30: s.p30 || 0, p90: s.p90 || 0, ch: s.ch || [], shelf: p.shelfPcs || 0, fba: p.fbaPcs || 0, sea: p.seaPcs || 0, making: p.makingPcs || 0,
+      orderUnits: o ? (o.discontinued ? 0 : (RVO.edits && RVO.edits[k] != null ? RVO.edits[k] : o.orderUnits) || 0) : null, pack: ps, disc: o && o.discontinued, urgent: o && o.urgent, daysLeft: o ? o.daysLeft : null };
+    L.orderPcs = L.orderUnits ? Math.round(L.orderUnits * ps) : 0;
+    ['p30', 'p90', 'shelf', 'fba', 'sea', 'making', 'orderPcs'].forEach(function (f) { T[f] += L[f]; }); return L; });
+  T.have = T.shelf + T.fba + T.sea + T.making;
+  return { lines: lines, T: T, c: c };
+}
+async function rlkFind(force) {
+  var q = String(document.getElementById('rlk-q').value || '').trim().toUpperCase().replace(/\s+/g, ''), out = document.getElementById('rlk-out'), st = document.getElementById('rlk-st');
+  if (!q) { st.textContent = 'Type a part # or a parent part #.'; return; }
+  st.textContent = 'Working it out…'; out.innerHTML = '';
+  var d; try { d = await rlkData(force); } catch (e) { st.innerHTML = '<span style="color:var(--red)">✗ ' + escHtml(e.message || 'check WiFi') + '</span>'; return; }
+  var par = rvoParent(q), fam = {};
+  // grouped by the server's family (baseSku): one family = one calc, so its numbers are taken once
+  d.rows.forEach(function (r) { var b = String(r.baseSku || rvoParent(r.sku)).toUpperCase(); if (rvoParent(b) === par || r.sku === q) (fam[b] = fam[b] || []).push(r); });
+  var keys = Object.keys(fam);
+  if (!keys.length) { st.textContent = ''; out.innerHTML = '<div class="iempty" style="padding:14px;color:var(--text3)">No sales of <b>' + escHtml(par) + '</b> in the last ' + escHtml(String((d.calc && d.calc.days) || (document.getElementById('rvo-days') || {}).value || 90)) + ' days on any channel — nothing to order. (Its stock: SKU Mgr.)</div>'; return; }
+  var f0 = function (x) { return Math.round(+x || 0).toLocaleString('en-US'); };
+  st.textContent = 'Worked out ' + new Date(RLK.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · lead time ' + escHtml((document.getElementById('rvo-lead') || {}).value || 3) + ' mo · order for ' + escHtml((document.getElementById('rvo-cover') || {}).value || 3) + ' mo';
+  out.innerHTML = keys.map(function (b) {
+    var S = rlkSum(fam[b]), T = S.T, c = S.c;
+    var tile = function (lab, v, sub, col) { return '<div style="flex:1;min-width:120px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--bg2)"><div style="font-size:11px;color:var(--text3)">' + lab + '</div><div style="font-size:20px;font-weight:800;color:' + (col || 'var(--text)') + '">' + v + '</div><div style="font-size:11px;color:var(--text3)">' + (sub || '') + '</div></div>'; };
+    var th = function (t, al) { return '<th style="padding:5px 8px;text-align:' + (al || 'right') + ';font-size:11px;color:var(--text3);white-space:nowrap">' + t + '</th>'; };
+    var td = function (v, x) { return '<td style="padding:5px 8px;text-align:right;font-family:var(--mono);' + (x || '') + '">' + v + '</td>'; };
+    return '<div class="rlk-fam" style="margin:10px 0 18px">'
+      + '<div style="font-size:17px;font-weight:800;margin-bottom:6px">' + escHtml(b) + ' <span style="font-size:12px;font-weight:400;color:var(--text3)">' + escHtml(String((fam[b][0] && fam[b][0].description) || '').slice(0, 80)) + '</span></div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+      + tile('🛒 Sold last 30 days', f0(T.p30) + ' pcs') + tile('🛒 Sold last 90 days', f0(T.p90) + ' pcs', f0(T.p90 / 3) + ' a month')
+      + tile('🏬 Left in stock', f0(T.shelf + T.fba) + ' pcs', 'shelves ' + f0(T.shelf) + ' · Amazon ' + f0(T.fba)) + tile('🚢 On the sea', f0(T.sea) + ' pcs') + tile('🏭 Still making', f0(T.making) + ' pcs')
+      + tile('🧾 We recommend ordering', f0(T.orderPcs) + ' pcs', c.famNeed != null ? 'needs ' + f0(c.famNeed) + ' pcs, rounded up to whole cases' : '', T.orderPcs > 0 ? 'var(--accent,#2563eb)' : 'var(--green,#0e7f3e)') + '</div>'
+      + '<div style="overflow-x:auto;margin-top:8px"><table style="border-collapse:collapse;font-size:12.5px;min-width:100%"><thead><tr>' + th('Part #', 'left') + th('🛒 30 days') + th('🛒 90 days') + th('🏬 Shelves') + th('🅰 At Amazon') + th('🚢 On the sea') + th('🏭 Still making') + th('🧾 Recommend') + '</tr></thead><tbody>'
+      + S.lines.map(function (L) { return '<tr style="border-top:1px solid var(--border)' + (rvoParent(q) !== q && L.sku === q ? ';background:#fef9c3' : '') + '"><td style="padding:5px 8px;font-family:var(--mono);font-weight:700;white-space:nowrap">' + escHtml(L.sku) + (L.urgent ? ' <span style="color:var(--red);font-size:11px">🔥 URGENT</span>' : '') + '</td>'
+        + td(f0(L.p30)) + td(f0(L.p90) + (L.ch.length ? '<div style="font-size:10.5px;color:var(--text3)">' + L.ch.map(function (x) { return escHtml(x.ch) + ' ' + f0(x.p90); }).join(' · ') + '</div>' : ''))
+        + td(f0(L.shelf)) + td(f0(L.fba)) + td(f0(L.sea)) + td(f0(L.making))
+        + td(L.disc ? '<span style="color:#6b7280">🚫 discontinued</span>' : L.orderUnits == null ? '<span style="color:var(--text3)">—</span>' : L.orderUnits ? '<b>' + f0(L.orderPcs) + ' pcs</b><div style="font-size:10.5px;color:var(--text3)">' + f0(L.orderUnits) + ' × =' + escHtml(String(L.pack)) + '</div>' : '0') + '</tr>'; }).join('')
+      + '<tr style="border-top:2px solid var(--text3);font-weight:800"><td style="padding:5px 8px">Total</td>' + td(f0(T.p30)) + td(f0(T.p90)) + td(f0(T.shelf)) + td(f0(T.fba)) + td(f0(T.sea)) + td(f0(T.making)) + td(f0(T.orderPcs) + ' pcs') + '</tr>'
+      + '</tbody></table></div>'
+      + '<div style="font-size:11px;color:var(--text3);margin-top:4px">All in pieces. Every piece counted once (shelves + Amazon + on the sea + still making = ' + f0(T.have) + ' pcs' + (c.famHave != null ? (Math.abs(T.have - c.famHave) <= S.lines.length ? ' ✅ the same as 🧾 Reorder' : ' ⚠ 🧾 Reorder has ' + f0(c.famHave)) : '') + '). — = no order row (sold under another pack size).</div></div>';
+  }).join('');
+}
 function roTab(name) {
-  ['upload','jq','eff','po','ai','skumap','podash','reorder','listings'].forEach(function(t){
+  ['upload','jq','eff','po','ai','skumap','podash','reorder','listings','look'].forEach(function(t){
     document.getElementById('ro-tab-'+t).className='sales-tab-btn'+(t===name?' active':'');
     document.getElementById('ro-panel-'+t).className='sales-panel'+(t===name?' active':'');
   });
@@ -6561,6 +6636,7 @@ function roTab(name) {
   if (name==='podash' && !document.getElementById('podash-wrap').dataset.loaded) loadPORecommendations();
   if (name==='reorder' && !RVO.loaded) rvoLoad();
   if (name==='listings' && !RLS.loaded) rlsLoad();
+  if (name==='look') setTimeout(function () { var q = document.getElementById('rlk-q'); if (q) q.focus(); }, 30);
   if (name==='ai' && CALC.jqVendor.length && !document.getElementById('ro-ai-auto-body').dataset.loaded) {
     runAutoInsights('ro');
   }
@@ -7268,6 +7344,6 @@ function salesToast(msg, type) {
 })();
 </script>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261206p"></script>
+<script src="xf-access.js?v=20261206a"></script>
 </body>
 </html>
