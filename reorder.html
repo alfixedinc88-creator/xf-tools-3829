@@ -2147,6 +2147,8 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
         <label style="display:flex;align-items:center;gap:5px">Search:
           <input type="text" id="rvo-q" placeholder="Part #, e.g. 27-3-1" oninput="rvoRender()" style="width:150px;font-size:12px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);font-family:var(--mono)"></label>
         <label style="display:flex;align-items:center;gap:5px" title="Change part #, description, vendor, UPCs, ASIN and case qty right in the table, then 💾 Save all"><input type="checkbox" id="rvo-inline" onchange="rvoInlToggle(this.checked)"> ✏️ Edit in table</label>
+        <!-- 🖥 Owner (2026-12-06): "I want to see all, I don't have to scroll over to see the rest" -->
+        <label style="display:flex;align-items:center;gap:5px" title="The whole table fits the screen: the 🚢 on-the-way columns go into one On the way column, the 2 UPC columns into one, narrower columns. Untick for the wide table."><input type="checkbox" id="rvo-fit" onchange="rvoFitSet(this.checked)"> 🖥 Fit to screen</label>
         <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="rvo-all" onchange="rvoRender()"> Show parts that don't need ordering</label>
         <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="rvo-problems" onchange="rvoRender()"> Only rows with ⚠ problems</label>
         <label style="display:flex;align-items:center;gap:5px" title="Part #s more than one vendor sells — check which vendor each one goes to before downloading"><input type="checkbox" id="rvo-multiv" onchange="rvoRender()"> Only parts with 🔀 more than one vendor</label>
@@ -4194,6 +4196,7 @@ function rvoVisible() {
 // browser; clicking a header sorts by it (again = reverse).
 var RVO_SORT = { k: null, dir: 1 }, RVO_W = {};
 try { RVO_W = JSON.parse(localStorage.getItem('rvo_widths') || '{}') || {}; } catch (e) { RVO_W = {}; }
+var RVO_WF = {}; try { RVO_WF = JSON.parse(localStorage.getItem('rvo_widths_fit') || '{}') || {}; } catch (e) { RVO_WF = {}; } // 🖥 Fit to screen keeps its own widths
 function rvoCols() {
   var miss = function (v) { return v ? escHtml(v) : '<span style="color:var(--red)">—</span>'; };
   var cols = [
@@ -4258,7 +4261,28 @@ function rvoCols() {
     { k: 'note', label: 'Note', w: 260, wrap: true, sort: function (r) { return r.note || '~'; }, cell: function (r) { var ed = RVO.edits[r.sku] != null;
       return '<span style="font-size:11px;color:var(--text3)">' + escHtml((ed ? 'Changed by hand (was ' + r.orderUnits + ')' + (r.note ? ' · ' : '') : '') + (r.note || '')) + '</span>'; } }
   );
-  return cols;
+  return rvoFitOn() ? rvoFitCols(cols, titles) : cols;
+}
+// 🖥 Fit to screen (owner 2026-12-06: "I want to see all, I don't have to scroll over to see the rest"). The same rows, numbers and
+// buttons — only laid out narrower: each 🚢 / 🏭 on-the-way title goes inside the On the way column (one line each), the outside box and
+// inside bag UPCs share one column, shorter headers (the full name is the tooltip). Untick → the wide table, exactly as before.
+function rvoFitOn() { try { return localStorage.getItem('rvo_fit') !== '0'; } catch (e) { return true; } }
+function rvoFitSet(on) { try { localStorage.setItem('rvo_fit', on ? '1' : '0'); } catch (e) {} rvoRender(); }
+var RVO_FITW = { chk: 36, edit: 112, sku: 195, asin: 100, desc: 160, vendor: 72, upc: 118, sold: 62, mo: 66, stock: 92, fba: 58, incTot: 140, need: 72, 'case': 76, order: 86, note: 240 };
+var RVO_FITL = { sold: 'Sold', mo: 'Per mo', stock: 'In stock', fba: 'FBA', 'case': 'Case' };
+function rvoFitCols(cols, titles) {
+  var ou = cols.filter(function (c) { return c.k === 'oupc'; })[0], iu = cols.filter(function (c) { return c.k === 'iupc'; })[0], out = [];
+  cols.forEach(function (c) {
+    if (/^inc\d+$/.test(c.k) || c.k === 'iupc') return;
+    if (c.k === 'oupc' && ou && iu) { c = { k: 'upc', label: 'UPC box / bag', tip: 'Outside box UPC (top), inside bag UPC (below)', sort: ou.sort,
+      cell: function (r) { return '<div title="Outside box UPC">' + ou.cell(r) + '</div><div title="Inside bag UPC">' + iu.cell(r) + '</div>'; } }; }
+    else if (c.k === 'incTot') { var c0 = c; c = Object.assign({}, c0, { wrap: true, cell: function (r) {
+      return c0.cell(r) + titles.filter(function (t) { return (r.incoming || {})[t.title]; }).map(function (t) {
+        return '<div style="font-size:10px;color:#1A56DB;white-space:normal" title="On the way — ' + escHtml(t.title) + '">' + (t.stage === 'production' ? '🏭 ' : '🚢 ') + escHtml(t.title) + ': <b>' + fmt0(r.incoming[t.title]) + '</b></div>'; }).join(''); } }); }
+    else if (RVO_FITL[c.k]) c = Object.assign({}, c, { label: RVO_FITL[c.k], tip: c.tip || c.label });
+    out.push(c);
+  });
+  return out;
 }
 function rvoSortBy(k) {
   if (RVO_SORT.k === k) RVO_SORT.dir = -RVO_SORT.dir; else { RVO_SORT.k = k; RVO_SORT.dir = 1; }
@@ -4309,8 +4333,9 @@ function rvoRender() {
   var sc = RVO_SORT.k && cols.find(function (c) { return c.k === RVO_SORT.k && c.sort; });
   if (sc) rows = rows.slice().sort(function (a, b) { var x = sc.sort(a), y = sc.sort(b);
     return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * RVO_SORT.dir; });
-  var width = 0;
-  var html = '<table style="table-layout:fixed;border-collapse:collapse"><colgroup>' + cols.map(function (c) { var w = RVO_W[c.k] || c.w; width += w; return '<col data-k="' + c.k + '" style="width:' + w + 'px">'; }).join('') + '</colgroup><thead><tr>'
+  var width = 0, fit = rvoFitOn(), WS = fit ? RVO_WF : RVO_W;
+  var fitBox = document.getElementById('rvo-fit'); if (fitBox) fitBox.checked = fit;
+  var html = '<table style="table-layout:fixed;border-collapse:collapse"><colgroup>' + cols.map(function (c) { var w = WS[c.k] || (fit && RVO_FITW[c.k]) || c.w; width += w; return '<col data-k="' + c.k + '" style="width:' + w + 'px">'; }).join('') + '</colgroup><thead><tr>'
     + cols.map(function (c) {
       var arrow = RVO_SORT.k === c.k ? (RVO_SORT.dir > 0 ? ' ▲' : ' ▼') : '';
       // Owner: "when we scroll down the list, keep the Part # / FBA ASIN / Description header line so we still see which column is what".
@@ -4325,20 +4350,20 @@ function rvoRender() {
   });
   var wrap = document.getElementById('rvo-wrap');
   wrap.innerHTML = html + '</tbody></table>';
-  var table = wrap.querySelector('table'); table.style.width = width + 'px';
+  var table = wrap.querySelector('table'); if (fit) { table.style.width = '100%'; table.style.minWidth = width + 'px'; } else table.style.width = width + 'px';
   wrap.querySelectorAll('.rvo-rz').forEach(function (h) {
     h.addEventListener('mousedown', function (e) {
       e.preventDefault(); e.stopPropagation();
       var k = h.dataset.k, col = table.querySelector('col[data-k="' + k + '"]'), start = e.clientX, w0 = col.offsetWidth || parseInt(col.style.width, 10), t0 = table.offsetWidth;
       h.style.borderRightColor = 'var(--accent)';
-      var move = function (ev) { var w = Math.max(30, w0 + ev.clientX - start); col.style.width = w + 'px'; table.style.width = (t0 + w - w0) + 'px'; RVO_W[k] = w; };
+      var move = function (ev) { var w = Math.max(30, w0 + ev.clientX - start); col.style.width = w + 'px'; if (fit) table.style.minWidth = (t0 + w - w0) + 'px'; else table.style.width = (t0 + w - w0) + 'px'; WS[k] = w; };
       var up = function () { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); h.style.borderRightColor = 'transparent';
-        try { localStorage.setItem('rvo_widths', JSON.stringify(RVO_W)); } catch (x) {} };
+        try { localStorage.setItem(fit ? 'rvo_widths_fit' : 'rvo_widths', JSON.stringify(WS)); } catch (x) {} };
       document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
     });
   });
 }
-function rvoResetWidths() { RVO_W = {}; try { localStorage.removeItem('rvo_widths'); } catch (e) {} rvoRender(); }
+function rvoResetWidths() { RVO_W = {}; RVO_WF = {}; try { localStorage.removeItem('rvo_widths'); localStorage.removeItem('rvo_widths_fit'); } catch (e) {} rvoRender(); }
 function rvoRenderIncoming(titles) {
   var box = document.getElementById('rvo-inc');
   RVO.incTitles = titles; rvoStageUi();
