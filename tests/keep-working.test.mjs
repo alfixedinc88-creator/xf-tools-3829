@@ -17385,5 +17385,39 @@ console.log('\n📊 Reorder: "Why this much?" — needed − what we have, in $ 
       && /key: 'whytotal'[^\n]*sel: '\.rvo-why'/.test(rfW(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')) && /\+ rvoWhyHtml\(inOrder\)/.test(ro), h.slice(0, 2500));
 }
 
+// Owner (2026-12-06, the UPC problem pop-up): "I want to be able to click it as discontinued" (202-4-10=10XX, 202-4-10=2XX with no UPC).
+console.log('\n🚫 Vendor download UPC pop-up: 🚫 Discontinue on each row → never ordered again + left out of this file; ↩ Undo');
+{
+  const { readFileSync: rfDC } = await import('node:fs');
+  const rh = rfDC(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoUpcAmzSave(amz, btn, st, msg) {'), rh.indexOf('async function rvoCsv() {'));
+  const els = {}, mk = (id) => els[id] = els[id] || { id, style: {}, textContent: '', innerHTML: '', onclick: null, disabled: false, attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, select() {}, addEventListener() {}, closest() { return null; }, firstChild: { style: {}, innerHTML: '' } };
+  const ins = [0, 1].flatMap(i => ['out', 'inn'].map(k => Object.assign(mk('in' + i + k), { attrs: { 'data-i': String(i), 'data-k': k }, value: '' })));
+  const ones = [0, 1].map(i => Object.assign(mk('one' + i), { attrs: { 'data-i': String(i) } })), discs = [0, 1].map(i => Object.assign(mk('disc' + i), { attrs: { 'data-i': String(i) }, textContent: '🚫 Discontinue' }));
+  [0, 1].forEach(i => mk('msg' + i));
+  const ov = { style: {}, remove() { ov.gone = true; }, set innerHTML(h) {}, querySelectorAll(q) { if (q === '.rvo-upcfix-in') return ins; if (q === '.rvo-upcfix-one') return ones; if (q === '.rvo-upcfix-disc') return discs; const m = q.match(/data-i="(\d)"/); return m ? [els['in' + m[1] + 'out'], els['in' + m[1] + 'inn'], els['one' + m[1]]] : []; },
+    querySelector(q) { let m = q.match(/rvo-upcfix-in\[data-i="(\d)"\]\[data-k="(\w+)"\]/); if (m) return els['in' + m[1] + m[2]]; m = q.match(/rvo-upcfix-one\[data-i="(\d)"\]/); if (m) return els['one' + m[1]]; m = q.match(/rvo-upcfix-msg\[data-i="(\d)"\]/); if (m) return els['msg' + m[1]]; return null; } };
+  const doc = { getElementById: (id) => id === 'rvo-upcfix' ? null : mk(id), createElement: () => ov, body: { appendChild() {} } };
+  const calls = [];
+  const wFetch = (u, o) => { const b = JSON.parse(o.body); calls.push(u.replace('https://w', '') + ':' + (b.part ? b.part + '/' + b.on + '/' + b.note : (b.rows || []).map(r => r.part).join('+')));
+    return Promise.resolve({ json: () => b.part ? { ok: true, part: b.part } : b.dryRun ? { ok: true, rows: b.rows.map(r => ({ part: r.part, status: 'ok' })) } : { ok: true, saved: b.rows.map(r => ({ part: r.part })) } }); };
+  const list = [{ sku: '202-4-10=10XX', src: { kind: 'fba' } }, { sku: '202-4-10=2XX', src: { kind: 'fba' } }];
+  let result = null;
+  const ask = new Function('document', 'window', 'escHtml', 'rvoUpcSrcHtml', 'wFetch', 'W', 'showToast', 'rvoUpcOkPost', 'rvoRowUpcSet', 'confirm', 'prompt', 'alert', 'setTimeout', src + '; return rvoUpcFixAsk;')(
+    doc, {}, v => String(v), () => '', wFetch, 'https://w', () => {}, () => {}, () => {}, () => true, () => 'sells too slow', () => {}, () => 0);
+  ask(list).then(v => { result = v; });
+  await discs[0].onclick(); await discs[1].onclick(); await discs[1].onclick(); // 2nd: discontinue, then ↩ Undo
+  const after = calls.join(), t0 = discs[0].textContent, t1 = discs[1].textContent, m0 = els.msg0.firstChild.innerHTML;
+  els.in0out.value = '00840428935115'; els.in1out.value = '00840428935122'; calls.length = 0;
+  await els['rvo-upcfix-save'].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  check('🚫 Discontinue on a row: asks why → the same save as the planner\'s 🚫 (/reorder/fix/discontinued, kept in 🕘 History) → "left out of this file", its boxes off; ↩ Undo sells it again; 💾 Save all skips the discontinued row',
+    after === '/reorder/fix/discontinued:202-4-10=10XX/true/sells too slow,/reorder/fix/discontinued:202-4-10=2XX/true/sells too slow,/reorder/fix/discontinued:202-4-10=2XX/false/'
+      && t0 === '↩ Undo' && t1 === '🚫 Discontinue' && list[0].discontinued && !list[1].discontinued && /left out of this file/.test(m0) && els.in0out.disabled
+      && calls.join() === '/inventory/upc-manager/save:202-4-10=2XX,/inventory/upc-manager/save:202-4-10=2XX' && result === true, { after, t0, t1, calls, result });
+  check('…the vendor file leaves the discontinued part # out (rows filtered after the pop-up, the same as a 🚫 planner row: rvoQty = 0)',
+    /var discNow = rows\.filter\(function \(r\) \{ return r\.discontinued; \}\); if \(discNow\.length\) \{ rows = rows\.filter\(function \(r\) \{ return !r\.discontinued; \}\);/.test(rh)
+      && /function rvoQty\(r\) \{ return r\.discontinued \? 0 :/.test(rh), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
