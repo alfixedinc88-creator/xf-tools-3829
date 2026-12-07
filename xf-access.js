@@ -41,7 +41,8 @@ document.addEventListener('input', function (e) {
       { key: 'oos', label: '📊 Stock Levels', sel: '.tabitem[onclick="switchTab(\'oos\')"]', parts: [
         { key: 'logpo', label: '📋 Log PO Placed', sel: '#pane-oos .oos-header > div > button[onclick*="po-log-form"], #po-log-form' },
         { key: 'del', label: '🗑 Delete part #s not used anymore (managers)', sel: '#so-del-bar, #res-oos .so-pick, #res-oos th:has(> input[onclick*="soPickAll"])' },
-        { key: 'hidden', label: '🙈 Hidden part #s (👁 Show again)', sel: '#res-oos .so-hidden' } ] } ] },
+        { key: 'hidden', label: '🙈 Hidden part #s (👁 Show again)', sel: '#res-oos .so-hidden' },
+        { key: 'why', label: '🧾 On the order? (what Reorder does with an out / low part, and why)', sel: '#res-oos .so-why-h, #res-oos .so-why' } ] } ] },
     { key: 'awd', file: 'awd.html', name: '🚛 AWD Planner', needs: 'Ops / Mgmt', card: card('awd.html'), tabs: [
       { key: 'upload', label: 'Import Reports', sel: '#tab-upload', parts: [
         { key: 'amzsync', label: '⚡ Sync from Amazon', sel: '#page-upload div:has(> #awd-amazon-sync-btn)' },
