@@ -6399,6 +6399,13 @@ console.log('\n📅 Stock Levels: Lasts (parent #) — every pack size together 
   g.window.soSetDays('d120p'); const f2 = run();
   check('…"Each part #" clears the days filter; a Lasts button always goes back to the parent # list; the Out / Low buttons clear it too',
     f.parts.split(',').length > 9 && f2.parts === '10-1-5' && /oosSetStockFilter = function\(f, btn\) \{\n  _oosStockFilter = f; _soDays = '';/.test(wh), [f.parts, f2.parts]);
+  // Owner (2026-12-07): "I can just click on In Stock to see what we have and how long it will last for each SKU, already broken down 30/60/90/120"
+  g.window.oosSetStockFilter('in'); const gi = run(), heads = [...gi.h.matchAll(/class="so-days-grp"><td[^>]*>([^<]*)<\/td>/g)].map(m => m[1]);
+  check('🟢 In Stock (parent #s) comes in groups by how long it lasts, shortest first: ≤ 30 (10-1-1) · 31–60 (10-1-2) · 61–90 · 91–120 · 120+ · no sales · can\'t tell',
+    gi.parts === '10-1-1,10-1-2,10-1-3,10-1-4,10-1-5,10-1-7,10-1-8' && heads.length === 7 && heads[0] === '📅 Lasts ≤ 30 days — 1 parent #' && heads[1] === '📅 Lasts 31–60 days — 1 parent #'
+      && heads[5] === '📅 Lasts no sales — 1 parent #' && /colspan="9"/.test(gi.h), [gi.parts, heads]);
+  g.window.oosSetStockFilter('all'); const ga = run();
+  check('…only In Stock is grouped (All / Out / Low keep their order, no group rows)', !/so-days-grp/.test(ga.h), null);
   const xa = rfDY(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
   check('…🧩 Pages & Tabs has a check mark for it (Stock Levels → 📅 Lasts)', /key: 'days', label: '📅 Lasts \(parent #\)[^']*', sel: '#res-oos \.so-days'/.test(xa), null);
 }

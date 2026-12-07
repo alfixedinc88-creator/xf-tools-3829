@@ -2919,6 +2919,12 @@ function renderOOS() {
   var order = { out: 0, link: 1, low: 2, in: 3 }, subOrder = { none: 0, ordered: 1, shipped: 2, disc: 3 }; // nothing coming first
   if (_soDays) items.sort(function(a, b) { return (a.daysX == null ? 1e12 : a.daysX) - (b.daysX == null ? 1e12 : b.daysX) || a.parent.localeCompare(b.parent, undefined, { numeric: true }); });
   else items.sort(function(a, b) { return order[a.status] - order[b.status] || ((a.status === 'out' || a.status === 'low') ? subOrder[a.sub] - subOrder[b.sub] : 0) || (a.status === 'low' ? a.daysLeft - b.daysLeft : 0) || a.parent.localeCompare(b.parent, undefined, { numeric: true }) || a.pack - b.pack; });
+  // 📅 Owner (2026-12-07): "I can just click on In Stock to see what we have and how long it will last for each SKU, already broken down 30 / 60 /
+  // 90 / 120" — 🟢 In Stock on the parent # page comes in groups by how long it lasts (the 📅 Lasts basis), shortest first.
+  var soGrp = _soView === 'parent' && _oosStockFilter === 'in' && !_soDays, grpN = {};
+  if (soGrp) { var bo = {}; SO_DAYS.forEach(function(x, k) { bo[x[0]] = k; });
+    items.sort(function(a, b) { return (bo[a.daysB] || 0) - (bo[b.daysB] || 0) || (a.daysX == null ? 1e12 : a.daysX) - (b.daysX == null ? 1e12 : b.daysX) || a.parent.localeCompare(b.parent, undefined, { numeric: true }); });
+    items.forEach(function(r) { grpN[r.daysB] = (grpN[r.daysB] || 0) + 1; }); }
   document.querySelectorAll('#oos-num').forEach(function(el) { el.textContent = items.length.toLocaleString(); });
 
   var T = _SO.totals, C = _SO.check || {};
@@ -2988,7 +2994,10 @@ function renderOOS() {
     + '<thead><tr>' + (linkShown.length ? '<th style="width:28px"><input type="checkbox" title="Tick every row shown that can be deleted" onclick="soPickAll(this.checked)"' + (_soPick.length && _soPick.length === linkShown.length ? ' checked' : '') + '></th>' : '') + '<th>' + (_soView === 'parent' ? 'Parent #' : 'Part #') + '</th><th>Product Name</th><th>Vendor</th><th>🏬 In stock now<br><span style="font-weight:400">SKU Mgr</span></th>'
     + '<th>🚢 Shipped — on the water<br><span style="font-weight:400">container, not received yet</span></th><th>🏭 Ordered — not shipped yet<br><span style="font-weight:400">vendor still owes</span></th>'
     + '<th>Sold<br><span style="font-weight:400">30 d / 90 d pcs</span></th><th>Lasts</th><th>Status</th></tr></thead><tbody>';
+  var lastB = null, nCol = 9 + (linkShown.length ? 1 : 0);
   items.forEach(function(r) {
+    if (soGrp && r.daysB !== lastB) { lastB = r.daysB; var lb = (SO_DAYS.filter(function(x) { return x[0] === r.daysB; })[0] || ['', r.daysB])[1];
+      html += '<tr class="so-days-grp"><td colspan="' + nCol + '" style="background:var(--bg2);font-weight:800;font-size:13px;padding:8px 10px;border-top:2px solid var(--border)">📅 Lasts ' + soEsc(lb) + ' — ' + grpN[r.daysB] + ' parent #' + (grpN[r.daysB] === 1 ? '' : 's') + '</td></tr>'; }
     var st = r.status === 'out' ? '<span class="badge badge-red">Out of Stock' + SO_SUB[r.sub] + '</span>' + (r.comingPcs > 0 ? '<div style="font-size:11px;color:var(--accent)">' + soN(r.comingPcs) + ' pcs coming</div>' : r.sub === 'ordered' ? '<div style="font-size:11px;color:var(--accent)">📋 PO placed</div>' : '<div style="font-size:11px;color:var(--red)">nothing coming</div>')
       : r.status === 'low' ? '<span class="badge badge-orange">Low Stock' + SO_SUB[r.sub] + '</span>' + (r.comingPcs > 0 ? '<div style="font-size:11px;color:var(--accent)">' + soN(r.comingPcs) + ' pcs coming</div>' : '')
       : r.status === 'link' ? '<span class="badge badge-purple">🔗 Not linked</span><div style="font-size:11px;color:var(--text3)">tap the part # to link it</div>'
