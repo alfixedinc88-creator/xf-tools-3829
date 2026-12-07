@@ -1700,7 +1700,7 @@ body {
 <!-- ═══ AWD PLANNER APP ═══ -->
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261207w"></script>
+<script src="xf-access.js?v=20261207h"></script>
 </body>
 <script>
 // ── Constants ────────────────────────────────────────────────────────────
@@ -2862,7 +2862,7 @@ function soWhy(r) {
     return '<span style="color:var(--green);font-weight:700">✅ On the order: ' + ord.map(function(x) { return soEsc(x.sku) + ' ' + n(x.orderUnits * (x.packSize || 1)) + ' pcs' + (x.vendor ? ' (' + soEsc(x.vendor) + ')' : ''); }).join(' · ') + '</span>'
       + (noV.length ? '<div style="color:var(--red);font-size:11px">⚠ ' + noV.map(function(x) { return soEsc(x.sku); }).join(', ') + ': NO vendor — not in any one vendor\'s sheet (pick its vendor in Reorder)</div>' : '');
   }
-  var c = rows[0].calc || {}, P = c.famPacks || [], sum = function(k) { return P.reduce(function(a, x) { return a + (x[k] || 0); }, 0); };
+  var c = (rows.filter(function(x) { return x.calc; })[0] || rows[0]).calc || {}, P = c.famPacks || [], sum = function(k) { return P.reduce(function(a, x) { return a + (x[k] || 0); }, 0); };
   var parts = [['🏬 our shelves', sum('shelfPcs')], ['🅰 at Amazon', sum('fbaPcs')], ['🚢 on the sea', sum('seaPcs')], ['🏭 still making', sum('makingPcs')]].filter(function(x) { return x[1] > 0; });
   return '<span style="color:var(--text2)">Not ordered — enough for now: has ' + n(c.famHave) + ' pcs' + (parts.length ? ' (' + parts.map(function(x) { return x[0] + ' ' + n(x[1]); }).join(' + ') + ')' : '') + ', needs ' + n(c.famTarget) + ' for ' + soEsc(c.horizon || 6) + ' months</span>';
 }
