@@ -6139,8 +6139,15 @@ async function rvoUpcAmzSave(amz, btn, st, msg) {
     if (x.kind !== 'fba' && !a.r.fbaSku) { bad++; msg(a.i, '✗ ' + escHtml(a.r.sku) + ' has no FBA listing — Amazon\'s barcode (ASIN / FNSKU) is only for an FBA listing. Type our UPC, or 📦 Order as… its FBA pack size.'); return; }
     if (a.asin && la && a.asin !== la) { bad++; msg(a.i, '✗ ASIN ' + escHtml(a.asin) + ' is not this listing\'s ASIN (' + escHtml(la) + ') — check it'); return; }
     var mine = lst.filter(function (y) { return U(y.part) === U(a.r.sku) || (la && U(y.asin) === la); });
-    var f = mine.filter(function (y) { return /^X0/i.test(y.fnsku || ''); })[0];
-    if (a.fnsku && f && U(f.fnsku) !== a.fnsku) { bad++; msg(a.i, '✗ FNSKU ' + escHtml(a.fnsku) + ' — Amazon has ' + escHtml(f.fnsku) + ' for this listing. Check it.'); return; }
+    // 🏷 Owner (2026-12-07, 23-3-1=2 with X003CUV36L: "Amazon has X003CWMOQ7 for this listing — why? we checked, X003CUV36L is the right one"): several
+    // of our SKUs can be on ONE ASIN, each with its OWN FNSKU — the check took the first one of them. Now: this listing's own FNSKU first; any FNSKU of
+    // our listings on this ASIN is fine; only one that is none of them is wrong — and every FNSKU is shown with the SKU it belongs to.
+    var x0 = mine.filter(function (y) { return /^X0/i.test(y.fnsku || ''); });
+    var own = x0.filter(function (y) { return U(y.sku) === U(a.r.sku) || U(y.part) === U(a.r.sku); });
+    var f = own[0] || x0[0];
+    if (a.fnsku && x0.length && !x0.some(function (y) { return U(y.fnsku) === a.fnsku; })) { bad++;
+      msg(a.i, '✗ FNSKU ' + escHtml(a.fnsku) + ' is not on Amazon for this ASIN — Amazon has: ' + x0.map(function (y) { return escHtml(U(y.fnsku)) + ' (' + escHtml(y.sku || y.part) + ')'; }).join(', ') + '. Check it.'); return; }
+    if (a.fnsku) f = x0.filter(function (y) { return U(y.fnsku) === a.fnsku; })[0] || f;
     a.asin = a.asin || la; a.fnsku = a.fnsku || (f ? U(f.fnsku) : ''); a.skus = mine.length ? mine.map(function (y) { return U(y.sku); }) : [U(a.r.sku)];
     a.skus.forEach(function (k) { items.push({ sku: k, asin: a.asin, amazon: true }); });
   });

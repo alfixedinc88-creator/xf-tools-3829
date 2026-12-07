@@ -17347,6 +17347,32 @@ console.log('\n🏷 Vendor download UPC pop-up: ASIN / FNSKU typed → saved as 
   sq.prepare("DELETE FROM fba_catalog WHERE sku = '930-4-1=5XX'").run();
 }
 
+// Owner (2026-12-07, 23-3-1=2, ASIN B0B9KYSGV1): "why? but I check the X003CUV36L we put it there it was the right one?" — the pop-up said
+// "Amazon has X003CWMOQ7 for this listing": two of our SKUs are on that ONE ASIN, each with its own FNSKU, and the check took the first one.
+console.log('\n🏷 Vendor download UPC pop-up: two of our SKUs on one ASIN → this listing\'s own FNSKU is right; only an FNSKU of none of them is wrong');
+{
+  const { readFileSync: rfFN } = await import('node:fs');
+  const rh = rfFN(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoUpcAmzSave(amz, btn, st, msg) {'), rh.indexOf('function rvoUpcFixAsk(list) {'));
+  const list = [{ sku: '23-3-1=2X', part: '23-3-1=2X', asin: 'B0B9KYSGV1', fnsku: 'X003CWMOQ7' }, { sku: '23-3-1=2', part: '23-3-1=2', asin: 'B0B9KYSGV1', fnsku: 'X003CUV36L' }];
+  const run = async (fnsku) => {
+    const msgs = [], added = [], saved = [];
+    const wFetch = (u, o) => { if (o && o.body) saved.push(JSON.parse(o.body).items.map(x => x.sku).join('+'));
+      return Promise.resolve({ json: () => /amazon-barcode$/.test(u) ? { ok: true, list } : { ok: true } }); };
+    const save = new Function('wFetch', 'W', 'escHtml', 'window', src + '; return rvoUpcAmzSave;')(wFetch, 'https://w', v => String(v), { rvoAmzAdd: (p, a, f) => added.push(p + ':' + a + ':' + f) });
+    const st = { textContent: '', innerHTML: '' };
+    const ok = await save([{ i: 0, asin: 'B0B9KYSGV1', fnsku, r: { sku: '23-3-1=2', src: { kind: 'fba', asin: 'B0B9KYSGV1' } } }], null, st, (i, h) => msgs.push(h));
+    return { ok, msg: msgs.join(), added: added.join(), saved: saved.join() };
+  };
+  const good = await run('X003CUV36L'), none = await run(''), wrong = await run('X009ZZZZZZ');
+  check('23-3-1=2 typed with X003CUV36L (its own FNSKU; 23-3-1=2X on the same ASIN has X003CWMOQ7) → ✓ saved with X003CUV36L, no "✗"',
+    good.ok === true && good.added === '23-3-1=2:B0B9KYSGV1:X003CUV36L' && /inside bag = FNSKU X003CUV36L/.test(good.msg) && !/✗/.test(good.msg), good);
+  check('…no FNSKU typed → this listing\'s own FNSKU (X003CUV36L) is used, never the other SKU\'s X003CWMOQ7',
+    none.ok === true && none.added === '23-3-1=2:B0B9KYSGV1:X003CUV36L', none);
+  check('…an FNSKU that is none of ours on this ASIN → ✗, nothing saved, and every FNSKU is listed with its SKU',
+    wrong.ok === false && wrong.saved === '' && /✗ FNSKU X009ZZZZZZ is not on Amazon for this ASIN — Amazon has: X003CWMOQ7 \(23-3-1=2X\), X003CUV36L \(23-3-1=2\)/.test(wrong.msg), wrong);
+}
+
 // Owner (2026-12-06): "Reorder: order for 3 months, lead time 3 months — why is it so little? only ~$50k, normally up to $300k".
 // 📊 Why this much? shows, in $, the sales for (lead + order for) months and everything taken off: shelves, Amazon, 🚢 on the water,
 // 🏭 still owed — and flags an old container / order still counted (e.g. came in by hand, not 📦 Received → counted twice).
