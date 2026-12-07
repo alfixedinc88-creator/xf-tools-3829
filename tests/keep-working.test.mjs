@@ -17979,6 +17979,12 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   const oosDesc = [...(shown || '').matchAll(/class="rvo-oos-desc"[^>]*>(.*?)<\/td>/g)].map(m => m[1]);
   check('…each part # has its Description: 202-1-7 → its SKU Mgr / Products name (1/2&quot; Brass Ball Valve); 202-1-8 → the planner row\'s description (Gate valve 3/4&quot;); 202-2-4 none → "— no description"',
     /<th[^>]*>Description<\/th>/.test(shown) && oosDesc.length === 3 && oosDesc[0] === 'Gate valve 3/4"' && oosDesc[1] === '1/2" Brass Ball Valve' && /— no description/.test(oosDesc[2]), oosDesc);
+  // Owner (2026-12-07, 36-3-1): "why does it say no sales in 90 days? we do have orders coming in for 36-3-1" — sold as a pack size with no stock row
+  so.otherSales = { '202-1-7': { p30: 10, p90: 30, parts: { '202-1-7=2XX': { p30: 10, p90: 30 } } } }; F([{ sku: '202-2-5=10' }], 'JQ');
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const row717 = (shown || '').slice((shown || '').indexOf('>202-1-7<'), (shown || '').indexOf('>202-1-7<') + 900);
+  check('…a part sold as a pack size with no stock row (202-1-7=2XX 30 pcs in 90 days) → Sold 90 d 30, "sold as 202-1-7=2XX 30", and the why says it sold (not "no sales in the last 90 days")',
+    /<td[^>]*>30<div class="rvo-oos-soldas"[^>]*>sold as 202-1-7=2XX 30<\/div><\/td>/.test(row717) && /sold 30 pcs in 90 days but not on Reorder/.test(row717) && !/no sales in the last 90 days/.test(row717), row717.slice(0, 600));
   sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
