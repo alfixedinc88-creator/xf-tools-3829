@@ -2148,7 +2148,8 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
         <label style="display:flex;align-items:center;gap:5px" title="Time from ordering until it arrives in our warehouse">Lead time:
           <input type="number" id="rvo-lead" value="3" min="0" max="12" step="0.5" style="width:52px;font-size:12px;padding:4px 6px;border-radius:6px;border:1px solid var(--border)"> months</label>
         <span style="font-size:12px;color:var(--green);font-weight:700" title="Every pack size on our shelves (e.g. 27-3-1=25 counts toward 27-3-1=10X), FBA stock at Amazon, and everything on the way — always, each piece once">✅ Counts ALL our stock: every pack size on the shelves + FBA at Amazon + on the way</span>
-        <button class="btn btn-primary" style="font-size:12px" onclick="rvoLoad()">↻ Calculate</button>
+        <button class="btn btn-primary" id="rvo-calc-btn" style="font-size:12px" onclick="rvoLoad()">↻ Calculate</button>
+        <span id="rvo-calc-st" style="font-size:12px;font-weight:700"></span>
       </div>
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:12px;color:var(--text3)">
         <label style="display:flex;align-items:center;gap:5px">Vendor:
@@ -4033,6 +4034,16 @@ async function rvoLoad() {
     + '&fbaStock=1&otherPacks=1' // owner: all our stock always counts (no option)
     + (Object.keys(RVO.picks).length ? '&picks=' + encodeURIComponent(JSON.stringify(RVO.picks)) : '');
   g('rvo-wrap').innerHTML = '<div style="padding:20px;color:var(--text3);font-size:13px">Calculating…</div>';
+  // ⏳ Owner (2026-12-07): "after we click on Calculate, how do we know it is done or not?" — the button says ⏳ Calculating… (seconds counting)
+  // and can't be pressed twice; when it is done: ✓ Done (time) · N part #s next to it; ✗ in red if it failed.
+  var cb = g('rvo-calc-btn'), cs = g('rvo-calc-st'), t0 = Date.now(), tick = null;
+  var calcSt = function (h, c) { if (cs) { cs.innerHTML = h; cs.style.color = c || ''; } };
+  if (cb) { cb.disabled = true; cb.textContent = '⏳ Calculating…'; tick = setInterval(function () { cb.textContent = '⏳ Calculating… ' + Math.round((Date.now() - t0) / 1000) + 's'; }, 1000); }
+  calcSt('⏳ working — wait for ✓ Done', 'var(--text3)');
+  var calcEnd = function () { if (tick) clearInterval(tick); if (cb) { cb.disabled = false; cb.textContent = '↻ Calculate'; } };
+  // the boxes changed after ✓ Done → the numbers are old: say so next to the button
+  if (!RVO.calcWatch) { RVO.calcWatch = 1; ['rvo-days', 'rvo-cover', 'rvo-lead'].forEach(function (id) { var el = g(id); if (el) el.addEventListener(id === 'rvo-days' ? 'change' : 'input', function () {
+    var c = typeof rvoSetChanged === 'function' ? rvoSetChanged() : ''; if (!cb || cb.disabled) return; if (c) calcSt('⚙ Changed — press ↻ Calculate again', 'var(--orange,#b45309)'); else if (RVO.calcDone) calcSt(RVO.calcDone, 'var(--green,#0e7f3e)'); }); }); }
   try {
     var r = await wFetch(W + '/reorder/vendor-order?' + q);
     var d = await r.json();
@@ -4045,9 +4056,14 @@ async function rvoLoad() {
     rvoLoadOrders();
     g('rvo-cat').innerHTML = (d.catalog || []).length ? d.catalog.map(function (c) { return '<b>' + escHtml(c.vendor) + '</b> ' + fmt0(c.n) + ' part #s <span style="opacity:.7">(' + escHtml(String(c.at || '').slice(0, 10)) + ')</span>'; }).join(' · ') : 'none imported yet — import JQ / EFF info sheets for descriptions, UPCs and FBA ASINs';
     rvoRender();
+    calcEnd();
+    var nRows = (d.rows || []).length, at = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    RVO.calcDone = '✓ Done ' + at + ' · ' + nRows.toLocaleString('en-US') + ' part #' + (nRows === 1 ? '' : 's'); calcSt(RVO.calcDone, 'var(--green,#0e7f3e)');
+    if (typeof showToast === 'function') showToast('✓ Calculated — ' + nRows.toLocaleString('en-US') + ' part #' + (nRows === 1 ? '' : 's'));
     rvoLoadTitles();
     rvoSalesCheck();
-  } catch (e) { g('rvo-wrap').innerHTML = '<div style="padding:20px;color:var(--red);font-size:13px">✗ ' + escHtml(e.message) + '</div>'; }
+  } catch (e) { calcEnd(); calcSt('✗ Not done — ' + escHtml(e.message || 'check WiFi') + ' · press ↻ Calculate again', 'var(--red,#c52a1a)');
+    g('rvo-wrap').innerHTML = '<div style="padding:20px;color:var(--red);font-size:13px">✗ ' + escHtml(e.message) + '</div>'; }
 }
 // 📊 Owner (2026-10-07): "201-2-12 sold ~7,000 pcs, we have 1,000,000+, it still says buy a lot". The older weeks of sales
 // (the history import) were stored in PIECES, the weekly import in units → the planner multiplied pieces by the pack again.
