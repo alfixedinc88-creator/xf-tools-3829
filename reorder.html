@@ -6180,7 +6180,8 @@ function rvoUpcFixAsk(list) {
       + list.map(function (r, i) { return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 4px;font-family:var(--mono);font-weight:700">' + escHtml(r.sku) + '</td><td style="padding:5px 4px;color:var(--red,#c52a1a)">' + escHtml(why(r)) + '</td><td class="rvo-upcfix-src" style="padding:5px 4px;font-size:11.5px;max-width:230px">' + rvoUpcSrcHtml(r) + '</td>'
         + '<td style="padding:5px 4px">' + box(i, 'out', r.outsideUpc) + '</td><td style="padding:5px 4px">' + box(i, 'inn', r.insideUpc) + '</td>'
         + '<td style="padding:5px 4px"><button type="button" class="btn btn-secondary rvo-upcfix-one" data-i="' + i + '" style="font-size:11.5px;padding:4px 8px;white-space:nowrap">💾 Save</button>'
-        + '<button type="button" class="btn btn-secondary rvo-upcfix-disc" data-i="' + i + '" title="🚫 Discontinued: we stop selling it — never ordered again, left out of this file (kept in 🕘 History)" style="font-size:11px;padding:3px 7px;margin-top:4px;white-space:nowrap;color:#6b7280">🚫 Discontinue</button></td></tr>'
+        + '<button type="button" class="btn btn-secondary rvo-upcfix-disc" data-i="' + i + '" title="🚫 Discontinued: we stop selling it — never ordered again, left out of this file (kept in 🕘 History)" style="font-size:11px;padding:3px 7px;margin-top:4px;white-space:nowrap;color:#6b7280">🚫 Discontinue</button>'
+        + '<button type="button" class="btn btn-secondary rvo-upcfix-case" data-i="' + i + '" title="📦 Sold as a whole case of another part # (e.g. =50 is a case of =10): not ordered on its own — its Amazon sales are added to that part # and the vendor gets that part # (the same as 📦 on a planner row, kept in 🕘 History)" style="font-size:11px;padding:3px 7px;margin-top:4px;white-space:nowrap;color:#047857">📦 Whole case of…</button></td></tr>'
         + '<tr class="rvo-upcfix-msg" data-i="' + i + '" style="display:none"><td colspan="6" style="padding:0 4px 5px;font-size:11.5px"></td></tr>'; }).join('') + '</table></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--border)">'
       + '<span id="rvo-upcfix-st" style="flex:1;min-width:160px;font-size:12px;color:var(--text3);align-self:center"></span>'
@@ -6207,7 +6208,7 @@ function rvoUpcFixAsk(list) {
       var isA = function (v) { return /^B0[A-Z0-9]{8}$/.test(v); }, isF = function (v) { return /^X0[A-Z0-9]{8}$/.test(v); };
       list.forEach(function (r, i) {
         if (only != null && i !== only) return;
-        if (r.amzDone || r.discontinued) return;
+        if (r.amzDone || r.discontinued || r.caseOf) return;
         var ro = R(i, 'out'), rn = R(i, 'inn');
         if (isA(ro) || isF(ro) || isA(rn) || isF(rn)) { amz.push({ i: i, r: r, asin: isA(ro) ? ro : isA(rn) ? rn : '', fnsku: isF(rn) ? rn : isF(ro) ? ro : '' }); return; }
         var o = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="out"]') || {}).value), n = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="inn"]') || {}).value);
@@ -6248,7 +6249,40 @@ function rvoUpcFixAsk(list) {
         return true;
       } catch (e) { st.innerHTML = '<span style="color:var(--red,#c52a1a)">✗ Not saved — ' + escHtml(e.message || 'check WiFi') + '</span>'; btn.disabled = false; return false; }
     };
-    document.getElementById('rvo-upcfix-save').onclick = async function () { if (await saveRows(this)) end(true); };
+    // 📦 Owner (2026-12-07, 26-2-3=50 with no UPC): "I can also do the 26-2-3=50 as a whole case of 26-2-3=10". A part # set as a whole case here
+    // needs a new 🧾 Calculate (its sales move to the other part #), so 💾 Save all saves what was typed and says to Calculate again — no download
+    // of a file that still orders it on its own.
+    document.getElementById('rvo-upcfix-save').onclick = async function () {
+      var cs = list.filter(function (r) { return r.caseOf; }), st = document.getElementById('rvo-upcfix-st');
+      var ok = await saveRows(this);
+      if (cs.length) { if (ok || /Nothing typed/.test(st.textContent)) st.innerHTML = '<span style="color:var(--orange,#b45309)">📦 ' + cs.map(function (r) { return escHtml(r.sku) + ' → ' + escHtml(r.caseOf); }).join(', ')
+        + ' saved — this file still orders ' + (cs.length === 1 ? 'it' : 'them') + ' on ' + (cs.length === 1 ? 'its' : 'their') + ' own: <b>Cancel</b> → 🧾 <b>Calculate</b> → ⬇ download again.</span>'; return; }
+      if (ok) end(true); };
+    // 📦 Whole case of… (owner 2026-12-07, 26-2-3=50 → 26-2-3=10): the same /reorder/fix/case-of as 📦 on a planner row; ↩ undoes it.
+    [].slice.call(ov.querySelectorAll('.rvo-upcfix-case')).forEach(function (b) { b.onclick = async function () {
+      var i = +b.getAttribute('data-i'), r = list[i], base = String(r.sku || '').toUpperCase().split('=')[0], target = '';
+      if (!r.caseOf) {
+        var fam = ((typeof RVO !== 'undefined' && RVO.rows) || []).filter(function (x) { return x.baseSku === r.baseSku && x.sku !== r.sku; }).map(function (x) { return x.sku; });
+        var a = prompt('📦 Sold as a whole case\n\nIs ' + r.sku + ' sold as a whole case of another part #? Type that part # (same part ' + base + ', e.g. ' + base + '=10).\n'
+          + r.sku + ' is then not ordered — its Amazon sales and Amazon stock are added to that part #, and the vendor gets that part #.'
+          + (fam.length ? '\n\nThis part\'s other part #s: ' + fam.join(', ') : ''), fam.indexOf(base + '=10') >= 0 ? base + '=10' : (fam[0] || base + '=10'));
+        if (a == null || !(target = a.trim())) return;
+      } else if (!confirm('↩ ' + r.sku + ' is ordered on its own again (not as a case of ' + r.caseOf + ')?')) return;
+      b.disabled = true;
+      try {
+        var d = await (await wFetch(W + '/reorder/fix/case-of', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, target: target }) })).json();
+        if (!d || !d.ok) throw new Error((d && d.error) || 'Not saved');
+        r.caseOf = d.target || '';
+        b.textContent = r.caseOf ? '↩ Undo (' + r.caseOf + ')' : '📦 Whole case of…';
+        if (!r.caseOf) msg0(i, '', false);
+        if (r.caseOf) { msg0(i, '📦 Saved: ' + escHtml(r.sku) + ' is a whole case of <b>' + escHtml(r.caseOf) + '</b> from now on — its Amazon sales go to ' + escHtml(r.caseOf) + ' and the vendor gets ' + escHtml(r.caseOf) + ' (with its own UPC). No UPC needed for ' + escHtml(r.sku) + '. This file still has ' + escHtml(r.sku) + ' — <b>Cancel</b> → 🧾 <b>Calculate</b> → ⬇ download again.', false);
+          var tm = ov.querySelector('.rvo-upcfix-msg[data-i="' + i + '"]'); if (tm && tm.firstChild) tm.firstChild.style.color = 'var(--orange,#b45309)'; }
+        var tr = b.closest && b.closest('tr'); if (tr) tr.style.opacity = r.caseOf ? '.6' : '';
+        ov.querySelectorAll('.rvo-upcfix-in[data-i="' + i + '"], .rvo-upcfix-one[data-i="' + i + '"]').forEach(function (x) { x.disabled = !!r.caseOf; });
+        showToast(r.caseOf ? '📦 ' + r.sku + ' = a case of ' + r.caseOf + ' — 🧾 Calculate again' : '↩ ' + r.sku + ' is ordered on its own again');
+      } catch (e) { alert('Not saved: ' + e.message); }
+      b.disabled = false;
+    }; });
     // 🚫 Owner (2026-12-06, the UPC pop-up): "I want to be able to click it as discontinued" — the same 🚫 as on a planner row
     // (/reorder/fix/discontinued, why asked, kept in 🕘 History): never ordered again, and left out of THIS file too; ↩ undoes it.
     [].slice.call(ov.querySelectorAll('.rvo-upcfix-disc')).forEach(function (b) { b.onclick = async function () {
