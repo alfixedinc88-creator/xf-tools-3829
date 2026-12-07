@@ -6363,6 +6363,46 @@ console.log('\n🚫 Stock Levels: a discontinued part # (Reorder 🚫) is not in
     discE === '44-5-11=10,44-5-11=25,44-5-12=25,44-5-13=10' && outE === '44-5-12=10,44-5-14=10', [discE, outE]);
 }
 
+// Owner (2026-12-07): "under Stock Levels, something like compare to our sales — check what we have in stock is enough for how many days, 30, 60, 90
+// and 120 and more; combine all the SKUs together, only the total parent SKU".
+console.log('\n📅 Stock Levels: Lasts (parent #) — every pack size together ÷ pieces sold a day → ≤30 / 31–60 / 61–90 / 91–120 / 120+ days');
+{
+  const { readFileSync: rfDY } = await import('node:fs');
+  const wh = rfDY(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8');
+  const start = wh.indexOf('var _SO = null'), stop = wh.indexOf('// ═══════════════════════════════════════════════════════\n// TABS');
+  const els = {}, el = id => els[id] = els[id] || { innerHTML: '', value: '', textContent: '' };
+  const g = { document: { getElementById: el, querySelectorAll: () => [] }, window: {}, DB: { master: [] }, _oosStockFilter: 'all', _oosOrderFilter: 'all', wFetch: () => new Promise(() => {}) };
+  const R = (part, pcs, s90, s30, way, owe, noEa) => ({ part, parent: part.split('=')[0], pack: +(part.split('=')[1] || 1), name: 'n', vendor: 'JQ', stock: { cases: pcs ? 1 : (noEa ? 1 : 0), pieces: pcs, spots: 1, noEaCases: noEa || 0, negCases: 0 },
+    onWay: { units: way, pieces: way, cases: 0, titles: [] }, owed: { units: owe, pieces: owe, cases: 0, titles: [] }, sold90Pcs: s90, sold30Pcs: s30 });
+  const api = new Function(...Object.keys(g), wh.slice(start, stop) + '; return { renderOOS, setSO: function (d) { _SO = d; }, items: function () { return window._soShown; }, setF: function (f) { _oosStockFilter = f; } };')(...Object.values(g));
+  api.setSO({ ok: true, vendors: ['JQ'], totals: { stockCases: 1, stockPieces: 10 }, check: { ok: true }, asOf: new Date().toISOString(), rows: [
+    R('10-1-1=10', 200, 600, 200, 300, 0), R('10-1-1=25', 100, 300, 100, 0, 0),   // 300 pcs ÷ (900/90 = 10 a day) = 30 days; + 300 coming = 60
+    R('10-1-2=10', 500, 900, 600, 0, 0),                                          // 50 days (90 d) · 25 days on the last 30 days (20 a day)
+    R('10-1-3=10', 800, 900, 300, 0, 0), R('10-1-4=10', 1100, 900, 300, 0, 0), R('10-1-5=10', 2000, 900, 300, 0, 0),
+    R('10-1-6=10', 0, 900, 300, 0, 500), R('10-1-7=10', 100, 0, 0, 0, 0), R('10-1-8=10', 0, 900, 300, 0, 0, 3), R('VENDORCODE', 0, 90, 0, 0, 0)] });
+  const run = () => { api.renderOOS(); return { h: els['res-oos'].innerHTML, parts: (api.items() || []).map(r => r.part).join() }; };
+  const a = run();
+  check('📅 Lasts (parent #) buttons with counts: 0 days — out (1) · ≤30 (1: 10-1-1 =10 + =25 together, 300 pcs ÷ 10 a day) · 31–60 (1) · 61–90 (1) · 91–120 (1) · 120+ (1) · no sales (1) · can\'t tell (1, no Ea/Case); a vendor code (🔗) is not counted',
+    /class="so-days"/.test(a.h) && /🔴 0 days — out of stock \(1\)/.test(a.h) && /≤ 30 days \(1\)/.test(a.h) && /31–60 days \(1\)/.test(a.h) && /61–90 days \(1\)/.test(a.h) && /91–120 days \(1\)/.test(a.h)
+      && /120\+ days \(1\)/.test(a.h) && /no sales \(1\)/.test(a.h) && /can't tell \(no Ea\/Case\) \(1\)/.test(a.h), a.h.slice(a.h.indexOf('so-days'), a.h.indexOf('so-days') + 1600));
+  g.window.soSetDays('d60'); const b = run();
+  g.window.soSetDays('d30'); const c = run();
+  check('…tap "31–60 days" → only 10-1-2 (Lasts 50 days); "≤ 30 days" → only 10-1-1 (30 days) — the parent # list',
+    b.parts === '10-1-2' && /<td[^>]*>50 days<\/td>/.test(b.h) && c.parts === '10-1-1' && /<td[^>]*>30 days<\/td>/.test(c.h), [b.parts, c.parts]);
+  g.window.soDaysOpt('coming', true); g.window.soSetDays('d60'); const d = run();
+  check('…☑ + what is coming: 10-1-1 300 + 300 on the water = 600 pcs ÷ 10 = 60 days → 31–60 with 10-1-2; 10-1-6 (0 + 500 owed) → 50 days, not out',
+    d.parts === '10-1-2,10-1-6,10-1-1' && /🔴 0 days — out of stock \(0\)/.test(d.h) && /31–60 days \(3\)/.test(d.h), [d.parts]);
+  g.window.soDaysOpt('coming', false); g.window.soDaysOpt('win', '30'); g.window.soSetDays('d30'); const e = run();
+  check('…sales of the last 30 days: 10-1-2 sold 600 in 30 days = 20 a day → 500 ÷ 20 = 25 days → ≤ 30 days (with 10-1-1: 300 ÷ 10 = 30)',
+    e.parts === '10-1-2,10-1-1' && /<td[^>]*>25 days<\/td>/.test(e.h), [e.parts]);
+  g.window.soDaysOpt('win', '90'); g.window.soSetView('part'); const f = run();
+  g.window.soSetDays('d120p'); const f2 = run();
+  check('…"Each part #" clears the days filter; a Lasts button always goes back to the parent # list; the Out / Low buttons clear it too',
+    f.parts.split(',').length > 9 && f2.parts === '10-1-5' && /oosSetStockFilter = function\(f, btn\) \{\n  _oosStockFilter = f; _soDays = '';/.test(wh), [f.parts, f2.parts]);
+  const xa = rfDY(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('…🧩 Pages & Tabs has a check mark for it (Stock Levels → 📅 Lasts)', /key: 'days', label: '📅 Lasts \(parent #\)[^']*', sel: '#res-oos \.so-days'/.test(xa), null);
+}
+
 // Owner (2026-10-13): "4-3-1=OLD — we already have 4-3-1=2, 4-3-1=5 ordered, not shipped yet → it belongs in 'Out of stock -
 // already ordered'; 23-6-1=10, =5XX, =10XX → merge under the same parent 23-6-1, click on it; the first page: one parent = one item".
 console.log('\n📊 Stock Levels first page: one row per parent # (tap for each pack); a pack at 0 goes with its parent\'s order');

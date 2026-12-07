@@ -1700,7 +1700,7 @@ body {
 <!-- ═══ AWD PLANNER APP ═══ -->
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261207a"></script>
+<script src="xf-access.js?v=20261207b"></script>
 </body>
 <script>
 // ── Constants ────────────────────────────────────────────────────────────
@@ -2825,6 +2825,20 @@ var _oosStockFilter = 'all';
 // the first page doesn't need so many items, one parent = one item" → the first page is one row per parent # (tap it for
 // every pack size); "Each part #" is still one tap away.
 var _SO = null, _soLoading = false, _soView = 'parent', _soVendor = '', _soLowDays = 30;
+// 📅 Owner (2026-12-07): "under Stock Levels, something like compare to our sales — I can check what we have in stock is enough for how many days,
+// 30, 60, 90, 120 and more; combine all the SKUs together, only the total parent SKU". Parent # = every pack size together, in pieces, ÷ the pieces
+// sold a day (all 4 channels, last 90 or 30 days). Optional: + what is coming (on the water + still owed).
+var _soDays = '', _soDaysWin = 90, _soDaysComing = false;
+var SO_DAYS = [['out', '🔴 0 days — out of stock'], ['d30', '≤ 30 days'], ['d60', '31–60 days'], ['d90', '61–90 days'], ['d120', '91–120 days'], ['d120p', '120+ days'], ['nosale', 'no sales'], ['unk', '⚠ can\'t tell (no Ea/Case)']];
+function soDaysOf(p) {
+  if (p.stock.noEaCases > 0) return { b: 'unk', d: null };
+  var have = p.stock.pieces + (_soDaysComing ? p.onWay.pieces + p.owed.pieces : 0);
+  var daily = _soDaysWin === 30 ? p.sold30Pcs / 30 : p.sold90Pcs / 90;
+  if (!(have > 0)) return { b: 'out', d: daily > 0 ? 0 : null };
+  if (!(daily > 0)) return { b: 'nosale', d: null };
+  var d = have / daily;
+  return { b: d <= 30 ? 'd30' : d <= 60 ? 'd60' : d <= 90 ? 'd90' : d <= 120 ? 'd120' : 'd120p', d: d };
+}
 function loadStockOverview() {
   if (_soLoading) return; _soLoading = true;
   wFetch('https://xfitting-lookup.alfixedinc88.workers.dev/inventory/stock-overview').then(function(r) { return r.json(); }).then(function(d) {
@@ -2892,15 +2906,19 @@ function renderOOS() {
         else if (p) { r.status = p.status; r.daysLeft = p.daysLeft; r.par = p; r.comingPcs = p.comingPcs; r.sub = p.sub; if (r.status === 'out' && r.discontinued) r.sub = 'disc'; /* 🚫 each part # on its own */ }
         return r; });
   var counts = { out: 0, low: 0, in: 0, link: 0, 'out:none': 0, 'out:ordered': 0, 'out:shipped': 0, 'out:disc': 0, 'low:none': 0, 'low:ordered': 0, 'low:shipped': 0 };
+  var dCounts = {}; SO_DAYS.forEach(function(x) { dCounts[x[0]] = 0; });
   var items = all.filter(function(r) {
     if (_soVendor && (r.vendor || '(no vendor)') !== _soVendor) return false;
     if (textFilter && (r.part + ' ' + r.name).toLowerCase().indexOf(textFilter) < 0) return false;
+    if (_soView === 'parent' && r.status !== 'link') { var dx = soDaysOf(r); r.daysB = dx.b; r.daysX = dx.d; dCounts[dx.b]++; if (_soDays && dx.b !== _soDays) return false; }
+    else if (_soDays) return false;
     var dsc = r.status === 'out' && r.sub === 'disc'; // 🚫 not in 🔴 Out of Stock — only in 🚫 Out of stock — discontinued
     if (!dsc) counts[r.status]++; if (r.status === 'out' || r.status === 'low') counts[r.status + ':' + r.sub]++;
     return _oosStockFilter === 'all' || (r.status === _oosStockFilter && !dsc) || r.status + ':' + r.sub === _oosStockFilter;
   });
   var order = { out: 0, link: 1, low: 2, in: 3 }, subOrder = { none: 0, ordered: 1, shipped: 2, disc: 3 }; // nothing coming first
-  items.sort(function(a, b) { return order[a.status] - order[b.status] || ((a.status === 'out' || a.status === 'low') ? subOrder[a.sub] - subOrder[b.sub] : 0) || (a.status === 'low' ? a.daysLeft - b.daysLeft : 0) || a.parent.localeCompare(b.parent, undefined, { numeric: true }) || a.pack - b.pack; });
+  if (_soDays) items.sort(function(a, b) { return (a.daysX == null ? 1e12 : a.daysX) - (b.daysX == null ? 1e12 : b.daysX) || a.parent.localeCompare(b.parent, undefined, { numeric: true }); });
+  else items.sort(function(a, b) { return order[a.status] - order[b.status] || ((a.status === 'out' || a.status === 'low') ? subOrder[a.sub] - subOrder[b.sub] : 0) || (a.status === 'low' ? a.daysLeft - b.daysLeft : 0) || a.parent.localeCompare(b.parent, undefined, { numeric: true }) || a.pack - b.pack; });
   document.querySelectorAll('#oos-num').forEach(function(el) { el.textContent = items.length.toLocaleString(); });
 
   var T = _SO.totals, C = _SO.check || {};
@@ -2940,6 +2958,13 @@ function renderOOS() {
     + btn(_oosStockFilter === 'low:shipped', '🟠 Low stock — already shipped (' + counts['low:shipped'] + ')', "oosSetStockFilter('low:shipped',this)")
     + '<span style="font-size:12px;color:var(--text3)">shipped = a container on the water · ordered = the vendor still owes it · not ordered, not shipped = nothing on an order and nothing on the water right now (owner 2026-12-07)</span></div>';
 
+  html += '<div class="so-days" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px">'
+    + '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text3)">📅 Lasts (parent #):</span>'
+    + SO_DAYS.filter(function(x) { return x[0] !== 'unk' || dCounts.unk; }).map(function(x) { return btn(_soDays === x[0], x[1] + ' (' + dCounts[x[0]] + ')', "soSetDays('" + x[0] + "')"); }).join('')
+    + '<span style="font-size:12px;color:var(--text3)">sales of <select onchange="soDaysOpt(\'win\', this.value)" style="padding:3px 5px;border:1.5px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:12px">'
+    + '<option value="90"' + (_soDaysWin === 90 ? ' selected' : '') + '>the last 90 days</option><option value="30"' + (_soDaysWin === 30 ? ' selected' : '') + '>the last 30 days</option></select></span>'
+    + '<label style="font-size:12px;color:var(--text3);display:flex;align-items:center;gap:4px"><input type="checkbox"' + (_soDaysComing ? ' checked' : '') + ' onchange="soDaysOpt(\'coming\', this.checked)"> + what is coming (on the water + ordered)</label>'
+    + '<span style="font-size:12px;color:var(--text3)">= ' + (_soDaysComing ? 'in stock now + coming' : 'in stock now') + ' (every pack size of the parent #, in pieces) ÷ pieces sold a day (Amazon + eBay + Walmart + Shopify, ' + (_soDaysWin === 30 ? 'last 30 days ÷ 30' : 'last 90 days ÷ 90') + ')' + (_soView === 'parent' ? '' : ' — tap a button for the parent # list') + '</span></div>';
   var HID = _SO.hidden || [];
   if (HID.length) html += '<details class="so-hidden" style="font-size:12px;margin-bottom:6px"><summary style="cursor:pointer;color:var(--text2)">🙈 ' + HID.length + ' part #' + (HID.length === 1 ? '' : 's') + ' hidden — not used anymore (tap to see / show again)</summary>'
     + HID.map(function(h) { return '<div style="margin:3px 0"><span style="font-family:var(--mono);font-weight:700">' + soEsc(h.part) + '</span> <span style="color:var(--text3)">' + soEsc(h.by_user || '') + ' ' + soEsc(String(h.at || '').slice(0, 10)) + '</span> '
@@ -2975,8 +3000,10 @@ function renderOOS() {
       : '<span style="color:var(--red);font-weight:700">0</span>';
     if (r.stock.noEaCases > 0) stock += '<div style="font-size:11px;color:var(--red)">' + soN(r.stock.noEaCases) + ' cs: no Ea/Case in SKU Mgr — pcs not counted</div>';
     if (r.stock.negCases < 0) stock += '<div style="font-size:11px;color:var(--red)">' + soN(r.stock.negCases) + ' cases (minus) in SKU Mgr — not counted, check it</div>';
-    var lasts = r.daysLeft == null ? '<span style="color:var(--text3)">' + (r.sold90Pcs > 0 ? '—' : 'no sales') + '</span>'
-      : r.daysLeft >= 365 ? '1 yr +' : Math.floor(r.daysLeft) + ' days';
+    var dl = r.daysLeft, sw = r.sold90Pcs;
+    if (_soView === 'parent' && r.daysB) { dl = r.daysX; sw = _soDaysWin === 30 ? r.sold30Pcs : r.sold90Pcs; } // 📅 the same basis as the Lasts buttons
+    var lasts = dl == null ? '<span style="color:var(--text3)">' + (sw > 0 ? '—' : 'no sales') + '</span>'
+      : dl >= 365 ? '1 yr +' : Math.floor(dl) + ' days';
     html += '<tr>'
       + (linkShown.length ? '<td>' + (soCanDel(r) ? '<input type="checkbox" class="so-pick" data-p="' + soEsc(r.part) + '" onclick="soPick(this.dataset.p, this.checked)"' + (_soPick.indexOf(r.part) >= 0 ? ' checked' : '') + '>' : '') + '</td>' : '')
       + '<td class="sku-col"><a href="#" onclick="soLinkOpen(this.dataset.p);return false" data-p="' + soEsc(r.part) + '" title="See its parent (every pack size) · link it to the right part #" style="color:inherit;text-decoration:underline dotted">' + soEsc(r.part) + '</a>' + (r.packs && r.packs.length ? '<div style="font-size:10px;color:var(--text3)">' + soEsc(r.packs.join(', ')) + (_soView === 'parent' ? ' — tap for each' : '') + '</div>' : '') + '</td>'
@@ -3051,7 +3078,10 @@ window.soLinkSave = function(part) {
       setTimeout(function() { var mm = document.getElementById('so-link-modal'); if (mm) mm.remove(); soRefresh(); }, 900);
     }).catch(function() { msg.style.color = 'var(--red)'; msg.textContent = '✗ network error'; });
 };
-window.soSetView = function(v) { _soView = v; renderOOS(); };
+window.soSetView = function(v) { _soView = v; if (v !== 'parent') _soDays = ''; renderOOS(); };
+// 📅 tap a "Lasts" button → only the parent #s that last that long (again = all); always the parent # list
+window.soSetDays = function(b) { _soDays = _soDays === b ? '' : b; if (_soDays) { _soView = 'parent'; _oosStockFilter = 'all'; } renderOOS(); };
+window.soDaysOpt = function(k, v) { if (k === 'win') _soDaysWin = +v === 30 ? 30 : 90; else _soDaysComing = !!v; renderOOS(); };
 var _soPick = [];
 window.soPick = function(p, on) { _soPick = _soPick.filter(function(x) { return x !== p; }); if (on) _soPick.push(p); var n = document.getElementById('so-del-n'); if (n) n.textContent = _soPick.length; };
 window.soPickAll = function(on) { _soPick = on ? (window._soShown || []).filter(soCanDel).map(function(r) { return r.part; }) : []; renderOOS(); };
@@ -3096,7 +3126,7 @@ window.soCsv = function() {
 };
 
 window.oosSetStockFilter = function(f, btn) {
-  _oosStockFilter = f;
+  _oosStockFilter = f; _soDays = '';
   renderOOS();
 };
 
