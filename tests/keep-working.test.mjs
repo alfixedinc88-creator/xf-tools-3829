@@ -16175,23 +16175,36 @@ console.log('\n🔒 Stock Out: "Nothing free to grab" says when the case is held
 }
 
 // Owner (2026-12-04): "12 part # need ordering but have NO vendor — they are NOT in JQ's file … I want I am able to click on those and start to map the SKU"
-console.log('\n🔗 No vendor before the vendor file: each part # → 🔗 Map to our part # / ✏️ Set vendor; ⬇ Download anyway / Cancel as before');
+console.log('\n🔗 No vendor before the vendor file: each part # → 🔗 Map / ✏️ Set vendor RIGHT THERE (the screen stays); ⬇ Download anyway / Cancel as before');
 {
   const { readFileSync } = await import('node:fs');
   const rh = readFileSync(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
   const src = rh.slice(rh.indexOf('var _rvoNvRes = null;'), rh.indexOf('async function rvoCsv() {'));
   const els = {}, el = id => els[id] || (els[id] = { innerHTML: '', textContent: '', value: '', style: {} }), toasts = [], tabs = [];
   const RLS = { loaded: false };
-  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast', src + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvMap };')(
-    { getElementById: el }, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => {}, m => toasts.push(m));
-  const noV = [{ sku: '2 Q-3/4P CAPW1C', orderUnits: 3, description: 'cap' }, { sku: '43-5-1=1X', orderUnits: 15 }];
+  // ✏️ Owner (2026-12-07): "when I click on anything I don't want this screen to close — edit them right there; anything changed is not there any
+  // more" → 🔗 Map / ✏️ Set vendor save right on the row, the row goes off the list, the screen stays (before: 🔗 closed it → Listings tab).
+  const rows = {}, posts = [];
+  const mkEl = id => { const e = { id, innerHTML: '', textContent: '', value: '', style: {}, options: [], parentNode: null, focus() {} }; return e; };
+  const vend = mkEl('rvo-vendor'); vend.options = [{ value: '' }, { value: '__none' }, { value: 'JQ' }, { value: 'EFF' }];
+  els['rvo-vendor'] = vend;
+  const doc = { getElementById: id => { if (/^rvo-nv-tr-/.test(id)) return rows[id] || (rows[id] = { parentNode: { removeChild: (t) => { t.gone = true; } } }); return el(id); } };
+  const RVO = { rows: [{ sku: '43-5-1=1X', vendor: '' }] };
+  const wFetch = (u, o) => { const b0 = JSON.parse(o.body); posts.push([u, b0]); return Promise.resolve({ json: () => ({ ok: true, results: b0.items.map(x => ({ ok: true, key: x.key || x.part })) }) }); };
+  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast', 'wFetch', 'RVO', 'alert', 'prompt', 'W', src + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvMap, rvoNvMapRow, rvoNvVendorRow, rvoNvMapSel };')(
+    doc, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => {}, m => toasts.push(m), wFetch, RVO, () => {}, () => '43-5-1=10', 'https://w');
+  const noV = [{ sku: '2 Q-3/4P CAPW1C', orderUnits: 3, description: 'cap' }, { sku: '43-5-1=1X', orderUnits: 15 }, { sku: 'RZ-B9V8-0Z2X', orderUnits: 3 }];
   const p1 = W.rvoNoVendorAsk(noV, 'JQ'), h = el('rvo-ck-body').innerHTML, open1 = el('rvo-check').style.display;
+  el('rvo-nv-p-0').value = '2-3-4=1'; await W.rvoNvMapRow(0);
+  el('rvo-nv-v-1').value = 'JQ'; await W.rvoNvVendorRow(1);
+  const stillOpen = el('rvo-check').style.display, title = el('rvo-ck-title').textContent;
   W.rvoNvDone(true); const r1 = await p1;
-  const p2 = W.rvoNoVendorAsk(noV, 'JQ'); W.rvoNvMap('2 Q-3/4P CAPW1C'); const r2 = await p2;
-  check('the list is clickable: each part # has 🔗 Map to our part # and ✏️ Set vendor (a listing SKU "2 Q-3/4P CAPW1C" → map it; 43-5-1=1X = our part # format → set vendor); ⬇ Download JQ\'s file anyway → goes on; 🔗 → Listings → our SKU searched for it (All), the download stops',
-    open1 === 'flex' && el('rvo-check').style.display === 'none' && (h.match(/class="rvo-nv-map"/g) || []).length === 2 && (h.match(/class="rvo-nv-vendor" onclick="rvoPartOpen\(/g) || []).length === 2
-      && /2 Q-3\/4P CAPW1C[\s\S]{0,200}not our part # — map it/.test(h) && /43-5-1=1X[\s\S]{0,200}our part # format/.test(h) && /⬇ Download JQ's file anyway/.test(h)
-      && r1 === true && r2 === false && el('rls-q').value === '2 Q-3/4P CAPW1C' && el('rls-status').value === 'all' && tabs.join() === 'listings' && /Calculate again/.test(toasts[0]), { r1, r2, tabs, toasts });
+  check('the list is edited right there: each row has its own "our part #" box + 🔗 Map and a vendor menu (this file\'s vendor first) + ✏️ Set vendor; 🔗 Map "2 Q-3/4P CAPW1C" → 2-3-4=1 and ✏️ 43-5-1=1X → JQ are saved (the same saves as Listings / the part # card), each row goes off the list, the screen STAYS open ("1 part # need…"), no other tab opened; ⬇ Download goes on',
+    open1 === 'flex' && (h.match(/class="rvo-nv-map"/g) || []).length === 3 && (h.match(/class="rvo-nv-vendor" onclick="rvoNvVendorRow\(/g) || []).length === 3 && (h.match(/class="rvo-nv-pin"/g) || []).length === 3
+      && /<option value="JQ" selected>/.test(h) && /2 Q-3\/4P CAPW1C[\s\S]{0,200}not our part # — map it/.test(h) && /43-5-1=1X[\s\S]{0,200}our part # format/.test(h)
+      && posts.length === 2 && posts[0][1].items[0].key === '2 Q-3/4P CAPW1C' && posts[0][1].items[0].part === '2-3-4=1' && posts[1][1].items[0].part === '43-5-1=1X' && posts[1][1].items[0].fields.vendor === 'JQ'
+      && rows['rvo-nv-tr-0'].gone && rows['rvo-nv-tr-1'].gone && stillOpen === 'flex' && /^⚠ 1 part # need/.test(title) && RVO.rows[0].vendor === 'JQ' && tabs.length === 0
+      && el('rvo-nv-calc').style.display === '' && r1 === true, { posts, title, tabs, toasts });
   check('…the ⬇ vendor file asks with it (no plain browser box for it any more)', /if \(noV\.length && !\(await rvoNoVendorAsk\(noV, v\)\)\) return;/.test(rh) && !/!confirm\('⚠ ' \+ noV\.length \+ ' part # need ordering/.test(rh), null);
 }
 
@@ -16662,24 +16675,28 @@ console.log('\n🏷 AWD Planner → Inventory: ✅ Amazon barcode per listing �
     { sku: 'IL-S656-S5NL', status: 'weird', listings: [], soldTotal: 9, sold30: 9, suggestions: [] },
     { sku: 'ZZ-NOT-TICKED', status: 'weird', listings: [], soldTotal: 50, sold30: 50, suggestions: [{ part: '1-1-1=1' }] }] };
   let renders = 0;
-  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast',
+  const posts = [], gone = {};
+  const W = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast', 'wFetch', 'W', 'prompt', 'alert',
     src + fn('rlsVisible') + fn('rlsSortFn') + fn('rlsUseTop') + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvAll, rvoNvTick, rvoNvMapSel, rvoNvMap, rlsVisible, rlsUseTop };')(
-    { getElementById: el }, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => { renders++; }, m => toasts.push(m));
+    { getElementById: id => /^rvo-nv-tr-/.test(id) ? { parentNode: { removeChild: () => { gone[id] = 1; } } } : el(id) }, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), n => String(n), r => r.orderUnits, t => tabs.push(t), RLS, () => { renders++; }, m => toasts.push(m),
+    (u, o) => { const b = JSON.parse(o.body); posts.push(b); return Promise.resolve({ json: () => ({ ok: true, results: b.items.map(x => ({ ok: true })) }) }); }, 'https://w', () => '43-5-1=10', () => {});
   const noV = ['B9-3CJS-ZNTL', 'G6-UBFN-V5Y6', 'IL-S656-S5NL', 'QB-X0PG-DTKX'].map(s => ({ sku: s, orderUnits: 3 }));
   const p1 = W.rvoNoVendorAsk(noV, 'JQ'), h = el('rvo-ck-body').innerHTML;
   const off0 = el('rvo-nv-mapsel').disabled;
   W.rvoNvAll(true); const lab4 = el('rvo-nv-mapsel').textContent, ck = [0, 1, 2, 3].every(i => el('rvo-nv-ck-' + i).checked);
   W.rvoNvTick(3, false); el('rvo-nv-ck-3').checked = false; const lab3 = el('rvo-nv-mapsel').textContent, all3 = el('rvo-nv-all').checked;
-  W.rvoNvTick(3, true); W.rvoNvMapSel(); const r1 = await p1;
+  W.rvoNvTick(3, true); await W.rvoNvMapSel(); const stays = el('rvo-check').style.display; W.rvoNvDone(false); const r1 = await p1;
+  RLS.only = ['B9-3CJS-ZNTL', 'G6-UBFN-V5Y6', 'IL-S656-S5NL', 'QB-X0PG-DTKX']; // (🔗 Listings → our SKU still shows only these when RLS.only is set)
+  els['rls-q'].value = ''; els['rls-status'].value = 'all';
   const vis = W.rlsVisible().map(g => g.sku).sort().join();
   W.rlsUseTop();
-  check('☑ All in the header + a box on every row; "🔗 Map the ticked together (N)" counts them (off at 0); → the window closes (no download), Listings → our SKU (All, search cleared) shows ONLY the ticked part #s (not ZZ-NOT-TICKED)',
+  check('☑ All in the header + a box on every row; "🔗 Map the ticked together (N)" counts them (off at 0); → asks for our part # and saves all 4 RIGHT THERE (owner 2026-12-07: the screen stays, the rows go off the list); Listings → our SKU with RLS.only shows ONLY those part #s (not ZZ-NOT-TICKED)',
     (h.match(/class="rvo-nv-ck"/g) || []).length === 4 && /id="rvo-nv-all" onchange="rvoNvAll\(this\.checked\)"/.test(h) && /🔗 Map the ticked together \(0\)/.test(h) && (h.match(/class="rvo-nv-map"/g) || []).length === 4
       && lab4 === '🔗 Map the ticked together (4)' && ck && lab3 === '🔗 Map the ticked together (3)' && all3 === false && r1 === false
-      && tabs.join() === 'listings' && el('rls-q').value === '' && el('rls-status').value === 'all' && RLS.only.length === 4 && vis === 'B9-3CJS-ZNTL,G6-UBFN-V5Y6,IL-S656-S5NL', { lab4, lab3, vis, only: RLS.only });
-  check('…✔ Use the top 💡 suggestion for all fills only the ticked rows that have one (nothing saved until 💾 Save all); a single 🔗 Map clears the "only" list',
+      && stays === 'flex' && tabs.length === 0 && posts.length === 1 && posts[0].items.length === 4 && posts[0].items.every(x => x.part === '43-5-1=10') && Object.keys(gone).length === 4 && vis === 'B9-3CJS-ZNTL,G6-UBFN-V5Y6,IL-S656-S5NL', { lab4, lab3, vis, posts, tabs });
+  check('…✔ Use the top 💡 suggestion for all fills only the ticked rows that have one (nothing saved until 💾 Save all); a single 🔗 Map now just goes to that row\'s box (the screen stays)',
     RLS.pend['B9-3CJS-ZNTL'] === '43-5-1=10' && RLS.pend['G6-UBFN-V5Y6'] === '30-3-4=5' && !('IL-S656-S5NL' in RLS.pend) && !('ZZ-NOT-TICKED' in RLS.pend) && /✔ 2 filled in/.test(toasts[toasts.length - 1])
-      && (W.rvoNoVendorAsk(noV, 'JQ'), W.rvoNvMap('B9-3CJS-ZNTL'), RLS.only === null), { pend: RLS.pend, toasts });
+      && (W.rvoNoVendorAsk(noV, 'JQ'), W.rvoNvMap('B9-3CJS-ZNTL'), el('rvo-check').style.display === 'flex'), { pend: RLS.pend, toasts });
   check('…the banner on Listings → our SKU: "Only the N part # ticked", ✔ Use the top 💡 suggestion for all, ✕ Show every listing, and the ticked part #s not found in the listings in orange',
     /Only the <b>' \+ RLS\.only\.length \+ '<\/b> part # ticked in the NO vendor list/.test(rh) && /onclick="rlsUseTop\(\)">✔ Use the top 💡 suggestion for all/.test(rh) && /onclick="RLS\.only=null;rlsRender\(\)">✕ Show every listing/.test(rh) && /⚠ Not found in the listings \('/.test(rh), null);
 }
