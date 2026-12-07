@@ -4037,7 +4037,7 @@ async function rvoLoad() {
     var r = await wFetch(W + '/reorder/vendor-order?' + q);
     var d = await r.json();
     if (!d.ok) throw new Error(d.error || 'Failed');
-    RVO.loaded = true; RVO.rows = d.rows || []; RVO.meta = d; RVO.edits = {}; RVO.off = {}; RVO.titles = {}; RVO.titlesState = ''; RVO.calcAt = Date.now();
+    RVO.loaded = true; RVO.rows = d.rows || []; RVO.meta = d; RVO.edits = {}; RVO.off = {}; RVO.titles = {}; RVO.titlesState = ''; RVO.calcAt = Date.now(); RVO.calcSet = rvoSetNow();
     var sel = g('rvo-vendor'), cur = sel.value;
     sel.innerHTML = '<option value="">All vendors</option>' + (d.vendors || []).map(function (v) { return '<option value="' + escHtml(v) + '">' + escHtml(v) + '</option>'; }).join('') + '<option value="__none">(no vendor in SKU Mgr)</option>';
     if (cur) sel.value = cur;
@@ -6268,6 +6268,10 @@ async function rvoCsv() {
   // 🧾 Calculated a while ago → anything saved on another screen / device since then is not in it (owner 2026-10-20).
   var ageMin = RVO.calcAt ? Math.round((Date.now() - RVO.calcAt) / 60000) : 0;
   if (ageMin >= 30 && !confirm('🧾 These numbers and UPC codes were calculated ' + ageMin + ' min ago (' + new Date(RVO.calcAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ').\nAnything saved since then on another screen or device (UPC codes, vendors, stock) is NOT in this file.\n\nOK = download anyway · Cancel = press Calculate first')) return;
+  // ⚙ Owner (2026-12-07, 202-2-3: the look-up said 1,000, the vendor sheet 100): Order for / Lead time changed after 🧾 Calculate → this file
+  // would use the OLD numbers. Say so before downloading.
+  var setChg = typeof rvoSetChanged === 'function' ? rvoSetChanged() : '';
+  if (setChg && !confirm('⚙ Order for / Lead time changed since you pressed 🧾 Calculate.\n' + setChg + '.\n\nThis file would use the OLD numbers.\n\nOK = download anyway · Cancel = press 🧾 Calculate first')) return;
   var v = document.getElementById('rvo-vendor').value;
   var rows = rvoVisible().filter(function (r) { return !RVO.off[r.sku] && rvoQty(r) > 0; });
   if (!rows.length) { alert('Nothing to order for this selection.'); return; }
@@ -6571,12 +6575,24 @@ function rlsCsv() {
 window.addEventListener('beforeunload', function (e) { if (Object.keys(RLS.pend).length) { e.preventDefault(); e.returnValue = ''; } });
 
 // ─── TAB SWITCHERS ───────────────────────────────────────────────────────────
+// ⚙ the Lead time / Order for / sales window typed now (a Calculate keeps the ones it used in RVO.calcSet)
+function rvoSetNow() { var g = function (id, dv) { var e = document.getElementById(id); return String((e && e.value) || dv); }; return { days: g('rvo-days', 90), cover: g('rvo-cover', 3), lead: g('rvo-lead', 3) }; }
+function rvoSetTxt(x) { return 'lead time ' + x.lead + ' mo · order for ' + x.cover + ' mo' + (String(x.days) !== '90' ? ' · sales of the last ' + x.days + ' days' : ''); }
+function rvoSetChanged() { if (!RVO.calcSet) return ''; var n = rvoSetNow(), c = RVO.calcSet; return n.days !== c.days || n.cover !== c.cover || n.lead !== c.lead ? 'calculated with ' + rvoSetTxt(c) + ', but the boxes now say ' + rvoSetTxt(n) : ''; }
 // 🔎 Owner (2026-12-06): "one more tab, so I can search with SKU or parent SKU, to see all the sales we make for 30 and 90 days, how many
 // pieces we have left in stock, on the sea, still making, and how many pieces you recommend we should get". Reads the same calculation as
 // 🧾 Reorder (/reorder/vendor-order, its Lead time / Order for / sales window): calc.famSales (every pack size, every channel, 30 / 90 days)
 // and calc.famPacks (each piece once: shelf + Amazon + 🚢 on the sea + 🏭 still making — adds up to the family's "have").
 var RLK = { d: null, at: 0, key: '' };
 async function rlkData(force) {
+  // 🧾 Owner (2026-12-07, 202-2-3: "Part look-up says recommend 1,000, why does Download sheet for vendor say only 100?") — the look-up worked
+  // its own numbers out with the boxes as typed (order for 6 mo) while the download used the last 🧾 Calculate. Now it shows the SAME
+  // calculation as 🧾 Reorder (= the vendor download, hand edits / unticked included); 🔄 Refresh = 🧾 Calculate again (both change).
+  if (typeof RVO !== 'undefined' && RVO.loaded && RVO.meta && RVO.meta.rows) {
+    if (force && typeof rvoLoad === 'function') { await rvoLoad(); if (!RVO.loaded || !RVO.meta) throw new Error('not calculated'); }
+    RLK.src = 'reorder'; RLK.at = RVO.calcAt || Date.now(); RLK.set = RVO.calcSet || rvoSetNow(); return RVO.meta;
+  }
+  RLK.src = 'own'; RLK.set = rvoSetNow();
   var g = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
   var key = 'days=' + encodeURIComponent(g('rvo-days') || 90) + '&cover=' + encodeURIComponent(g('rvo-cover') || 3) + '&lead=' + encodeURIComponent(g('rvo-lead') || 3) + '&fbaStock=1&otherPacks=1';
   if (!force && RLK.d && RLK.key === key && Date.now() - RLK.at < 10 * 60000) return RLK.d;
@@ -6593,7 +6609,7 @@ function rlkSum(rows) {
   var T = { p30: 0, p90: 0, shelf: 0, fba: 0, sea: 0, making: 0, orderPcs: 0 };
   var lines = skus.map(function (k) { var s = sold[k] || {}, p = packs[k] || {}, o = order[k], ps = (o && o.packSize) || p.pack || 1;
     var L = { sku: k, p30: s.p30 || 0, p90: s.p90 || 0, ch: s.ch || [], shelf: p.shelfPcs || 0, fba: p.fbaPcs || 0, sea: p.seaPcs || 0, making: p.makingPcs || 0,
-      orderUnits: o ? (o.discontinued ? 0 : (RVO.edits && RVO.edits[k] != null ? RVO.edits[k] : o.orderUnits) || 0) : null, pack: ps, disc: o && o.discontinued, urgent: o && o.urgent, daysLeft: o ? o.daysLeft : null };
+      orderUnits: o ? (o.discontinued || (RVO.off && RVO.off[k]) ? 0 : (RVO.edits && RVO.edits[k] != null ? RVO.edits[k] : o.orderUnits) || 0) : null, edited: !!(o && RVO.edits && RVO.edits[k] != null), off: !!(o && RVO.off && RVO.off[k]), pack: ps, disc: o && o.discontinued, urgent: o && o.urgent, daysLeft: o ? o.daysLeft : null };
     L.orderPcs = L.orderUnits ? Math.round(L.orderUnits * ps) : 0;
     ['p30', 'p90', 'shelf', 'fba', 'sea', 'making', 'orderPcs'].forEach(function (f) { T[f] += L[f]; }); return L; });
   T.have = T.shelf + T.fba + T.sea + T.making;
@@ -6610,7 +6626,9 @@ async function rlkFind(force) {
   var keys = Object.keys(fam);
   if (!keys.length) { st.textContent = ''; out.innerHTML = '<div class="iempty" style="padding:14px;color:var(--text3)">No sales of <b>' + escHtml(par) + '</b> in the last ' + escHtml(String((d.calc && d.calc.days) || (document.getElementById('rvo-days') || {}).value || 90)) + ' days on any channel — nothing to order. (Its stock: SKU Mgr.)</div>'; return; }
   var f0 = function (x) { return Math.round(+x || 0).toLocaleString('en-US'); };
-  st.textContent = 'Worked out ' + new Date(RLK.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · lead time ' + escHtml((document.getElementById('rvo-lead') || {}).value || 3) + ' mo · order for ' + escHtml((document.getElementById('rvo-cover') || {}).value || 3) + ' mo';
+  var chg = RLK.src === 'reorder' ? rvoSetChanged() : '';
+  st.innerHTML = (RLK.src === 'reorder' ? 'The same numbers as 🧾 Reorder / ⬇ Download sheet for vendor — calculated ' : 'Worked out ') + new Date(RLK.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · ' + escHtml(rvoSetTxt(RLK.set))
+    + (chg ? '<div class="rlk-chg" style="color:var(--red,#c52a1a);font-weight:700;margin-top:3px">⚠ Order for / Lead time changed since 🧾 Calculate (' + escHtml(chg) + ') — press 🔄 Refresh (= 🧾 Calculate again) to use the new ones</div>' : '');
   out.innerHTML = keys.map(function (b) {
     var S = rlkSum(fam[b]), T = S.T, c = S.c;
     var tile = function (lab, v, sub, col) { return '<div style="flex:1;min-width:120px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--bg2)"><div style="font-size:11px;color:var(--text3)">' + lab + '</div><div style="font-size:20px;font-weight:800;color:' + (col || 'var(--text)') + '">' + v + '</div><div style="font-size:11px;color:var(--text3)">' + (sub || '') + '</div></div>'; };
@@ -6626,7 +6644,7 @@ async function rlkFind(force) {
       + S.lines.map(function (L) { return '<tr style="border-top:1px solid var(--border)' + (rvoParent(q) !== q && L.sku === q ? ';background:#fef9c3' : '') + '"><td style="padding:5px 8px;font-family:var(--mono);font-weight:700;white-space:nowrap">' + escHtml(L.sku) + (L.urgent ? ' <span style="color:var(--red);font-size:11px">🔥 URGENT</span>' : '') + '</td>'
         + td(f0(L.p30)) + td(f0(L.p90) + (L.ch.length ? '<div style="font-size:10.5px;color:var(--text3)">' + L.ch.map(function (x) { return escHtml(x.ch) + ' ' + f0(x.p90); }).join(' · ') + '</div>' : ''))
         + td(f0(L.shelf)) + td(f0(L.fba)) + td(f0(L.sea)) + td(f0(L.making))
-        + td(L.disc ? '<span style="color:#6b7280">🚫 discontinued</span>' : L.orderUnits == null ? '<span style="color:var(--text3)">—</span>' : L.orderUnits ? '<b>' + f0(L.orderPcs) + ' pcs</b><div style="font-size:10.5px;color:var(--text3)">' + f0(L.orderUnits) + ' × =' + escHtml(String(L.pack)) + '</div>' : '0') + '</tr>'; }).join('')
+        + td(L.disc ? '<span style="color:#6b7280">🚫 discontinued</span>' : L.off ? '<span style="color:#6b7280">☐ unticked — 0</span>' : L.orderUnits == null ? '<span style="color:var(--text3)">—</span>' : L.orderUnits ? '<b>' + f0(L.orderPcs) + ' pcs</b><div style="font-size:10.5px;color:var(--text3)">' + f0(L.orderUnits) + ' × =' + escHtml(String(L.pack)) + (L.edited ? ' · ✏️ typed by hand' : '') + '</div>' : '0') + '</tr>'; }).join('')
       + '<tr style="border-top:2px solid var(--text3);font-weight:800"><td style="padding:5px 8px">Total</td>' + td(f0(T.p30)) + td(f0(T.p90)) + td(f0(T.shelf)) + td(f0(T.fba)) + td(f0(T.sea)) + td(f0(T.making)) + td(f0(T.orderPcs) + ' pcs') + '</tr>'
       + '</tbody></table></div>'
       + '<div style="font-size:11px;color:var(--text3);margin-top:4px">All in pieces. Every piece counted once (shelves + Amazon + on the sea + still making = ' + f0(T.have) + ' pcs' + (c.famHave != null ? (Math.abs(T.have - c.famHave) <= S.lines.length ? ' ✅ the same as 🧾 Reorder' : ' ⚠ 🧾 Reorder has ' + f0(c.famHave)) : '') + '). — = no order row (sold under another pack size).</div></div>';
