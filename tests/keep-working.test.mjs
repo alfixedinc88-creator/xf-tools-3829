@@ -17791,5 +17791,28 @@ console.log('\n🧾 Stock Levels: each Out / Low row says if it is on the order,
       && /_SO = null; _SORO = null; renderOOS\(\);/.test(wh) && /key: 'why'[^\n]*sel: '#res-oos \.so-why-h, #res-oos \.so-why'/.test(xa), null);
 }
 
+// Owner (2026-12-07): "if our Amazon still has plenty in its warehouse, but we sold out the inventory on our shelves, we still need to order some
+// more for our shelves" (chosen: shelves cover the other channels for lead time + order for, plus 1 month of Amazon sales as a backup).
+console.log('\n🏬 Reorder: Amazon\'s stock only fills Amazon\'s orders — our shelves still get eBay / Walmart / Shopify + 1 month of Amazon as a backup');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  // 944-1-1=10: FBA listing; 90 days: Amazon 60 bags (600 pcs) + eBay 30 bags (300 pcs); 1,000 bags (10,000 pcs) at Amazon; our shelves 0.
+  // 945-1-1=10: Amazon only, 60 bags (600 pcs); 10,000 pcs at Amazon; shelves 0.
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('944-1-1=10','B0TEST9441','t',1000), ('945-1-1=10','B0TEST9451','t',1000)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('944-1-1=10',?,60,'B0TEST9441'), ('945-1-1=10',?,60,'B0TEST9451')").run(wk, wk);
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('944-1-1=10',?,30)").run(wk);
+  const rowOf = async (k) => ((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).find(r => r.sku === k) || {};
+  const a = await rowOf('944-1-1=10'), b = await rowOf('945-1-1=10');
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case, vendor) VALUES ('944-1-1','t','944-1-1=10','C1=1-1-1',1,500,'JQ')").run();
+  const c = await rowOf('944-1-1=10');
+  check('before → after: 944-1-1 sold 900 pcs (Amazon 600 + eBay 300), 10,000 at Amazon, 0 on our shelves — before: 0 ordered (Amazon\'s stock counted for every sale); now our shelves need eBay 300 × 6 / 3 + Amazon backup 600 × 1 / 3 = 800 pcs → 80 bags of =10; the family\'s stock still counted once (have 10,000), a note says why',
+    a.calc && a.calc.famHave === 10000 && a.calc.famNeedAll === 0 && a.calc.shelfTarget === 800 && a.calc.shelfHave === 0 && a.calc.famNeed === 800 && a.needUnits === 80 && a.calc.byShelf === true
+      && /🏬 For our shelves: Amazon has 10000 pcs, but that only fills Amazon's orders/.test(a.note), a.calc && [a.calc.famHave, a.calc.famNeedAll, a.calc.shelfTarget, a.calc.famNeed, a.needUnits]);
+  check('…Amazon-only part (945-1-1, 600 pcs sold, 10,000 at Amazon, shelves 0) → 1 month of Amazon as the backup: 200 pcs = 20 bags; with 500 pcs on our shelves (944-1-1) → 800 − 500 = 300 pcs = 30 bags',
+    b.needUnits === 20 && b.calc.shelfNeed === 200 && c.needUnits === 30 && c.calc.shelfHave === 500 && c.calc.famNeed === 300, [b.needUnits, c.needUnits, c.calc && c.calc.shelfHave]);
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '944-%' OR sku LIKE '945-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '944-%' OR sku LIKE '945-%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '944-%'; DELETE FROM master_list WHERE base_sku = '944-1-1'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
