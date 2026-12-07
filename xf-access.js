@@ -42,6 +42,7 @@ document.addEventListener('input', function (e) {
         { key: 'logpo', label: '📋 Log PO Placed', sel: '#pane-oos .oos-header > div > button[onclick*="po-log-form"], #po-log-form' },
         { key: 'del', label: '🗑 Delete part #s not used anymore (managers)', sel: '#so-del-bar, #res-oos .so-pick, #res-oos th:has(> input[onclick*="soPickAll"])' },
         { key: 'hidden', label: '🙈 Hidden part #s (👁 Show again)', sel: '#res-oos .so-hidden' },
+        { key: 'why', label: '🧾 On the order? (what Reorder does with an out / low part, and why)', sel: '#res-oos .so-why-h, #res-oos .so-why' },
         { key: 'days', label: '📅 Lasts (parent #): how many days our stock lasts vs sales', sel: '#res-oos .so-days' } ] } ] },
     { key: 'awd', file: 'awd.html', name: '🚛 AWD Planner', needs: 'Ops / Mgmt', card: card('awd.html'), tabs: [
       { key: 'upload', label: 'Import Reports', sel: '#tab-upload', parts: [
@@ -414,6 +415,7 @@ document.addEventListener('input', function (e) {
         { key: 'save', label: '💾 Save all', sel: '#rls-save' },
         { key: 'nvmany', label: '☑ NO vendor list: tick all → 🔗 Map the ticked together', sel: '#rvo-nv-mapsel, #rvo-nv-all, .rvo-nv-ck' },
         { key: 'orderpack', label: '📦 No FBA listing: order it as another pack size (e.g. =10) — NO vendor list + 🏷 part # card', sel: '.rvo-nv-opk, .rvo-p-opk' },
+        { key: 'addbyhand', label: '➕ Add a part # to this order (by hand) + the added-by-hand list', sel: '#rvo-add-btn, #rvo-add-list' },
         { key: 'usetop', label: '✔ Use the top 💡 suggestion for all', sel: '.rls-only button[onclick="rlsUseTop()"]' } ] },
       { key: 'look', label: '🔎 Part look-up (sales 30 / 90 days, stock, on the sea, still making, recommend)', sel: '#ro-tab-look' }] },
     { key: 'sales', file: 'sales.html', name: '📊 Sales Dashboard', needs: 'Mgmt', card: card('sales.html'), tabs: [

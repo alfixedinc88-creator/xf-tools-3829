@@ -28,6 +28,9 @@ Reorder → 📜 Rules (no double count) shows the same rules on the page.
    not touched.
 9. **Everything reads the same lines.** The Reorder Planner, 📊 Stock Levels and SKU Mgr's 🚢 incoming all use them:
    what to order = sales need − SKU Mgr − FBA − on the water − still owed.
+   Owner (2026-12-07): Amazon's (FBA) stock only fills Amazon's own orders. Our shelves (+ on the water + still owed) must
+   also cover eBay / Walmart / Shopify sales for lead time + order for, plus 1 month of Amazon sales as a backup. The order
+   is the BIGGER of the two needs (never both added), so no piece is counted twice.
 10. **✗ Clear** (owner 2026-12-04, 📋 What's left → ⬆ Compare with the vendor's sheet → ❌ "On our list but NOT on the
     vendor's sheet"). After asking the vendor, a ❌ line can be cleared so our list matches the manufacturer: its still owed
     goes to 0 (one `reorder_cleared` row per clear, in 📜 History with who, why and before → after). The order's What's left

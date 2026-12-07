@@ -1700,7 +1700,7 @@ body {
 <!-- ═══ AWD PLANNER APP ═══ -->
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261207b"></script>
+<script src="xf-access.js?v=20261207i"></script>
 </body>
 <script>
 // ── Constants ────────────────────────────────────────────────────────────
@@ -2847,7 +2847,46 @@ function loadStockOverview() {
     _SO = d; renderOOS();
   }).catch(function() { _soLoading = false; document.getElementById('res-oos').innerHTML = '<div class="placeholder"><h3>Could not load stock levels</h3><p>Check the connection and tap ↻.</p></div>'; });
 }
-window.soRefresh = function() { _SO = null; renderOOS(); };
+window.soRefresh = function() { _SO = null; _SORO = null; renderOOS(); };
+// 🧾 Owner (2026-12-07): "I downloaded the Download sheet for vendor and some of our out of stock in Stock Levels were still not on our order
+// sheet — but we are sold out?" Stock Levels' "Out of stock" = nothing on OUR shelves (SKU Mgr); Reorder orders for the WHOLE part: our
+// shelves + what is at Amazon (FBA) + other pack sizes + on the way, against what sold. So each Out / Low row now says what Reorder does
+// with it and why (the same calculation as 🧾 Reorder, its usual 90 days of sales · lead time 3 months · order for 3 months).
+var _SORO = null, _soroLoading = false;
+function soRoLoad() {
+  if (_SORO || _soroLoading) return; _soroLoading = true;
+  var p; try { p = wFetch('https://xfitting-lookup.alfixedinc88.workers.dev/reorder/vendor-order?days=90&cover=3&lead=3&fbaStock=1&otherPacks=1', { method: 'GET' }); } catch (e) { _soroLoading = false; _SORO = { err: 'not loaded' }; return; }
+  p.then(function(r) { return r.json(); }).then(function(d) {
+    _soroLoading = false; if (!d || d.ok === false || !d.rows) { _SORO = { err: (d && d.error) || 'not loaded' }; renderOOS(); return; }
+    var by = {}; d.rows.forEach(function(r) { var b = soParentOf(r.baseSku || r.sku); (by[b] = by[b] || []).push(r); }); _SORO = { by: by, at: Date.now() }; renderOOS();
+  }).catch(function() { _soroLoading = false; _SORO = { err: 'check WiFi' }; renderOOS(); });
+}
+function soParentOf(p) { return String(p || '').split('=')[0].trim().toUpperCase().replace(/^(\d+(?:-\d+)+(?:&\d+)?)C$/, '$1'); }
+// what Reorder does with this parent, and why (HTML)
+function soWhy(r) {
+  if (!_SORO) return '<span style="color:var(--text3)">…</span>';
+  if (_SORO.err) return '<span style="color:var(--text3)">Reorder not loaded (' + soEsc(_SORO.err) + ')</span>';
+  var rows = _SORO.by[soParentOf(r.parent || r.part)] || [], n = function(x) { return Math.round(+x || 0).toLocaleString(); };
+  if (!rows.length) return r.sold90Pcs > 0 ? '<span style="color:var(--orange)">⚠ Not in Reorder — its sales are under another part # (🔗 link it), or tap 🔄</span>'
+    : '<span style="color:var(--text3)">No sales in the last 90 days → nothing to order</span>';
+  if (rows.every(function(x) { return x.discontinued; })) return '<span style="color:#6b7280">🚫 Discontinued — not ordered</span>';
+  var ord = rows.filter(function(x) { return !x.discontinued && x.orderUnits > 0; });
+  if (ord.length) {
+    var noV = ord.filter(function(x) { return !x.vendor; });
+    return '<span style="color:var(--green);font-weight:700">✅ On the order: ' + ord.map(function(x) { return soEsc(x.sku) + ' ' + n(x.orderUnits * (x.packSize || 1)) + ' pcs' + (x.vendor ? ' (' + soEsc(x.vendor) + ')' : ''); }).join(' · ') + '</span>'
+      + (noV.length ? '<div style="color:var(--red);font-size:11px">⚠ ' + noV.map(function(x) { return soEsc(x.sku); }).join(', ') + ': NO vendor — not in any one vendor\'s sheet (pick its vendor in Reorder)</div>' : '');
+  }
+  var c = (rows.filter(function(x) { return x.calc; })[0] || rows[0]).calc || {}, P = c.famPacks || [], sum = function(k) { return P.reduce(function(a, x) { return a + (x[k] || 0); }, 0); };
+  var parts = [['🏬 our shelves', sum('shelfPcs')], ['🅰 at Amazon', sum('fbaPcs')], ['🚢 on the sea', sum('seaPcs')], ['🏭 still making', sum('makingPcs')]].filter(function(x) { return x[1] > 0; });
+  return '<span style="color:var(--text2)">Not ordered — enough for now: has ' + n(c.famHave) + ' pcs' + (parts.length ? ' (' + parts.map(function(x) { return x[0] + ' ' + n(x[1]); }).join(' + ') + ')' : '') + ', needs ' + n(c.famTarget) + ' for ' + soEsc(c.horizon || 6) + ' months</span>';
+}
+// the pieces sold as a part # with no stock row (not in SKU Mgr / not on an order) — named under Sold, so the number can be checked
+function soOtherSold(o, inTotal) {
+  if (!o || !(o.p90 > 0 || o.p30 > 0)) return '';
+  var ps = Object.keys(o.parts || {}).filter(function(k) { return o.parts[k].p90 > 0 || o.parts[k].p30 > 0; });
+  return '<div class="so-other-sold" style="font-family:inherit;font-size:10.5px;color:#b45309;white-space:normal" title="Sold as a part # that is not in SKU Mgr or on an order — the same item, so it counts on the parent">'
+    + (inTotal ? 'incl. ' : 'parent also sold ') + ps.map(function(k) { return soEsc(k) + ' ' + soN(o.parts[k].p30) + ' / ' + soN(o.parts[k].p90); }).join(', ') + (inTotal ? '' : ' (not in SKU Mgr)') + '</div>';
+}
 function soEsc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function soN(v) { return (Math.round((+v || 0) * 100) / 100).toLocaleString(); }
 // One row → what the table shows. Out of stock = nothing in SKU Mgr; Low = what we have lasts less than N days of sales.
@@ -2880,6 +2919,10 @@ function soParents(rows) {
       r[c].titles.forEach(function(t) { p[c].titles.push({ title: t.title + ' (' + r.part + ')', units: t.units, cases: t.cases }); }); });
     p.sold90Pcs += r.sold90Pcs; p.sold30Pcs += r.sold30Pcs;
   });
+  // 📊 Owner (2026-12-07): "is the 30 / 90 sold right? 33-5-3 sold a few days ago" — pieces sold as a part # that has no stock row (e.g. Amazon's
+  // 33-5-3=10XX when SKU Mgr has 33-5-3=10) count on the parent too, so its Sold, Lasts and Out / Low are right.
+  var oth = (_SO && _SO.otherSales) || {};
+  Object.keys(by).forEach(function(k) { var o = oth[k]; if (!o) return; by[k].sold30Pcs += o.p30 || 0; by[k].sold90Pcs += o.p90 || 0; by[k].otherSold = o; });
   return Object.keys(by).map(function(k) { return by[k]; });
 }
 function soCell(c, byPart) {
@@ -2993,8 +3036,8 @@ function renderOOS() {
   html += '<div class="table-wrap"><table class="data-table">'
     + '<thead><tr>' + (linkShown.length ? '<th style="width:28px"><input type="checkbox" title="Tick every row shown that can be deleted" onclick="soPickAll(this.checked)"' + (_soPick.length && _soPick.length === linkShown.length ? ' checked' : '') + '></th>' : '') + '<th>' + (_soView === 'parent' ? 'Parent #' : 'Part #') + '</th><th>Product Name</th><th>Vendor</th><th>🏬 In stock now<br><span style="font-weight:400">SKU Mgr</span></th>'
     + '<th>🚢 Shipped — on the water<br><span style="font-weight:400">container, not received yet</span></th><th>🏭 Ordered — not shipped yet<br><span style="font-weight:400">vendor still owes</span></th>'
-    + '<th>Sold<br><span style="font-weight:400">30 d / 90 d pcs</span></th><th>Lasts</th><th>Status</th></tr></thead><tbody>';
-  var lastB = null, nCol = 9 + (linkShown.length ? 1 : 0);
+    + '<th>Sold<br><span style="font-weight:400">30 d / 90 d pcs</span></th><th>Lasts</th><th>Status</th><th class="so-why-h">🧾 On the order?<br><span style="font-weight:400">Reorder: 90 d sales · 3 + 3 mo</span></th></tr></thead><tbody>';
+  var lastB = null, nCol = 10 + (linkShown.length ? 1 : 0);
   items.forEach(function(r) {
     if (soGrp && r.daysB !== lastB) { lastB = r.daysB; var lb = (SO_DAYS.filter(function(x) { return x[0] === r.daysB; })[0] || ['', r.daysB])[1];
       html += '<tr class="so-days-grp"><td colspan="' + nCol + '" style="background:var(--bg2);font-weight:800;font-size:13px;padding:8px 10px;border-top:2px solid var(--border)">📅 Lasts ' + soEsc(lb) + ' — ' + grpN[r.daysB] + ' parent #' + (grpN[r.daysB] === 1 ? '' : 's') + '</td></tr>'; }
@@ -3020,14 +3063,16 @@ function renderOOS() {
       + '<td style="font-size:12px;white-space:nowrap">' + stock + '</td>'
       + '<td style="font-size:12px">' + soCell(r.onWay, _soView === 'part') + '</td>'
       + '<td style="font-size:12px">' + soCell(r.owed, _soView === 'part') + '</td>'
-      + '<td style="font-family:var(--mono);font-size:12px;white-space:nowrap">' + soN(r.sold30Pcs) + ' / ' + soN(r.sold90Pcs) + '</td>'
+      + '<td style="font-family:var(--mono);font-size:12px;white-space:nowrap">' + soN(r.sold30Pcs) + ' / ' + soN(r.sold90Pcs) + soOtherSold(_soView === 'parent' ? r.otherSold : r.par && r.par.otherSold, _soView === 'parent') + '</td>'
       + '<td style="font-size:12px;white-space:nowrap">' + lasts + '</td>'
       + '<td>' + st + '</td>'
+      + '<td class="so-why" style="font-size:12px;max-width:320px">' + (r.status === 'out' || r.status === 'low' ? soWhy(r) : '') + '</td>'
       + '</tr>';
   });
   html += '</tbody></table></div>';
   document.getElementById('res-oos').innerHTML = html;
   window._soShown = items;
+  if (!_SORO && items.some(function(r) { return r.status === 'out' || r.status === 'low'; })) soRoLoad(); // 🧾 why (not) on the order
 }
 // Our part # shape (#-#-# with an optional pack after "="): anything else is a vendor code / name to link.
 function soLinked(p) { return /^\d+(-\d+){1,3}(&\d+)?C?(=.*)?$/i.test(String(p || '').trim()); }

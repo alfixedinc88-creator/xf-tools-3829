@@ -6403,7 +6403,7 @@ console.log('\n📅 Stock Levels: Lasts (parent #) — every pack size together 
   g.window.oosSetStockFilter('in'); const gi = run(), heads = [...gi.h.matchAll(/class="so-days-grp"><td[^>]*>([^<]*)<\/td>/g)].map(m => m[1]);
   check('🟢 In Stock (parent #s) comes in groups by how long it lasts, shortest first: ≤ 30 (10-1-1) · 31–60 (10-1-2) · 61–90 · 91–120 · 120+ · no sales · can\'t tell',
     gi.parts === '10-1-1,10-1-2,10-1-3,10-1-4,10-1-5,10-1-7,10-1-8' && heads.length === 7 && heads[0] === '📅 Lasts ≤ 30 days — 1 parent #' && heads[1] === '📅 Lasts 31–60 days — 1 parent #'
-      && heads[5] === '📅 Lasts no sales — 1 parent #' && /colspan="9"/.test(gi.h), [gi.parts, heads]);
+      && heads[5] === '📅 Lasts no sales — 1 parent #' && /colspan="10"/.test(gi.h), [gi.parts, heads]);
   g.window.oosSetStockFilter('all'); const ga = run();
   check('…only In Stock is grouped (All / Out / Low keep their order, no group rows)', !/so-days-grp/.test(ga.h), null);
   const xa = rfDY(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
@@ -17749,6 +17749,195 @@ console.log('\n🧾 Part look-up = the same numbers as 🧾 Reorder / the vendor
   check('…a hidden part # that gets stock again (97-9-9=5, 2 cases) shows again by itself; 👁 Show again on 97-8-8 → back on Stock Levels',
     has(so2, '97-9-9=5') && un.ok && has(so3, '97-8-8'), { so2: has(so2, '97-9-9=5'), so3: has(so3, '97-8-8') });
   sq.exec("DELETE FROM master_list WHERE part_num = '97-9-9=5'; DELETE FROM products WHERE sku = '97-8-8'; DELETE FROM stock_levels_hidden");
+}
+
+// Owner (2026-12-07, 23-3-7=5 on the UPC pop-up): "if I click discontinue, the whole parent 23-3-7 or only this listing? This listing got hacked, we can't
+// ship to it any more — discontinue it and map it to whatever the system thinks is the next FBA listing".
+console.log('\n🔁 Discontinue ONE FBA listing → its Amazon sales ordered on another FBA listing of the part (every piece once)');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  // 942-1-1: FBA =5 (Amazon 40 bags = 200 pcs, the hacked one), FBA =10 (Amazon 30 bags = 300 pcs), FBA =2 (Amazon 5 bags = 10 pcs). No stock.
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('942-1-1=5','B0TEST9425','t5',0), ('942-1-1=10','B0TEST9420','t10',0), ('942-1-1=2','B0TEST9422','t2',0)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('942-1-1=5',?,40,'B0TEST9425'), ('942-1-1=10',?,30,'B0TEST9420'), ('942-1-1=2',?,5,'B0TEST9422')").run(wk, wk, wk);
+  const rowsOf = async () => Object.fromEntries(((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).filter(r => r.baseSku === '942-1-1').map(r => [r.sku, r]));
+  const need = R => Object.values(R).reduce((a, r) => a + (r.discontinued ? 0 : r.needUnits * r.packSize), 0);
+  const a0 = await rowsOf();
+  const bad = await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked', moveTo: '943-1-1=10' });
+  await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked' });
+  const a1 = await rowsOf(); // old way: no move → its 200 pcs are not ordered
+  const mv = await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked', moveTo: 'AUTO' });
+  const a2 = await rowsOf();
+  const pick = await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked', moveTo: '942-1-1=2' });
+  const a3 = await rowsOf();
+  check('before: the family sold 510 pcs (=5 200 + =10 300 + =2 10), needs 1,020 for 6 months; 🚫 =5 alone (old way): 620 (=5\'s 200 pcs not ordered); another part # refused',
+    a0['942-1-1=5'].calc.famSoldPcs === 510 && need(a0) === 1020 && need(a1) === 620 && a1['942-1-1=5'].discontinued && !a1['942-1-1=10'].discontinued && bad.ok === false, [need(a0), need(a1), bad]);
+  check('🚫 =5 + 🔁 the system picks → =10 (sells most on Amazon): =10 orders its own 300 + =5\'s 200 pcs; family sold 510 = needs 1,020 again — every piece once, none twice; notes on both rows; kept in History',
+    mv.ok && mv.moveTo === 'AUTO' && a2['942-1-1=5'].calc.famSoldPcs === 510 && need(a2) === 1020 && a2['942-1-1=10'].needUnits * 10 === 1000 && a2['942-1-1=2'].needUnits * 2 === 20
+      && a2['942-1-1=5'].movedOut.to === '942-1-1=10' && a2['942-1-1=5'].movedOut.pcs === 200 && /🔁 Its Amazon sales \(200 pcs\) are ordered on 942-1-1=10/.test(a2['942-1-1=5'].note) && /🔁 Incl\. 200 pcs Amazon sales of 942-1-1=5/.test(a2['942-1-1=10'].note)
+      && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'discontinued' AND part = '942-1-1=5' AND detail LIKE '%ordered on the FBA listing that sells most%'").get().n === 1,
+    { need: need(a2), r10: a2['942-1-1=10'].needUnits, r2: a2['942-1-1=2'].needUnits, out: a2['942-1-1=5'].movedOut });
+  check('…typed another one (=2) → =2 takes the 200 pcs (=2 needs 420 = 210 bags); still 1,020 in all',
+    pick.ok && a3['942-1-1=2'].needUnits * 2 === 420 && a3['942-1-1=10'].needUnits * 10 === 600 && need(a3) === 1020, [a3['942-1-1=2'].needUnits, a3['942-1-1=10'].needUnits]);
+  const { readFileSync: rfMV } = await import('node:fs');
+  const rh = rfMV(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const ask = rh.slice(rh.indexOf('function rvoDiscMoveAsk(part) {'), rh.indexOf('// 🚫 Owner (2026-10-21): "something I can change the part # as discontinued'));
+  let shown = ''; const F = (ans) => new Function('RVO', 'prompt', ask + '; return rvoDiscMoveAsk;')({ rows: Object.values(a0) }, (t, v) => { shown = t + '|' + v; return ans; });
+  const k = F(undefined)('942-1-1=5'), t0 = shown;
+  check('page: 🚫 Discontinue (UPC pop-up and the planner row) on an FBA listing asks where its Amazon sales go — the system\'s pick (=10, sells most) filled in → AUTO; another typed → that one; empty → not moved; Cancel → not discontinued',
+    /The system picks: 942-1-1=10/.test(t0) && /\|942-1-1=10$/.test(t0) && F('942-1-1=10')('942-1-1=5') === 'AUTO' && F('942-1-1=2')('942-1-1=5') === '942-1-1=2' && F('')('942-1-1=5') === '' && F(null)('942-1-1=5') === null
+      && /mv = typeof rvoDiscMoveAsk === 'function' \? rvoDiscMoveAsk\(r\.sku\) : ''; if \(mv == null\) return;/.test(rh) && /var mv = rvoDiscMoveAsk\(r\.sku\); if \(mv == null\) return;/.test(rh), { t0, k });
+  await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: false });
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '942-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '942-%'");
+}
+
+// Owner (2026-12-07, 28-2-2): "I changed the description to Blue (🏷 Barcode / vendor for 28-2-2), why does our order sheet still have no Blue for 28-2-2?"
+console.log('\n📝 A description saved for the PARENT part # is used on every pack size of it (vendor sheet), unless a pack size has its own');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('943-2-2=1XX',?,40), ('943-2-2=2XX',?,30)").run(wk, wk);
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('943-2-2=1XX','B0TEST9431','1/2 push fit ball valve',0), ('943-2-2=2XX','B0TEST9432','1/2 push fit ball valve',0)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('943-2-2=1XX',?,10,'B0TEST9431'), ('943-2-2=2XX',?,10,'B0TEST9432')").run(wk, wk);
+  const rowsOf = async () => Object.fromEntries(((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).filter(r => r.baseSku === '943-2-2').map(r => [r.sku, r]));
+  const sv = await post('/reorder/fix/batch', { items: [{ part: '943-2-2', fields: { description: '1/2 push fit ball valve Blue' } }] });
+  const a1 = await rowsOf();
+  await post('/reorder/fix/batch', { items: [{ part: '943-2-2=2XX', fields: { description: '1/2 ball valve 2 pack RED' } }] });
+  const a2 = await rowsOf();
+  check('📝 "…Blue" saved on 943-2-2 (no pack size) → =1XX and =2XX both say "…Blue" on the vendor sheet; =2XX given its own → its own wins, =1XX still Blue',
+    sv.ok && a1['943-2-2=1XX'].description === '1/2 push fit ball valve Blue' && a1['943-2-2=2XX'].description === '1/2 push fit ball valve Blue' && !a1['943-2-2=1XX'].descOwn
+      && a2['943-2-2=2XX'].description === '1/2 ball valve 2 pack RED' && a2['943-2-2=2XX'].descOwn && a2['943-2-2=1XX'].description === '1/2 push fit ball valve Blue',
+    [a1['943-2-2=1XX'] && a1['943-2-2=1XX'].description, a2['943-2-2=2XX'] && a2['943-2-2=2XX'].description]);
+  const { readFileSync: rfPD } = await import('node:fs');
+  const rh = rfPD(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  check('…the card says so for a parent part # ("used on EVERY pack size of it that has no description of its own"), and 💾 Save puts it straight onto those rows of the calculated list',
+    /class="rvo-p-desc-all"/.test(rh) && /r\.baseSku \|\| ''\)\.toUpperCase\(\) === String\(part\)\.toUpperCase\(\) && !r\.descOwn\) r\.description = fields\.description;/.test(rh), null);
+  sq.exec("DELETE FROM ebay_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM fba_catalog WHERE sku LIKE '943-%'; DELETE FROM reorder_fix WHERE part LIKE '943-%'");
+}
+
+// Owner (2026-12-07): "why, when I download the Download sheet for vendor, are some of our out of stock (Stock Levels) still not on our order sheet,
+// when we are sold out already?" — Stock Levels' Out of stock = nothing on OUR shelves; Reorder counts the whole part (Amazon too). Each Out / Low
+// row now says what Reorder does with it and why.
+console.log('\n🧾 Stock Levels: each Out / Low row says if it is on the order, and why not (Amazon stock, on the way, no sales, discontinued, no vendor)');
+{
+  const { readFileSync: rfWY } = await import('node:fs');
+  const wh = rfWY(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8'), xa = rfWY(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = wh.slice(wh.indexOf('function soParentOf(p) {'), wh.indexOf('function renderOOS() {'));
+  const by = {
+    '50-1-1': [{ sku: '50-1-1=10', orderUnits: 0, packSize: 10, vendor: 'JQ', calc: { famHave: 900, famTarget: 600, horizon: 6, famPacks: [{ shelfPcs: 0, fbaPcs: 700, seaPcs: 200, makingPcs: 0 }] } }],
+    '50-2-2': [{ sku: '50-2-2=5', orderUnits: 30, packSize: 5, vendor: '', calc: {} }],
+    '50-3-3': [{ sku: '50-3-3=1', orderUnits: 0, packSize: 1, discontinued: { by: 'TS' }, calc: {} }],
+  };
+  const F = new Function('soEsc', '_SORO', src + '; return soWhy;')(v => String(v), { by });
+  const a = F({ parent: '50-1-1', sold90Pcs: 300 }), b = F({ parent: '50-2-2', sold90Pcs: 50 }), c = F({ parent: '50-3-3', sold90Pcs: 9 }), d = F({ parent: '50-4-4', sold90Pcs: 0 }), e = F({ parent: '50-5-5', sold90Pcs: 20 });
+  check('Out on our shelves but 700 at Amazon + 200 on the sea → "Not ordered — enough for now: has 900 pcs (🅰 at Amazon 700 + 🚢 on the sea 200), needs 600 for 6 months"; on the order but NO vendor → "✅ On the order: 50-2-2=5 150 pcs" + "⚠ NO vendor — not in any one vendor\'s sheet"; 🚫 discontinued; no sales → nothing to order; sold but not in Reorder → ⚠ under another part #',
+    /enough for now: has 900 pcs \(🅰 at Amazon 700 \+ 🚢 on the sea 200\), needs 600 for 6 months/.test(a) && /✅ On the order: 50-2-2=5 150 pcs/.test(b) && /NO vendor — not in any one vendor/.test(b)
+      && /🚫 Discontinued/.test(c) && /No sales in the last 90 days/.test(d) && /Not in Reorder/.test(e), { a, b, c, d, e });
+  check('…the 🧾 On the order? column (Out / Low rows; Reorder loaded once when needed, 🔄 Refresh loads it again); 🧩 check mark',
+    /<th class="so-why-h">🧾 On the order\?/.test(wh) && /class="so-why"/.test(wh) && /if \(!_SORO && items\.some\(function\(r\) \{ return r\.status === 'out' \|\| r\.status === 'low'; \}\)\) soRoLoad\(\);/.test(wh)
+      && /_SO = null; _SORO = null; renderOOS\(\);/.test(wh) && /key: 'why'[^\n]*sel: '#res-oos \.so-why-h, #res-oos \.so-why'/.test(xa), null);
+}
+
+// Owner (2026-12-07): "if our Amazon still has plenty in its warehouse, but we sold out the inventory on our shelves, we still need to order some
+// more for our shelves" (chosen: shelves cover the other channels for lead time + order for, plus 1 month of Amazon sales as a backup).
+console.log('\n🏬 Reorder: Amazon\'s stock only fills Amazon\'s orders — our shelves still get eBay / Walmart / Shopify + 1 month of Amazon as a backup');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  // 944-1-1=10: FBA listing; 90 days: Amazon 60 bags (600 pcs) + eBay 30 bags (300 pcs); 1,000 bags (10,000 pcs) at Amazon; our shelves 0.
+  // 945-1-1=10: Amazon only, 60 bags (600 pcs); 10,000 pcs at Amazon; shelves 0.
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('944-1-1=10','B0TEST9441','t',1000), ('945-1-1=10','B0TEST9451','t',1000)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('944-1-1=10',?,60,'B0TEST9441'), ('945-1-1=10',?,60,'B0TEST9451')").run(wk, wk);
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('944-1-1=10',?,30)").run(wk);
+  const rowOf = async (k) => ((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).find(r => r.sku === k) || {};
+  const a = await rowOf('944-1-1=10'), b = await rowOf('945-1-1=10');
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case, vendor) VALUES ('944-1-1','t','944-1-1=10','C1=1-1-1',1,500,'JQ')").run();
+  const c = await rowOf('944-1-1=10');
+  check('before → after: 944-1-1 sold 900 pcs (Amazon 600 + eBay 300), 10,000 at Amazon, 0 on our shelves — before: 0 ordered (Amazon\'s stock counted for every sale); now our shelves need eBay 300 × 6 / 3 + Amazon backup 600 × 1 / 3 = 800 pcs → 80 bags of =10; the family\'s stock still counted once (have 10,000), a note says why',
+    a.calc && a.calc.famHave === 10000 && a.calc.famNeedAll === 0 && a.calc.shelfTarget === 800 && a.calc.shelfHave === 0 && a.calc.famNeed === 800 && a.needUnits === 80 && a.calc.byShelf === true
+      && /🏬 For our shelves: Amazon has 10000 pcs, but that only fills Amazon's orders/.test(a.note), a.calc && [a.calc.famHave, a.calc.famNeedAll, a.calc.shelfTarget, a.calc.famNeed, a.needUnits]);
+  check('…Amazon-only part (945-1-1, 600 pcs sold, 10,000 at Amazon, shelves 0) → 1 month of Amazon as the backup: 200 pcs = 20 bags; with 500 pcs on our shelves (944-1-1) → 800 − 500 = 300 pcs = 30 bags',
+    b.needUnits === 20 && b.calc.shelfNeed === 200 && c.needUnits === 30 && c.calc.shelfHave === 500 && c.calc.famNeed === 300, [b.needUnits, c.needUnits, c.calc && c.calc.shelfHave]);
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '944-%' OR sku LIKE '945-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '944-%' OR sku LIKE '945-%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '944-%'; DELETE FROM master_list WHERE base_sku = '944-1-1'");
+}
+
+// Owner (2026-12-07): "is the 30 / 90 sold number right? under Stock Levels, 33-5-3 — we had sales a few days ago, that is why it sold out".
+// Pieces sold as a part # with no stock row (e.g. Amazon's 33-5-3=10XX, eBay's 33-5-3=25 when SKU Mgr only has 33-5-3=10) were dropped from Stock
+// Levels. Now they count on the parent (Sold, Lasts, Out / Low), named under Sold; the pack row keeps only its own sales; stock totals untouched.
+console.log('\n📊 Stock Levels: 30 / 90 d sold counts every pack size of the parent (sold as a part # not in SKU Mgr)');
+{
+  const wk = new Date(Date.now() - 4 * 864e5).toISOString().slice(0, 10), wk60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('33-5-3','tee','33-5-3=10','C2=1-1-1',1,100)").run();
+  sq.prepare("INSERT INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('33-5-3=10XX-',?,12,'B0T3353'), ('33-5-3=10XX-',?,5,'B0T3353'), ('33-5-3=10',?,2,'B0T3354')").run(wk, wk60, wk);
+  sq.prepare("INSERT INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('33-5-3=25',?,4)").run(wk);
+  const so = await get('/inventory/stock-overview');
+  const r10 = (so.rows || []).find(r => r.part === '33-5-3=10') || {}, o = (so.otherSales || {})['33-5-3'] || {};
+  // expected pieces: =10 own 2×10 = 20 (30 d) · =10XX 12×10 = 120 (30 d) + 5×10 = 50 more (90 d) · =25 4×25 = 100 → parent 30 d 240, 90 d 290
+  check('server: 33-5-3=10 row keeps its own 20 / 20 pcs; 33-5-3=10XX (Amazon, 120 / 170) and 33-5-3=25 (eBay, 100 / 100) — not in SKU Mgr — are in otherSales for parent 33-5-3 (220 / 270); stock still 1 case · 100 pcs, no new stock row, totals ✅',
+    r10.sold30Pcs === 20 && r10.sold90Pcs === 20 && o.p30 === 220 && o.p90 === 270 && o.parts['33-5-3=10XX'].p30 === 120 && o.parts['33-5-3=10XX'].p90 === 170 && o.parts['33-5-3=25'].p90 === 100
+      && r10.stock.cases === 1 && r10.stock.pieces === 100 && !(so.rows || []).some(r => r.part === '33-5-3=10XX' || r.part === '33-5-3=25') && so.check.ok, { r10: [r10.sold30Pcs, r10.sold90Pcs, r10.stock], o });
+  const { readFileSync: rfS } = await import('node:fs');
+  const wh = rfS(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8');
+  const fn = wh.slice(wh.indexOf('function soParents(rows) {'), wh.indexOf('function soCell(c, byPart) {')), fo = wh.slice(wh.indexOf('function soOtherSold('), wh.indexOf('function soEsc(v) {'));
+  const W = new Function('_SO', 'soEsc', 'soN', fn + fo + '; return { soParents, soOtherSold };')({ otherSales: so.otherSales }, x => String(x), n => String(n));
+  const par = W.soParents((so.rows || []).filter(r => r.parent === '33-5-3'))[0] || {};
+  const note = W.soOtherSold(par.otherSold, true);
+  check('…the screen: parent 33-5-3 Sold 240 / 290 pcs (20 + 120 + 100 / 20 + 170 + 100), so Lasts = 100 pcs ÷ (290 ÷ 90) ≈ 31 days, not 450; under Sold: "incl. 33-5-3=10XX 120 / 170, 33-5-3=25 100 / 100"; by part #: "parent also sold … (not in SKU Mgr)"',
+    par.sold30Pcs === 240 && par.sold90Pcs === 290 && /incl\. 33-5-3=10XX 120 \/ 170, 33-5-3=25 100 \/ 100/.test(note) && /parent also sold 33-5-3=10XX/.test(W.soOtherSold(par.otherSold, false))
+      && /soOtherSold\(_soView === 'parent' \? r\.otherSold : r\.par && r\.par\.otherSold, _soView === 'parent'\)/.test(wh), { par: [par.sold30Pcs, par.sold90Pcs], note });
+  sq.exec("DELETE FROM master_list WHERE part_num = '33-5-3=10'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '33-5-3%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '33-5-3%'");
+}
+
+// Owner (2026-12-07, 202-1-7): "add something under Reorder so I can add some SKU to the order form, to make sure when it downloads it is on the
+// order form — 202-1-7 shows sold out under Stock Levels but is still not on our order form; if we don't check by hand we miss that SKU".
+console.log('\n➕ Reorder: add a part # to the order by hand · before the vendor file: every sold-out part NOT in it, with why + ➕ Add');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case, vendor) VALUES ('946-1-7','sold out elbow','946-1-7=10','C1=1-1-1',0,40,'JQ')").run();
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('947-1-1=5',?,30)").run(wk);
+  const rowsOf = async () => Object.fromEntries(((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).filter(r => /^94[67]-/.test(r.sku)).map(r => [r.sku, r]));
+  const r0 = await rowsOf();
+  const bad = await post('/reorder/fix/add', { part: '946-1-7', units: 5 });
+  const add = await post('/reorder/fix/add', { part: '946-1-7=10', units: 50, vendor: 'JQ', note: 'sold out on our shelves' });
+  const r1 = await rowsOf(), m = r1['946-1-7=10'] || {};
+  const before947 = (r0['947-1-1=5'] || {}).orderUnits;
+  await post('/reorder/fix/add', { part: '947-1-1=5', units: 500 });
+  const r2 = await rowsOf();
+  await post('/reorder/fix/discontinued', { part: '948-1-1=5', on: true, note: 'x' });
+  const dsc = await post('/reorder/fix/add', { part: '948-1-1=5', units: 5 });
+  check('946-1-7=10 (0 on our shelves, no sales → no row before): ➕ 50 bags (JQ) → its own row, rounded up to whole cases (40 pcs = 4 bags a case → 52 = 13 cases), "➕ Added by hand by TS: 50 (sold out on our shelves)", vendor JQ, no stock counted or changed; a parent # without pack size / a 🚫 discontinued one refused',
+    !r0['946-1-7=10'] && add.ok && m.orderUnits === 52 && m.cases === 13 && m.vendor === add.vendor && !!add.vendor && m.manual && m.manual.units === 50 && /➕ Added by hand by .*: 50 \(sold out on our shelves\)/.test(m.note) && m.stockUnits === 0
+      && bad.ok === false && dsc.ok === false && /discontinued/.test(dsc.error), { add, m: m && [m.orderUnits, m.cases, m.vendor, m.note] });
+  check('…a part # already on the order (947-1-1=5, planner ' + before947 + ') + ➕ 500 → at least 500, the planner\'s calculation (family need) unchanged',
+    r2['947-1-1=5'].orderUnits >= 500 && r2['947-1-1=5'].manual.units === 500 && r2['947-1-1=5'].calc.famNeed === r0['947-1-1=5'].calc.famNeed, [before947, r2['947-1-1=5'].orderUnits]);
+  const done = await post('/reorder/fix/add', { part: '946-1-7=10', done: 'JQ_PO_2026-12-07.xlsx' }), x = await post('/reorder/fix/add', { part: '947-1-1=5', remove: true });
+  const r3 = await rowsOf(), lst = await get('/reorder/fix/add');
+  check('…downloaded in a vendor file → done (off the list, row gone again); ✕ → taken off; every step in Reorder 🕘 History',
+    done.ok && x.ok && !r3['946-1-7=10'] && !(r3['947-1-1=5'] || {}).manual && lst.list.length === 0
+      && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'add-by-hand' AND part IN ('946-1-7=10','947-1-1=5')").get().n === 4, lst);
+  // page: before the vendor file — sold out on our shelves, nothing coming, not in this file
+  const { readFileSync: rfAB } = await import('node:fs');
+  const rh = rfAB(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = rfAB(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoOosAsk(rows, v) {'), rh.indexOf('async function rvoLoadOrders() {'));
+  const R = (part, parent, cases, extra) => Object.assign({ part, parent, vendor: 'JQ', stock: { cases }, onWay: { pieces: 0 }, owed: { pieces: 0 }, sold90Pcs: 0 }, extra || {});
+  const so = { ok: true, rows: [R('202-1-7=10', '202-1-7', 0), R('202-1-8=10', '202-1-8', 0, { sold90Pcs: 40 }), R('202-1-9=10', '202-1-9', 0, { owed: { pieces: 100 } }), R('202-2-1=5', '202-2-1', 3),
+    R('202-2-2=5', '202-2-2', 0, { discontinued: true }), R('202-2-3=5', '202-2-3', 0, { vendor: 'EFF' }), R('202-2-4=5', '202-2-4', 0), R('202-2-5=10', '202-2-5', 0, { sold90Pcs: 90 })] };
+  let shown = null;
+  const RVO = { rows: [{ sku: '202-1-8=10', calc: { famHave: 5000, famFba: 5000, famTarget: 300 }, orderUnits: 0 }, { sku: '202-2-4=5', orderUnits: 10, vendor: 'EFF' }, { sku: '202-2-5=10', orderUnits: 30, vendor: 'JQ' }], off: {} };
+  const doc = { createElement: () => ({ style: {}, set innerHTML(h) { shown = h; }, querySelectorAll: () => [], remove() {} }), body: { appendChild() {} }, getElementById: () => ({ set onclick(f) {} }) };
+  const F = new Function('document', 'RVO', 'wFetch', 'W', 'escHtml', 'rvoParent', 'rvoQty', 'rvoAddPart', 'rvoLoad', src + '; return rvoOosAsk;')(doc, RVO, () => Promise.resolve({ json: () => so }), 'https://w', v => String(v),
+    p => String(p).split('=')[0], r => r.orderUnits, () => true, () => {});
+  F([{ sku: '202-2-5=10' }], 'JQ');
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const has = k => (shown || '').indexOf('>' + k + '<') >= 0;
+  check('⬇ Download sheet for vendor (JQ) first lists every part sold out on our shelves, nothing ordered / shipped, NOT in this file: 202-1-7 (no sales in 90 days — Reorder only orders what sold), 202-1-8 (enough for now: Amazon 5,000), 202-2-4 (on the order under EFF, not JQ); not 202-1-9 (coming), 202-2-1 (in stock), 202-2-2 (🚫), 202-2-3 (EFF\'s), 202-2-5 (in this file); each with ➕ Add',
+    has('202-1-7') && has('202-1-8') && has('202-2-4') && !has('202-1-9') && !has('202-2-1') && !has('202-2-2') && !has('202-2-3') && !has('202-2-5')
+      && /no sales in the last 90 days/.test(shown) && /enough for now: has 5,000 pcs \(Amazon 5,000\)/.test(shown) && /on the order under EFF, not JQ/.test(shown) && /class="btn btn-secondary rvo-oos-add"/.test(shown), shown && shown.slice(0, 300));
+  check('…page: ➕ Add a part # to this order button + the ➕ Added by hand list (✕ each); the check runs before the UPC check; 🧩 check mark',
+    /id="rvo-add-btn"[^>]*onclick="rvoAddPart\(\)"/.test(rh) && /id="rvo-add-list"/.test(rh) && /if \(typeof rvoOosAsk === 'function' && !\(await rvoOosAsk\(rows, v\)\)\) return;\n  var upcBad/.test(rh)
+      && /key: 'addbyhand'[^\n]*sel: '#rvo-add-btn, #rvo-add-list'/.test(xa), null);
+  sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');

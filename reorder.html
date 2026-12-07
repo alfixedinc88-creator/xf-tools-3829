@@ -2172,6 +2172,7 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
         <button class="btn" style="font-size:12px" onclick="rvoWeirdCopy()" title="Copy every weird part # with its listing title(s) — paste into Excel / Google Sheets">📋 Copy weird list</button>
         <button class="btn" style="font-size:12px" onclick="rvoWeirdCsv()" title="Same list as a CSV file">⬇ Weird list CSV</button>
         <span style="flex:1"></span>
+        <button class="btn" id="rvo-add-btn" style="font-size:12px;border-color:#0e7f3e;color:#0e7f3e;font-weight:700" onclick="rvoAddPart()" title="Put a part # on this order by hand (e.g. sold out on our shelves) — it is in the vendor file until that file is downloaded">➕ Add a part # to this order</button>
         <button class="btn btn-primary" style="font-size:12px" onclick="rvoCsv()" title="An Excel file (.xlsx) for the vendor — UPCs as text, every digit">⬇ Download sheet for vendor</button>
         <button class="btn btn-secondary" style="font-size:12px" onclick="rvoPartOpen()" title="Any part #, even one not in this list: its outside box / inside bag UPC (both on one part #) and the vendor it is ordered from">🏷 Barcode / vendor for a part #</button>
         <button class="btn btn-secondary" style="font-size:12px" onclick="rvoUpcCheck()" title="Every part #'s outside box / inside bag UPC checked against the vendor's lists: swapped boxes, typos, no box UPC">🔢 Check every UPC</button>
@@ -2195,6 +2196,7 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
         <button class="btn btn-secondary" style="font-size:12px" id="rvo-tmpl-btn" onclick="rvoTemplate()" title="The layout for the Stage picked: 🚢 Shipped container (pallet, boxes, pieces, price, weight each in lb) · 🏭 Ordered (part #, cases, price, weight each in lb) · none = vendor info sheet (UPCs, price, weight each in lb)">📄 Download template: vendor info</button>
       </div>
       <div id="rvo-inc" style="display:none;flex-wrap:wrap;gap:8px;align-items:center;margin:-4px 0 10px;padding:8px 10px;background:#EFF6FF;border-radius:8px;font-size:12px"></div>
+      <div id="rvo-add-list" style="display:none;margin:-4px 0 10px;padding:8px 10px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;font-size:12px"></div>
       <div id="rvo-ord" style="display:none;margin:-4px 0 10px;padding:8px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;font-size:12px"></div>
       <!-- 🏷 Owner (2026-10-23): "some FBA listings are not our brand — we have to use Amazon's own barcode; find out which". Moved
            here from Inventory → Stock Out Big Company (owner 2026-10-25: "keep our Stock Out as simple as possible for our workers").
@@ -4054,6 +4056,7 @@ async function rvoLoad() {
     if (cur) sel.value = cur;
     rvoRenderIncoming(d.incomingTitles || []);
     rvoLoadOrders();
+    if (typeof rvoAddListShow === 'function') rvoAddListShow(); // ➕ added by hand
     g('rvo-cat').innerHTML = (d.catalog || []).length ? d.catalog.map(function (c) { return '<b>' + escHtml(c.vendor) + '</b> ' + fmt0(c.n) + ' part #s <span style="opacity:.7">(' + escHtml(String(c.at || '').slice(0, 10)) + ')</span>'; }).join(' · ') : 'none imported yet — import JQ / EFF info sheets for descriptions, UPCs and FBA ASINs';
     rvoRender();
     calcEnd();
@@ -4486,6 +4489,90 @@ function rvoAmzLive() {
 // 🏭 Orders: what each order has shipped (by which container) and what the
 // vendor still owes; fully shipped orders move to their own list.
 var RVO_ORD = [];
+// ➕ Owner (2026-12-07, 202-1-7 "sold out under Stock Levels but still not on our order form — if we don't check by hand we miss it for this
+// order"): put a part # on the order by hand. Saved on the server (/reorder/fix/add, kept in 🕘 History): already a row → orders at least that
+// many; not a row → its own row. It stays until the vendor file with it is downloaded (then done) or ✕ taken off.
+function rvoAddListShow() {
+  var box = document.getElementById('rvo-add-list'); if (!box) return;
+  var L = (RVO.rows || []).filter(function (r) { return r.manual; });
+  if (!L.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = 'block';
+  box.innerHTML = '<b>➕ Added by hand to this order (' + L.length + ')</b> — in the vendor file until it is downloaded: '
+    + L.map(function (r) { return '<span style="display:inline-block;margin:2px 6px 2px 0;padding:2px 6px;background:#fff;border:1px solid #A7F3D0;border-radius:6px"><b style="font-family:var(--mono)">' + escHtml(r.sku) + '</b> '
+      + escHtml(String(r.orderUnits)) + ' × =' + escHtml(String(r.packSize || 1)) + (r.vendor ? ' (' + escHtml(r.vendor) + ')' : ' <span style="color:var(--red)">no vendor</span>') + ' <span style="color:var(--text3)">' + escHtml(r.manual.by || '') + '</span>'
+      + ' <a href="#" class="rvo-add-x" data-p="' + escHtml(r.sku).replace(/"/g, '') + '" onclick="rvoAddRemove(this.dataset.p);return false" title="Take it off this order" style="color:var(--red);text-decoration:none">✕</a></span>'; }).join('');
+}
+async function rvoAddPart(part0, onDone) {
+  var part = prompt('➕ Add a part # to this order\n\nType the whole part # with its pack size (e.g. 202-1-7=10):', part0 || '');
+  if (part == null) return false; part = part.trim().toUpperCase(); if (!part) return false;
+  if (part.indexOf('=') < 0) { var fam = (RVO.rows || []).filter(function (r) { return rvoParent(r.sku) === rvoParent(part); }).map(function (r) { return r.sku; });
+    part = prompt('Which pack size of ' + part + '? Type the whole part #' + (fam.length ? ' (this order has: ' + fam.join(', ') + ')' : '') + ':', fam[0] || part + '=10'); if (part == null) return false; part = part.trim().toUpperCase(); }
+  var row = (RVO.rows || []).filter(function (r) { return r.sku === part; })[0];
+  var cq = row && row.caseQty ? row.caseQty : 0, pk = parseFloat(part.split('=')[1]) || 1;
+  var u = prompt('➕ ' + part + ' — how many bags (of =' + pk + ') to order?' + (cq ? '\nA case holds ' + cq + ' bags (rounded up to whole cases).' : '') + (row ? '\nThe planner has ' + (row.orderUnits || 0) + ' now — this makes it at least what you type.' : ''), cq || '');
+  if (u == null) return false; u = Math.ceil(+String(u).replace(/[^\d.]/g, '') || 0); if (!(u > 0)) { alert('Type how many bags, e.g. ' + (cq || 100)); return false; }
+  var vSel = (document.getElementById('rvo-vendor') || {}).value || '';
+  var ven = prompt('Vendor for ' + part + '? (empty = the one it is usually ordered from' + (row && row.vendor ? ': ' + row.vendor : '') + ')', row && row.vendor ? row.vendor : vSel && vSel !== '__none' ? vSel : '');
+  if (ven == null) return false;
+  var note = prompt('Why? (kept in 🕘 History)', 'sold out on our shelves') ; if (note == null) note = '';
+  try {
+    var d = await (await wFetch(W + '/reorder/fix/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: part, units: u, vendor: ven.trim(), note: note }) })).json();
+    if (!d.ok) throw new Error(d.error || 'Not saved');
+    showToast('➕ ' + d.part + ' × ' + d.units + ' added to this order' + (d.vendor ? ' (' + d.vendor + ')' : ''));
+    if (onDone) onDone(d); else if (RVO.loaded) rvoLoad();
+    return true;
+  } catch (e) { alert('Not saved: ' + e.message); return false; }
+}
+async function rvoAddRemove(part) {
+  if (!confirm('✕ Take ' + part + ' off this order? (added by hand)')) return;
+  try { var d = await (await wFetch(W + '/reorder/fix/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: part, remove: true }) })).json(); if (!d.ok) throw new Error(d.error || 'Not saved');
+    showToast('✕ ' + part + ' taken off'); rvoLoad(); } catch (e) { alert('Not saved: ' + e.message); }
+}
+// 🔎 before the vendor file: every part that is OUT on our shelves with nothing ordered / shipped (Stock Levels' "Out of stock — not ordered, not
+// shipped"), for this vendor, and NOT in this file — with why, and ➕ Add right there. Returns true = go on downloading.
+async function rvoOosAsk(rows, v) {
+  var so; try { so = await (await wFetch(W + '/inventory/stock-overview', { method: 'GET' })).json(); } catch (e) { return true; }
+  if (!so || !so.ok || !so.rows) return true;
+  var inFile = {}; rows.forEach(function (r) { inFile[rvoParent(r.sku)] = 1; });
+  var par = {}; so.rows.forEach(function (r) { var k = rvoParent(r.parent || r.part); if (!/^\d+(-\d+){1,3}(&\d+)?$/.test(k)) return;
+    var p = par[k] = par[k] || { parent: k, cases: 0, coming: 0, sold90: 0, vendor: '', disc: true, packs: [] };
+    p.cases += (r.stock && r.stock.cases) || 0; p.coming += ((r.onWay && r.onWay.pieces) || 0) + ((r.owed && r.owed.pieces) || 0); p.sold90 += r.sold90Pcs || 0;
+    if (!p.vendor && r.vendor) p.vendor = r.vendor; p.disc = p.disc && !!r.discontinued; if (r.part !== k) p.packs.push(r.part); });
+  var all = (RVO.rows || []), why = function (p) {
+    var rr = all.filter(function (r) { return rvoParent(r.sku) === p.parent; });
+    if (!rr.length) return p.sold90 > 0 ? 'sold ' + p.sold90 + ' pcs in 90 days but not on Reorder (sales under another part #?)' : 'no sales in the last 90 days (sold out a long time?) — Reorder only orders what sold';
+    var on = rr.filter(function (r) { return rvoQty(r) > 0; });
+    if (on.length) { var ov = on.filter(function (r) { return v && v !== '__none' && r.vendor !== v; }); if (ov.length) return 'on the order under ' + (ov[0].vendor || 'NO vendor') + ', not ' + v;
+      return 'on the order but unticked / changed to 0'; }
+    if (rr.some(function (r) { return RVO.off[r.sku]; })) return 'unticked on Reorder';
+    var c = rr[0].calc || {}; return 'Reorder says enough for now: has ' + Math.round(c.famHave || 0).toLocaleString() + ' pcs (Amazon ' + Math.round(c.famFba || 0).toLocaleString() + '), needs ' + Math.round(c.famTarget || 0).toLocaleString();
+  };
+  var miss = Object.keys(par).map(function (k) { return par[k]; }).filter(function (p) { return !(p.cases > 0) && !(p.coming > 0) && !p.disc && !inFile[p.parent] && (!v || v === '__none' || !p.vendor || p.vendor === v); })
+    .sort(function (a, b) { return b.sold90 - a.sold90 || a.parent.localeCompare(b.parent, undefined, { numeric: true }); });
+  if (!miss.length) return true;
+  return new Promise(function (done) {
+    var ov = document.createElement('div'); ov.id = 'rvo-oos-ask';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:14px';
+    var added = 0;
+    ov.innerHTML = '<div style="background:var(--bg2,#fff);color:var(--text);border-radius:12px;max-width:860px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.3)">'
+      + '<div style="padding:14px 16px 6px"><div style="font-size:16px;font-weight:800">🔴 ' + miss.length + ' part # sold out on our shelves, nothing ordered or shipped — NOT in this file</div>'
+      + '<div style="font-size:12px;color:var(--text3);margin-top:3px">Stock Levels → Out of stock — not ordered, not shipped' + (v && v !== '__none' ? ' (vendor ' + escHtml(v) + ' or no vendor)' : '') + '. Why each one is not on it, and <b>➕ Add</b> to put it on this order. After adding, the list is worked out again (🧾 Calculate) — then download again.</div></div>'
+      + '<div style="overflow:auto;padding:0 16px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr><th style="text-align:left;padding:4px">Part #</th><th style="text-align:right;padding:4px">Sold 90 d</th><th style="text-align:left;padding:4px">Why not on this order</th><th></th></tr>'
+      + miss.map(function (p, i) { return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 4px;font-family:var(--mono);font-weight:700">' + escHtml(p.parent) + '<div style="font-weight:400;font-size:11px;color:var(--text3)">' + escHtml(p.packs.slice(0, 4).join(', ')) + '</div></td>'
+        + '<td style="padding:5px 4px;text-align:right;font-family:var(--mono)">' + p.sold90 + '</td><td style="padding:5px 4px">' + escHtml(why(p)) + '</td>'
+        + '<td style="padding:5px 4px"><button type="button" class="btn btn-secondary rvo-oos-add" data-i="' + i + '" style="font-size:11.5px;padding:3px 8px;color:#0e7f3e;white-space:nowrap">➕ Add</button></td></tr>'; }).join('') + '</table></div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--border)"><span id="rvo-oos-st" style="flex:1;font-size:12px;color:var(--text3);align-self:center"></span>'
+      + '<button class="btn btn-secondary" id="rvo-oos-cancel">Cancel</button><button class="btn btn-primary" id="rvo-oos-go">⬇ Download without them</button></div></div>';
+    document.body.appendChild(ov);
+    var end = function (val) { ov.remove(); done(val); };
+    [].slice.call(ov.querySelectorAll('.rvo-oos-add')).forEach(function (b) { b.onclick = async function () { var p = miss[+b.getAttribute('data-i')];
+      var ok = await rvoAddPart(p.packs.length === 1 ? p.packs[0] : p.parent, function () {}); if (!ok) return;
+      added++; b.textContent = '✓ Added'; b.disabled = true; var go = document.getElementById('rvo-oos-go'); go.textContent = '🧾 Calculate again (then download)';
+      document.getElementById('rvo-oos-st').textContent = added + ' added — 🧾 Calculate again, then ⬇ download again'; }; });
+    document.getElementById('rvo-oos-cancel').onclick = function () { end(false); if (added) rvoLoad(); };
+    document.getElementById('rvo-oos-go').onclick = function () { if (added) { end(false); rvoLoad(); } else end(true); };
+  });
+}
 async function rvoLoadOrders() {
   var box = document.getElementById('rvo-ord'); if (!box) return;
   try {
@@ -5202,9 +5289,9 @@ async function rvoTemplate() {
 
 // 🕘 History — everything done on this tab (worker table reorder_history).
 // 🕘 Every kind of change in plain words (owner 2026-10-20: "I want anything I change to keep in history too").
-var RVO_HIST_ICON = { edit: '✏️', part: '🔁', undo: '↩️', import: '⬆', download: '⬇', incoming: '🚢', received: '📦', 'incoming-line': '✏️', take: '🔗', pallets: '🧱',
+var RVO_HIST_ICON = { 'add-by-hand': '➕', edit: '✏️', part: '🔁', undo: '↩️', import: '⬆', download: '⬇', incoming: '🚢', received: '📦', 'incoming-line': '✏️', take: '🔗', pallets: '🧱',
   weights: '⚖️', 'case-of': '📦', 'upc-ok': '✔', 'upc-retired': '🚫', sales_fix: '🧮', sales_fix_undo: '↩️', note: '📝', discontinued: '🚫', undiscontinued: '↩️', 'order-compare': '📋', 'order-pack': '📦' };
-var RVO_HIST_LAB = { edit: 'Edited', part: 'Part # fixed', undo: 'Undo', import: 'Import', download: 'CSV', incoming: 'On the way', received: 'Received',
+var RVO_HIST_LAB = { 'add-by-hand': 'Added by hand', edit: 'Edited', part: 'Part # fixed', undo: 'Undo', import: 'Import', download: 'CSV', incoming: 'On the way', received: 'Received',
   'incoming-line': 'Sheet line changed', take: 'Taken off order', pallets: 'Pallets', weights: 'Weights', 'case-of': 'Sold as a case', 'order-pack': 'Order it as (no FBA)', 'upc-ok': 'UPC marked right',
   'upc-retired': 'Not used anymore', sales_fix: 'Sales fixed', sales_fix_undo: 'Sales fix undone', note: 'Note', discontinued: 'Discontinued', undiscontinued: 'Sold again', 'order-compare': 'Compared with vendor sheet' };
 // 🕘 This sheet's own changes, inside its 📋 Import check (imports, ✏️ / 🗑 lines, taken off orders, received, removed).
@@ -5764,7 +5851,7 @@ function rvoPartFind() {
           if (c(n.inside_upc) && c(n.inside_upc) !== c(o.inside_upc)) miss.push('🛍 bag');
           return miss.length ? '<div style="margin-bottom:8px;color:var(--orange)">' + miss.join(' + ') + ' code below is from another list — NOT in our UPC codes yet. 💾 Save puts it in.</div>' : ''; })()
       // 📝 Owner (2026-12-06): "some descriptions on the vendor download sheet are not right … in this page change the descriptions?"
-      + '<div style="color:var(--text)">📝 Description (used on the vendor CSV)</div>'
+      + '<div style="color:var(--text)">📝 Description (used on the vendor CSV)' + (String(d.part || '').indexOf('=') < 0 ? ' <span class="rvo-p-desc-all" style="color:var(--text3);font-size:11px">— for ' + e(d.part) + ' (no pack size): used on EVERY pack size of it that has no description of its own</span>' : '') + '</div>'
       + '<input type="text" id="rvo-p-desc" value="' + e(n.description || '') + '" placeholder="e.g. 1/2&quot; push fit ball valve" style="width:100%;box-sizing:border-box;font-size:13px;padding:6px 8px;border-radius:6px;border:1px solid var(--border);margin:2px 0 8px">'
       + '<div style="color:var(--text)">📦 Outside box UPC (used on the vendor CSV)</div>' + inp('rvo-p-out', n.outside_upc, 'e.g. 840428932787')
       + '<div style="color:var(--text)">🛍 Inside bag UPC</div>' + inp('rvo-p-in', n.inside_upc, 'e.g. 840428932756')
@@ -5809,6 +5896,8 @@ function rvoPartSave() {
       // 🔢 Owner (2026-10-17, 26-4-3=100): our UPC codes (what scans and the vendor file use first) get the new codes too —
       // a ✏️ fix alone could never change them.
       if (fields.description) (RVO.rows || []).forEach(function (r) { if (String(r.sku || '').toUpperCase() === String(part).toUpperCase()) r.description = fields.description; }); // 📝 straight onto its row → the vendor file
+      // 📝 a parent part # (28-2-2): onto every pack size row of it without a description of its own (owner 2026-12-07, "Blue")
+      if (fields.description && String(part).indexOf('=') < 0) (RVO.rows || []).forEach(function (r) { if (String(r.baseSku || '').toUpperCase() === String(part).toUpperCase() && !r.descOwn) r.description = fields.description; });
       showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + ' — press Calculate to see it');
       if (oursNew || fields.outside_upc != null || fields.inside_upc != null) rvoUpcWriteOurs(part, out, inn).then(function (m) { if (m) showToast(m); done(m); });
       else done();
@@ -5957,6 +6046,21 @@ function rvoPartMissing() {
 }
 // 📦 Owner (2026-10-17): "24-2-1&2=100X we sell as a whole case of =10X — we don't order =100X, add its quantities to =10X;
 // give a button so I can let the system know which one we sell as a case". Saved on the server (Reorder 🕘 History).
+// 🔁 Owner (2026-12-07, 23-3-7=5 "got hacked, we can't ship that listing any more"): discontinuing an FBA listing asks where its Amazon sales go —
+// another FBA listing of the same part (the system's pick first: the one that sells most on Amazon, then the nearest pack size). Empty = not moved.
+// Returns null = Cancel, '' = don't move, else the part # (or 'AUTO').
+function rvoDiscMoveAsk(part) {
+  var P = String(part || '').toUpperCase(), rows = (typeof RVO !== 'undefined' && RVO.rows) || [], me = rows.filter(function (r) { return r.sku === P; })[0];
+  if (!me || !me.fbaSku) return '';
+  var pk = function (k) { return parseFloat(String(k).split('=')[1]) || 0; }, amz = function (r) { return ((r.sales || {}).Amazon || {}).u90 || 0; };
+  var alt = rows.filter(function (r) { return r.baseSku === me.baseSku && r.fbaSku && r.sku !== P && !r.discontinued; })
+    .sort(function (a, b) { return (amz(b) - amz(a)) || (Math.abs(pk(a.sku) - pk(P)) - Math.abs(pk(b.sku) - pk(P))) || a.sku.localeCompare(b.sku); });
+  if (!alt.length) return '';
+  var a = prompt('🔁 ' + P + ' is an FBA listing. Order its Amazon sales on another FBA listing of ' + me.baseSku + ' instead?\n\nThe system picks: ' + alt[0].sku + ' (sells most on Amazon' + (alt.length > 1 ? '; others: ' + alt.slice(1, 6).map(function (r) { return r.sku; }).join(', ') : '') + ').\n'
+    + 'Keep it, or type another one. Empty = don\'t move (its sales are not ordered any more).', alt[0].sku);
+  if (a == null) return null;
+  a = a.trim().toUpperCase(); return !a ? '' : a === alt[0].sku ? 'AUTO' : a;
+}
 // 🚫 Owner (2026-10-21): "something I can change the part # as discontinued — it sells too slow, we are not going to sell it anymore".
 async function rvoDisc(i) {
   var r = RVO.rows[i]; if (!r) return;
@@ -5964,14 +6068,15 @@ async function rvoDisc(i) {
   if (on) {
     note = prompt('🚫 ' + r.sku + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file. Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow');
     if (note == null) return;
+    var mv = rvoDiscMoveAsk(r.sku); if (mv == null) return;
   } else {
     if (!confirm('↩ Sell ' + r.sku + ' again?\n\nDiscontinued' + (r.discontinued.by ? ' by ' + r.discontinued.by : '') + (r.discontinued.at ? ' ' + String(r.discontinued.at).slice(0, 10) : '') + (r.discontinued.note ? ': ' + r.discontinued.note : '') + '.\nThe planner orders it again when it needs it.')) return;
     note = '';
   }
   try {
-    var res = await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note }) });
+    var res = await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note, moveTo: on ? mv || '' : '' }) });
     var d = await res.json(); if (!d.ok) throw new Error(d.error || 'Not saved');
-    showToast(on ? '🚫 ' + d.part + ' discontinued — not ordered' : '↩ ' + d.part + ' sold again');
+    showToast(on ? '🚫 ' + d.part + ' discontinued — not ordered' + (d.moveTo ? ' · 🔁 its Amazon sales go to ' + (d.moveTo === 'AUTO' ? 'the FBA listing that sells most' : d.moveTo) : '') : '↩ ' + d.part + ' sold again');
     rvoLoad();
   } catch (e) { alert('Not saved: ' + e.message); }
 }
@@ -6303,14 +6408,16 @@ function rvoUpcFixAsk(list) {
     // (/reorder/fix/discontinued, why asked, kept in 🕘 History): never ordered again, and left out of THIS file too; ↩ undoes it.
     [].slice.call(ov.querySelectorAll('.rvo-upcfix-disc')).forEach(function (b) { b.onclick = async function () {
       var i = +b.getAttribute('data-i'), r = list[i], on = !r.discontinued, note = '';
-      if (on) { note = prompt('🚫 ' + r.sku + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file (this one too). Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow'); if (note == null) return; }
+      var mv = '';
+      if (on) { note = prompt('🚫 ' + r.sku + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file (this one too). Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow'); if (note == null) return;
+        mv = typeof rvoDiscMoveAsk === 'function' ? rvoDiscMoveAsk(r.sku) : ''; if (mv == null) return; }
       b.disabled = true;
       try {
-        var d = await (await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note }) })).json();
+        var d = await (await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note, moveTo: on ? mv : '' }) })).json();
         if (!d || !d.ok) throw new Error((d && d.error) || 'Not saved');
         r.discontinued = on ? { by: d.by || '', note: note, at: new Date().toISOString() } : null;
         b.textContent = on ? '↩ Undo' : '🚫 Discontinue';
-        msg0(i, on ? '🚫 ' + escHtml(r.sku) + ' discontinued (' + escHtml(note) + ') — never ordered again, <b>left out of this file</b>. No UPC needed.' : '', false);
+        msg0(i, on ? '🚫 ' + escHtml(r.sku) + ' discontinued (' + escHtml(note) + ') — never ordered again, <b>left out of this file</b>. No UPC needed.' + (d.moveTo ? ' 🔁 Its Amazon sales are ordered on ' + escHtml(d.moveTo === 'AUTO' ? 'the FBA listing that sells most' : d.moveTo) + ' from the next 🧾 Calculate.' : '') : '', false);
         var tr = b.closest && b.closest('tr'); if (tr) tr.style.opacity = on ? '.5' : '';
         ov.querySelectorAll('.rvo-upcfix-in[data-i="' + i + '"], .rvo-upcfix-one[data-i="' + i + '"]').forEach(function (x) { x.disabled = on; });
         showToast(on ? '🚫 ' + r.sku + ' discontinued — not ordered' : '↩ ' + r.sku + ' sold again');
@@ -6367,6 +6474,8 @@ async function rvoCsv() {
       var L = amzBc[String(r.sku).toUpperCase()]; return r.sku + ' — ' + amzWhy(L); }).join('\n')
     + '\n\nOK = download anyway (the line says to ask which).')) return;
   // 🔢 Owner (2026-10-17): "if the UPC codes are not right, we are going to have a lot of issues when we receive" — say which first.
+  // 🔴 sold out on our shelves, nothing coming, NOT in this file → said first, ➕ Add right there (owner 2026-12-07, 202-1-7)
+  if (typeof rvoOosAsk === 'function' && !(await rvoOosAsk(rows, v))) return;
   var upcBad = rows.filter(function (r) { return !amzOf(r) && (/SWAPPED|not a real UPC|NO outside box UPC|are the same code/.test(r.upcWarn || '') || !r.outsideUpc); });
   // ✏️ every one listed with its UPC boxes — type them all, 💾 Save all once (owner 2026-12-05); "Fix them with 🔢 Check every UPC first" still said there
   if (upcBad.length && !(typeof rvoUpcFixAsk === 'function' ? await rvoUpcFixAsk(upcBad) : confirm('⚠ ' + upcBad.length + ' part # in this file have a UPC problem.\n\nOK = download anyway.'))) return;
@@ -6438,6 +6547,8 @@ async function rvoCsv() {
   // Remember the vendor each part # was ordered from — next time a part #
   // several vendors sell defaults to this vendor.
   wFetch(W + '/reorder/fix/last-vendor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: rows.filter(function (r) { return r.vendor; }).map(function (r) { return { part: r.sku, vendor: r.vendor }; }) }) }).catch(function () {});
+  // ➕ the part #s added by hand that are in this file → done (off the "added by hand" list, kept in 🕘 History)
+  rows.filter(function (r) { return r.manual && rvoQty(r) > 0; }).forEach(function (r) { wFetch(W + '/reorder/fix/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, done: name }) }).then(function () { r.manual = null; if (typeof rvoAddListShow === 'function') rvoAddListShow(); }).catch(function () {}); });
   // Record it in 🕘 History, with any quantities changed by hand / unticked.
   var tot = rows.reduce(function (a, r) { return a + rvoQty(r); }, 0);
   var hand = rows.filter(function (r) { return RVO.edits[r.sku] != null; }).map(function (r) { return r.sku + ' ' + r.orderUnits + '→' + rvoQty(r); });
@@ -6658,7 +6769,7 @@ async function rlkData(force) {
 }
 function rlkSum(rows) {
   // one family = one calc (every row of a part carries the same family numbers) → take it once
-  var r0 = rows[0], c = (r0 && r0.calc) || {}, n = function (x) { return Math.round(+x || 0); };
+  var r0 = rows.filter(function (x) { return x.calc; })[0] || rows[0], c = (r0 && r0.calc) || {}, n = function (x) { return Math.round(+x || 0); }; // ➕ a row added by hand has no family calc
   var sold = {}; (c.famSales || []).forEach(function (x) { var o = sold[x.sku] = sold[x.sku] || { sku: x.sku, p30: 0, p90: 0, u30: 0, u90: 0, ch: [] }; o.p30 += n(x.p30); o.p90 += n(x.p90); o.u30 += +x.u30 || 0; o.u90 += +x.u90 || 0; o.ch.push(x); });
   var packs = {}; (c.famPacks || []).forEach(function (x) { packs[x.sku] = x; });
   var order = {}; rows.forEach(function (r) { order[r.sku] = r; });
@@ -7425,6 +7536,6 @@ function salesToast(msg, type) {
 })();
 </script>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261207b"></script>
+<script src="xf-access.js?v=20261207i"></script>
 </body>
 </html>
