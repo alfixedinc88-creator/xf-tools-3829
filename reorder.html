@@ -6168,29 +6168,70 @@ var _rvoNvRes = null;
 var _rvoNvList = [], _rvoNvSel = {};
 function rvoNoVendorAsk(noV, v) {
   return new Promise(function (res) {
-    _rvoNvRes = res; v = escHtml(v); _rvoNvList = noV.map(function (r) { return String(r.sku || ''); }); _rvoNvSel = {};
+    _rvoNvRes = res; _rvoNvV = v; v = escHtml(v); _rvoNvList = noV.map(function (r) { return String(r.sku || ''); }); _rvoNvSel = {}; _rvoNvRows = noV; _rvoNvLeft = noV.length; _rvoNvMapped = 0;
+    // ✏️ Owner (2026-12-07): "when I click on anything, I don't want this screen to close — it always has to go back. Can we edit them right
+    // there, and anything changed is not there any more?" → each row: type our part # + 🔗 Map, or pick the vendor + ✏️ Set vendor, saved right
+    // here (the same saves as 🔗 Listings → our SKU and the 🏷 part # card, kept in History); a fixed row goes off the list, the screen stays.
+    var vOpts = [].slice.call((document.getElementById('rvo-vendor') || {}).options || []).map(function (o) { return o.value; }).filter(function (x) { return x && x !== '__none'; });
+    var vSel = function (i) { return '<select class="rvo-nv-vsel" id="rvo-nv-v-' + i + '" style="font-size:12px;padding:3px 4px;border:1.5px solid #B45309;border-radius:7px;margin-right:4px">'
+      + vOpts.map(function (x) { return '<option value="' + escHtml(x) + '"' + (x === _rvoNvV ? ' selected' : '') + '>' + escHtml(x) + '</option>'; }).join('') + '</select>'; };
     var ours = function (s) { return /^\d+(-\d+)+(&\d+)?C?(=[0-9A-Z]+)?$/i.test(String(s || '').trim()); };
     var b = function (bg, fg) { return 'border:1.5px solid ' + fg + ';background:' + bg + ';color:' + fg + ';border-radius:7px;padding:3px 9px;font-size:12px;font-weight:700;cursor:pointer;margin-right:4px'; };
     document.getElementById('rvo-ck-title').textContent = '⚠ ' + noV.length + ' part # need ordering but have NO vendor';
-    document.getElementById('rvo-ck-body').innerHTML = '<div style="font-size:13px;margin-bottom:8px">⚠ These part # need ordering but have NO vendor — they are NOT in ' + v + '\'s file (or any vendor\'s). Fix them here: '
-      + '<b>🔗 Map to our part #</b> when it is a listing\'s own SKU (not our part #), <b>✏️ Set vendor</b> when it is our part # with no vendor. Then 🧾 Calculate again.</div>'
+    document.getElementById('rvo-ck-body').innerHTML = '<div style="font-size:13px;margin-bottom:8px">⚠ These part # need ordering but have NO vendor — they are NOT in ' + v + '\'s file (or any vendor\'s). Fix them right here (this screen stays open, a fixed one goes off the list): '
+      + 'type our part # + <b>🔗 Map</b> when it is a listing\'s own SKU (not our part #) — its sales count there after 🧾 Calculate; pick the vendor + <b>✏️ Set vendor</b> when it is our part # with no vendor — then it is in that vendor\'s file.</div>'
       + '<div style="max-height:55vh;overflow:auto;border:1px solid var(--border);border-radius:8px"><table class="rvo-nv" style="font-size:12.5px;border-collapse:collapse;width:100%"><thead style="position:sticky;top:0;background:var(--bg3)"><tr>'
       + '<th style="padding:6px 4px 6px 8px;width:1%"><label style="white-space:nowrap;cursor:pointer;font-size:11px"><input type="checkbox" id="rvo-nv-all" onchange="rvoNvAll(this.checked)"> All</label></th>'
       + ['Part # / SKU', 'Units', 'Description', ''].map(function (x) { return '<th style="text-align:left;padding:6px 8px">' + x + '</th>'; }).join('') + '</tr></thead><tbody>'
       + noV.map(function (r, i) { var s = String(r.sku || ''), q = escHtml(s).replace(/'/g, "\\'"), o = ours(s);
-        return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 4px 5px 8px"><input type="checkbox" class="rvo-nv-ck" id="rvo-nv-ck-' + i + '" onchange="rvoNvTick(' + i + ',this.checked)"></td>'
+        return '<tr class="rvo-nv-tr" id="rvo-nv-tr-' + i + '" style="border-top:1px solid var(--border)"><td style="padding:5px 4px 5px 8px"><input type="checkbox" class="rvo-nv-ck" id="rvo-nv-ck-' + i + '" onchange="rvoNvTick(' + i + ',this.checked)"></td>'
           + '<td style="padding:5px 8px;font-family:var(--mono);font-weight:700;white-space:nowrap">' + escHtml(s)
           + '<div style="font-family:inherit;font-size:10.5px;font-weight:400;color:' + (o ? 'var(--text3)' : '#b45309') + '">' + (o ? 'our part # format' : 'not our part # — map it') + '</div></td>'
           + '<td style="padding:5px 8px;text-align:right">' + fmtU(rvoQty(r)) + '</td><td style="padding:5px 8px;color:var(--text2);max-width:320px">' + escHtml(r.description || '') + '</td>'
-          + '<td style="padding:5px 8px;white-space:nowrap"><button class="rvo-nv-map" onclick="rvoNvMap(\'' + q + '\')" style="' + b(o ? 'var(--bg)' : '#2563EB', o ? '#2563EB' : '#fff') + (o ? '' : ';border-color:#2563EB') + '">🔗 Map to our part #</button>'
+          + '<td style="padding:5px 8px"><div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">'
+          + '<span style="white-space:nowrap"><input class="rvo-nv-pin" id="rvo-nv-p-' + i + '" placeholder="our part #, e.g. 43-5-1=10" onkeydown="if(event.key===\'Enter\')rvoNvMapRow(' + i + ')" style="width:150px;font-family:var(--mono);font-size:12px;padding:3px 6px;border:1.5px solid #2563EB;border-radius:7px;margin-right:4px">'
+          + '<button class="rvo-nv-map" onclick="rvoNvMapRow(' + i + ')" style="' + b(o ? 'var(--bg)' : '#2563EB', o ? '#2563EB' : '#fff') + (o ? '' : ';border-color:#2563EB') + '">🔗 Map</button></span>'
+          + '<span style="white-space:nowrap">' + vSel(i) + '<button class="rvo-nv-vendor" onclick="rvoNvVendorRow(' + i + ')" style="' + b(o ? '#B45309' : 'var(--bg)', o ? '#fff' : '#B45309') + (o ? ';border-color:#B45309' : '') + '">✏️ Set vendor</button></span>'
           + (o ? '<button class="rvo-nv-opk" title="No FBA listing: order this part in another pack size (e.g. =10) until it has one" onclick="rvoOrderPack(\'' + q + '\', \'\', this)" style="' + b('var(--bg)', '#047857') + '">📦 Order as…</button>' : '')
-          + '<button class="rvo-nv-vendor" onclick="rvoPartOpen(\'' + q + '\')" style="' + b(o ? '#B45309' : 'var(--bg)', o ? '#fff' : '#B45309') + (o ? ';border-color:#B45309' : '') + '">✏️ Set vendor</button></td></tr>'; }).join('')
+          + '</div></td></tr>'; }).join('')
       + '</tbody></table></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap">'
       + '<button id="rvo-nv-mapsel" class="btn" disabled onclick="rvoNvMapSel()" style="font-size:12px;border-color:#2563EB;color:#2563EB;font-weight:700;margin-right:auto">🔗 Map the ticked together (0)</button>'
+      + '<span id="rvo-nv-st" style="font-size:12px;color:var(--green,#0e7f3e);align-self:center"></span>'
       + '<button class="btn btn-secondary" style="font-size:12px" onclick="rvoNvDone(false)">Cancel</button>'
-      + '<button class="btn btn-primary" style="font-size:12px" onclick="rvoNvDone(true)">⬇ Download ' + v + '\'s file anyway</button></div>';
+      + '<button class="btn btn-secondary" id="rvo-nv-calc" style="font-size:12px;display:none" onclick="rvoNvDone(false); rvoLoad();" title="Mapped part #s count their sales only after 🧾 Calculate">🧾 Calculate again</button>'
+      + '<button class="btn btn-primary" id="rvo-nv-go" style="font-size:12px" onclick="rvoNvDone(true)">⬇ Download ' + v + '\'s file anyway</button></div>';
     document.getElementById('rvo-check').style.display = 'flex';
   });
+}
+var _rvoNvV = '', _rvoNvRows = [], _rvoNvLeft = 0, _rvoNvMapped = 0;
+// a fixed row goes off the list; the screen stays open
+function rvoNvGone(i, msg) {
+  var tr = document.getElementById('rvo-nv-tr-' + i); if (tr && tr.parentNode) tr.parentNode.removeChild(tr);
+  delete _rvoNvSel[i]; _rvoNvList[i] = ''; _rvoNvLeft = Math.max(0, _rvoNvLeft - 1); rvoNvTick(-1, false);
+  var t = document.getElementById('rvo-ck-title'); if (t) t.textContent = _rvoNvLeft ? '⚠ ' + _rvoNvLeft + ' part # need ordering but have NO vendor' : '✅ Every part # here is fixed';
+  var st = document.getElementById('rvo-nv-st'); if (st) st.innerHTML = (st.innerHTML ? st.innerHTML + '<br>' : '') + msg;
+  var go = document.getElementById('rvo-nv-go'); if (go && !_rvoNvLeft) go.textContent = '⬇ Download ' + _rvoNvV + '\'s file';
+  var cb = document.getElementById('rvo-nv-calc'); if (cb && _rvoNvMapped) cb.style.display = '';
+}
+async function rvoNvSave(items) {
+  var d = await (await wFetch(W + '/reorder/fix/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items }) })).json();
+  var bad = (d.results || []).filter(function (x) { return !x.ok; }); if (!d.results || bad.length) throw new Error((bad[0] && bad[0].error) || d.error || 'Not saved'); return d;
+}
+// 🔗 map this listing SKU to our part # (the same save as 🔗 Listings → our SKU → 💾): its sales count on that part # from the next 🧾 Calculate
+async function rvoNvMapRow(i) {
+  var sku = _rvoNvList[i], inp = document.getElementById('rvo-nv-p-' + i), part = String((inp && inp.value) || '').trim().toUpperCase(); if (!sku) return;
+  if (!/^\d+(-\d+){1,3}(&\d+)?(=\d+.*)?$/.test(part)) { alert('Type our part # (e.g. 43-5-1=10) in the box first'); if (inp) inp.focus(); return; }
+  try { await rvoNvSave([{ key: sku, raws: [sku], part: part, fields: {} }]); _rvoNvMapped++;
+    rvoNvGone(i, '🔗 ' + escHtml(sku) + ' → ' + escHtml(part) + ' (its sales count there after 🧾 Calculate)'); showToast('🔗 ' + sku + ' mapped to ' + part); if (typeof RLS !== 'undefined') RLS.loaded = false;
+  } catch (e) { alert('Not saved: ' + e.message); }
+}
+// ✏️ set its vendor (the same save as the 🏷 part # card): the vendor picked here = in this file
+async function rvoNvVendorRow(i) {
+  var sku = _rvoNvList[i], sel = document.getElementById('rvo-nv-v-' + i), ven = sel ? sel.value : ''; if (!sku || !ven) return;
+  try { await rvoNvSave([{ part: sku, fields: { vendor: ven } }]);
+    (typeof RVO !== 'undefined' ? RVO.rows || [] : []).forEach(function (r) { if (r.sku === sku) { r.vendor = ven; r.vendorSrc = 'picked'; r.vendors = [ven]; } });
+    rvoNvGone(i, '✏️ ' + escHtml(sku) + ': vendor ' + escHtml(ven) + (ven === _rvoNvV ? ' — in this file' : ' — in ' + escHtml(ven) + '\'s file')); showToast('✏️ ' + sku + ' → vendor ' + ven);
+  } catch (e) { alert('Not saved: ' + e.message); }
 }
 function rvoNvDone(ok) { document.getElementById('rvo-check').style.display = 'none'; var r = _rvoNvRes; _rvoNvRes = null; if (r) r(!!ok); }
 // 🔗 → 🔗 Listings → our SKU, searched for this SKU (every status, so a mapped one shows too); type the right part # there and 💾 Save
@@ -6204,16 +6245,18 @@ function rvoNvAll(on) {
   _rvoNvList.forEach(function (s, i) { var c = document.getElementById('rvo-nv-ck-' + i); if (c) c.checked = !!on; if (on) _rvoNvSel[i] = 1; else delete _rvoNvSel[i]; });
   rvoNvTick(-1, false);
 }
-function rvoNvMapSel() {
-  var skus = Object.keys(_rvoNvSel).map(function (i) { return _rvoNvList[i]; }).filter(Boolean); if (!skus.length) return;
-  rvoNvDone(false);
-  RLS.only = skus.map(function (s) { return s.trim().toUpperCase(); });
-  var q = document.getElementById('rls-q'), st = document.getElementById('rls-status');
-  if (q) q.value = ''; if (st) st.value = 'all';
-  roTab('listings'); if (RLS.loaded) rlsRender();
-  showToast('🔗 ' + skus.length + ' part # here together: type our part # (or ✔ Use the 💡 suggestion) for each, then 💾 Save all once — then 🧾 Reorder → Calculate again');
+async function rvoNvMapSel() {
+  var idx = Object.keys(_rvoNvSel).filter(function (i) { return _rvoNvList[i]; }), skus = idx.map(function (i) { return _rvoNvList[i]; }); if (!skus.length) return;
+  // 🔗 all the ticked → ONE part # of ours, saved right here (the screen stays)
+  var part = prompt('🔗 Map these ' + skus.length + ' to which part # of ours?\n\n' + skus.slice(0, 15).join('\n') + '\n\nType our part # (e.g. 43-5-1=10):', '');
+  if (part == null) return; part = part.trim().toUpperCase();
+  if (!/^\d+(-\d+){1,3}(&\d+)?(=\d+.*)?$/.test(part)) { alert('Not our part # format: ' + part); return; }
+  try { await rvoNvSave(skus.map(function (s) { return { key: s, raws: [s], part: part, fields: {} }; })); _rvoNvMapped += skus.length;
+    idx.forEach(function (i, k) { rvoNvGone(+i, '🔗 ' + escHtml(skus[k]) + ' → ' + escHtml(part)); }); showToast('🔗 ' + skus.length + ' mapped to ' + part + ' — 🧾 Calculate again so their sales count'); if (typeof RLS !== 'undefined') RLS.loaded = false;
+  } catch (e) { alert('Not saved: ' + e.message); }
 }
-function rvoNvMap(sku) {
+function rvoNvMap(sku) { // (old 🔗 button) — now the row's own box, the screen stays
+  var i = _rvoNvList.indexOf(sku), inp = i >= 0 && document.getElementById('rvo-nv-p-' + i); if (inp) { try { inp.focus(); } catch (e) {} return; }
   rvoNvDone(false); RLS.only = null;
   var q = document.getElementById('rls-q'), st = document.getElementById('rls-status');
   if (q) q.value = sku; if (st) st.value = 'all';
@@ -6449,6 +6492,8 @@ async function rvoCsv() {
   if (v && v !== '__none') {
     var noV = (RVO.rows || []).filter(function (r) { return !r.vendor && !(RVO.off || {})[r.sku] && rvoQty(r) > 0; });
     if (noV.length && !(await rvoNoVendorAsk(noV, v))) return; // 🔗 / ✏️ each one can be fixed right from the list (owner 2026-12-04)
+    // ✏️ a vendor set right there → that part # is in this vendor's file now (owner 2026-12-07)
+    if (noV.length) rows = rvoVisible().filter(function (r) { return !RVO.off[r.sku] && rvoQty(r) > 0; });
   }
   // 🏷 Owner (2026-10-25): "for the ones using Amazon's labels, when we order from our vendor, instead of our outside box UPC and
   // inside bag UPC: the outside box gets the Amazon ASIN and the inside bag the FNSKU, so we don't have to relabel". From 🏷 Listings
