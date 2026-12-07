@@ -5764,7 +5764,7 @@ function rvoPartFind() {
           if (c(n.inside_upc) && c(n.inside_upc) !== c(o.inside_upc)) miss.push('🛍 bag');
           return miss.length ? '<div style="margin-bottom:8px;color:var(--orange)">' + miss.join(' + ') + ' code below is from another list — NOT in our UPC codes yet. 💾 Save puts it in.</div>' : ''; })()
       // 📝 Owner (2026-12-06): "some descriptions on the vendor download sheet are not right … in this page change the descriptions?"
-      + '<div style="color:var(--text)">📝 Description (used on the vendor CSV)</div>'
+      + '<div style="color:var(--text)">📝 Description (used on the vendor CSV)' + (String(d.part || '').indexOf('=') < 0 ? ' <span class="rvo-p-desc-all" style="color:var(--text3);font-size:11px">— for ' + e(d.part) + ' (no pack size): used on EVERY pack size of it that has no description of its own</span>' : '') + '</div>'
       + '<input type="text" id="rvo-p-desc" value="' + e(n.description || '') + '" placeholder="e.g. 1/2&quot; push fit ball valve" style="width:100%;box-sizing:border-box;font-size:13px;padding:6px 8px;border-radius:6px;border:1px solid var(--border);margin:2px 0 8px">'
       + '<div style="color:var(--text)">📦 Outside box UPC (used on the vendor CSV)</div>' + inp('rvo-p-out', n.outside_upc, 'e.g. 840428932787')
       + '<div style="color:var(--text)">🛍 Inside bag UPC</div>' + inp('rvo-p-in', n.inside_upc, 'e.g. 840428932756')
@@ -5809,6 +5809,8 @@ function rvoPartSave() {
       // 🔢 Owner (2026-10-17, 26-4-3=100): our UPC codes (what scans and the vendor file use first) get the new codes too —
       // a ✏️ fix alone could never change them.
       if (fields.description) (RVO.rows || []).forEach(function (r) { if (String(r.sku || '').toUpperCase() === String(part).toUpperCase()) r.description = fields.description; }); // 📝 straight onto its row → the vendor file
+      // 📝 a parent part # (28-2-2): onto every pack size row of it without a description of its own (owner 2026-12-07, "Blue")
+      if (fields.description && String(part).indexOf('=') < 0) (RVO.rows || []).forEach(function (r) { if (String(r.baseSku || '').toUpperCase() === String(part).toUpperCase() && !r.descOwn) r.description = fields.description; });
       showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + ' — press Calculate to see it');
       if (oursNew || fields.outside_upc != null || fields.inside_upc != null) rvoUpcWriteOurs(part, out, inn).then(function (m) { if (m) showToast(m); done(m); });
       else done();
