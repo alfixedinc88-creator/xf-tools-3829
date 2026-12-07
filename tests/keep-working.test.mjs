@@ -16192,7 +16192,21 @@ console.log('\n🔗 No vendor before the vendor file: each part # → 🔗 Map t
     open1 === 'flex' && el('rvo-check').style.display === 'none' && (h.match(/class="rvo-nv-map"/g) || []).length === 2 && (h.match(/class="rvo-nv-vendor" onclick="rvoPartOpen\(/g) || []).length === 2
       && /2 Q-3\/4P CAPW1C[\s\S]{0,200}not our part # — map it/.test(h) && /43-5-1=1X[\s\S]{0,200}our part # format/.test(h) && /⬇ Download JQ's file anyway/.test(h)
       && r1 === true && r2 === false && el('rls-q').value === '2 Q-3/4P CAPW1C' && el('rls-status').value === 'all' && tabs.join() === 'listings' && /Calculate again/.test(toasts[0]), { r1, r2, tabs, toasts });
-  check('…the ⬇ vendor file asks with it (no plain browser box for it any more)', /if \(noV\.length && !\(await rvoNoVendorAsk\(noV, v\)\)\) return;/.test(rh) && !/!confirm\('⚠ ' \+ noV\.length \+ ' part # need ordering/.test(rh), null);
+  check('…the ⬇ vendor file asks with it (no plain browser box for it any more)', /if \(noV\.length\) \{ var nvAns = await rvoNoVendorAsk\(noV, v\); if \(nvAns === 'again'\) return rvoCsv\(\); if \(!nvAns\) return; \}/.test(rh) && !/!confirm\('⚠ ' \+ noV\.length \+ ' part # need ordering/.test(rh), null);
+  // Owner (2026-12-07, 43-5-1=10X): "why this one keep there? I thought I have done everything on this one?" — ✏️ Set vendor saved, but the list (and the
+  // file) only read it after 🧾 Calculate. Now the saved vendor goes straight onto the row, the list says ✓, and the button downloads again.
+  const els2 = {}, tr = { style: {}, lastElementChild: { innerHTML: '' } }, el2 = id => els2[id] || (els2[id] = { innerHTML: '', textContent: '', value: '', style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, closest: () => tr });
+  const RVO = { rows: [{ sku: '43-5-1=10X', vendor: '', issues: ['No vendor', 'No outside box UPC'], orderUnits: 3 }, { sku: '43-5-1=1X', vendor: '', issues: ['No vendor'] }] };
+  const W2 = new Function('document', 'escHtml', 'fmtU', 'rvoQty', 'roTab', 'RLS', 'rlsRender', 'showToast', 'RVO', src + '; return { rvoNoVendorAsk, rvoNvDone, rvoNvVendorSet };')(
+    { getElementById: el2 }, x => String(x), n => String(n), r => r.orderUnits, () => {}, RLS, () => {}, () => {}, RVO);
+  const p3 = W2.rvoNoVendorAsk([RVO.rows[0]], 'JQ'), n3 = W2.rvoNvVendorSet(['43-5-1=10x'], 'JQ'), go = el2('rvo-nv-go');
+  W2.rvoNvDone(go.attrs.onclick === "rvoNvDone('again')" ? 'again' : true); const r3 = await p3;
+  check('✏️ Set vendor JQ saved for 43-5-1=10X while the NO-vendor list is open → its row is JQ\'s at once (no Calculate needed, "No vendor" gone, other issues kept), the list row says ✓ vendor JQ, the button = ⬇ Download again (with the fixed ones) → the file is made again',
+    n3 === 1 && RVO.rows[0].vendor === 'JQ' && RVO.rows[0].vendorSrc === 'picked' && RVO.rows[0].issues.join() === 'No outside box UPC' && RVO.rows[1].vendor === ''
+      && /✓ vendor JQ — in its file now/.test(tr.lastElementChild.innerHTML) && go.textContent === '⬇ Download again (with the fixed ones)' && r3 === 'again', { n3, row: RVO.rows[0], go, r3 });
+  check('…the 💾 Save on the ✏️ card calls it with the vendor saved (and saves the vendor even when the card already showed it but the order row has none)',
+    /var venOn = venParts\.length && typeof rvoNvVendorSet === 'function' \? rvoNvVendorSet\(venParts, fields\.vendor\) : 0;/.test(rh)
+      && /else if \(ven && \(RVO\.rows \|\| \[\]\)\.some\(function \(r\) \{ return String\(r\.sku \|\| ''\)\.toUpperCase\(\) === String\(RVP\.part \|\| ''\)\.toUpperCase\(\) && !r\.vendor; \}\)\) fields\.vendor = ven;/.test(rh), null);
 }
 
 // Owner (2026-12-03): "in the Shipment Builder we click Our UPC → Amazon if we use the Amazon label — if I forget to do it, how can we stop it now?
@@ -17916,6 +17930,13 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   check('…downloaded in a vendor file → done (off the list, row gone again); ✕ → taken off; every step in Reorder 🕘 History',
     done.ok && x.ok && !r3['946-1-7=10'] && !(r3['947-1-1=5'] || {}).manual && lst.list.length === 0
       && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'add-by-hand' AND part IN ('946-1-7=10','947-1-1=5')").get().n === 4, lst);
+  // Owner (2026-12-07, 43-5-1=10X "why this one keep there? I thought I have done everything on this one"): ➕ Add with a vendor on a part # that was
+  // already a row with NO vendor → the vendor typed was dropped. Now it is used.
+  await post('/reorder/fix/add', { part: '947-1-1=5', units: 500, vendor: 'EFF' });
+  const r2v = await rowsOf(), v947 = r2v['947-1-1=5'] || {};
+  check('…➕ Add with vendor EFF on 947-1-1=5 (a row already, with NO vendor before: "' + (r2['947-1-1=5'].vendor || '') + '") → the row is EFF\'s now, no "No vendor"; the quantity unchanged',
+    !r2['947-1-1=5'].vendor && ['EFF', '#2'].includes(v947.vendor) /* #2 = EFF for a non-owner */ && v947.vendorSrc === 'added by hand' && !(v947.issues || []).includes('No vendor') && v947.orderUnits === r2['947-1-1=5'].orderUnits, [v947.vendor, v947.issues, v947.orderUnits]);
+  await post('/reorder/fix/add', { part: '947-1-1=5', remove: true });
   // page: before the vendor file — sold out on our shelves, nothing coming, not in this file
   const { readFileSync: rfAB } = await import('node:fs');
   const rh = rfAB(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = rfAB(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');

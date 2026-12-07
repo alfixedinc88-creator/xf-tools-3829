@@ -5876,6 +5876,8 @@ function rvoPartSave() {
   if (out !== clean(n.outside_upc)) fields.outside_upc = out;
   if (inn !== clean(n.inside_upc)) fields.inside_upc = inn;
   if (ven !== (n.vendor || '')) fields.vendor = ven;
+  // ✏️ the card already shows this vendor (SKU Mgr), but the order's row has none → save it as the picked vendor anyway (else "Nothing changed")
+  else if (ven && (RVO.rows || []).some(function (r) { return String(r.sku || '').toUpperCase() === String(RVP.part || '').toUpperCase() && !r.vendor; })) fields.vendor = ven;
   var dEl = document.getElementById('rvo-p-desc'), desc = dEl ? String(dEl.value || '').trim() : null;
   if (desc != null && desc !== String(n.description || '').trim()) { if (!desc) { alert('📝 The description can\'t be empty — type the right one'); return; } fields.description = desc; }
   var items = Object.keys(fields).length ? [{ part: RVP.part, fields: fields, was: n }] : [];
@@ -5902,7 +5904,9 @@ function rvoPartSave() {
       if (fields.description) (RVO.rows || []).forEach(function (r) { if (String(r.sku || '').toUpperCase() === String(part).toUpperCase()) r.description = fields.description; }); // 📝 straight onto its row → the vendor file
       // 📝 a parent part # (28-2-2): onto every pack size row of it without a description of its own (owner 2026-12-07, "Blue")
       if (fields.description && String(part).indexOf('=') < 0) (RVO.rows || []).forEach(function (r) { if (String(r.baseSku || '').toUpperCase() === String(part).toUpperCase() && !r.descOwn) r.description = fields.description; });
-      showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + ' — press Calculate to see it');
+      var venParts = fields.vendor ? items.filter(function (it) { return it.fields && it.fields.vendor; }).map(function (it) { return it.part; }) : [];
+      var venOn = venParts.length && typeof rvoNvVendorSet === 'function' ? rvoNvVendorSet(venParts, fields.vendor) : 0; // ✏️ vendor → straight onto its row(s)
+      showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + (venOn ? ' — on ' + fields.vendor + '\'s file now' : ' — press Calculate to see it'));
       if (oursNew || fields.outside_upc != null || fields.inside_upc != null) rvoUpcWriteOurs(part, out, inn).then(function (m) { if (m) showToast(m); done(m); });
       else done();
     }).catch(function () { btn.disabled = false; alert('Not saved — check WiFi and try again'); });
@@ -6192,11 +6196,23 @@ function rvoNoVendorAsk(noV, v) {
       + '</tbody></table></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap">'
       + '<button id="rvo-nv-mapsel" class="btn" disabled onclick="rvoNvMapSel()" style="font-size:12px;border-color:#2563EB;color:#2563EB;font-weight:700;margin-right:auto">🔗 Map the ticked together (0)</button>'
       + '<button class="btn btn-secondary" style="font-size:12px" onclick="rvoNvDone(false)">Cancel</button>'
-      + '<button class="btn btn-primary" style="font-size:12px" onclick="rvoNvDone(true)">⬇ Download ' + v + '\'s file anyway</button></div>';
+      + '<button class="btn btn-primary" id="rvo-nv-go" style="font-size:12px" onclick="rvoNvDone(true)">⬇ Download ' + v + '\'s file anyway</button></div>';
     document.getElementById('rvo-check').style.display = 'flex';
   });
 }
-function rvoNvDone(ok) { document.getElementById('rvo-check').style.display = 'none'; var r = _rvoNvRes; _rvoNvRes = null; if (r) r(!!ok); }
+function rvoNvDone(ok) { document.getElementById('rvo-check').style.display = 'none'; var r = _rvoNvRes; _rvoNvRes = null; if (r) r(ok === 'again' ? 'again' : !!ok); }
+// ✏️ Owner (2026-12-07, 43-5-1=10X: "why does this one keep showing? I thought I have done everything on it"): a vendor saved with ✏️ Set vendor only
+// reached the order after 🧾 Calculate, so this list kept showing it. Now the saved vendor goes straight onto its row(s) here, the row in this list
+// says ✓, and the button downloads again with the fixed ones in.
+function rvoNvVendorSet(parts, ven) {
+  var U = function (x) { return String(x || '').trim().toUpperCase(); }, P = parts.map(U), n = 0;
+  (RVO.rows || []).forEach(function (r) { if (P.indexOf(U(r.sku)) < 0) return; r.vendor = ven; r.vendorSrc = 'picked'; r.vendors = [ven]; r.issues = (r.issues || []).filter(function (t) { return t !== 'No vendor'; }); n++; });
+  if (!_rvoNvRes) return n;
+  _rvoNvList.forEach(function (s, i) { if (P.indexOf(U(s)) < 0) return; var ck = document.getElementById('rvo-nv-ck-' + i), tr = ck && ck.closest ? ck.closest('tr') : null;
+    if (tr) { tr.style.opacity = '.55'; var td = tr.lastElementChild; if (td) td.innerHTML = '<span class="rvo-nv-ok" style="color:var(--green,#0e7f3e);font-weight:700">✓ vendor ' + escHtml(ven) + ' — in its file now</span>'; } });
+  var go = document.getElementById('rvo-nv-go'); if (go) { go.textContent = '⬇ Download again (with the fixed ones)'; go.setAttribute('onclick', "rvoNvDone('again')"); }
+  return n;
+}
 // 🔗 → 🔗 Listings → our SKU, searched for this SKU (every status, so a mapped one shows too); type the right part # there and 💾 Save
 function rvoNvTick(i, on) {
   if (on) _rvoNvSel[i] = 1; else delete _rvoNvSel[i];
@@ -6452,7 +6468,7 @@ async function rvoCsv() {
   // vendor are in nobody's file — say which, before downloading (set their vendor with ✏️, or pick "(no vendor …)").
   if (v && v !== '__none') {
     var noV = (RVO.rows || []).filter(function (r) { return !r.vendor && !(RVO.off || {})[r.sku] && rvoQty(r) > 0; });
-    if (noV.length && !(await rvoNoVendorAsk(noV, v))) return; // 🔗 / ✏️ each one can be fixed right from the list (owner 2026-12-04)
+    if (noV.length) { var nvAns = await rvoNoVendorAsk(noV, v); if (nvAns === 'again') return rvoCsv(); if (!nvAns) return; } // 🔗 / ✏️ each one can be fixed right from the list (owner 2026-12-04); fixed → again
   }
   // 🏷 Owner (2026-10-25): "for the ones using Amazon's labels, when we order from our vendor, instead of our outside box UPC and
   // inside bag UPC: the outside box gets the Amazon ASIN and the inside bag the FNSKU, so we don't have to relabel". From 🏷 Listings
