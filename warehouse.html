@@ -1700,7 +1700,7 @@ body {
 <!-- ═══ AWD PLANNER APP ═══ -->
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261206a"></script>
+<script src="xf-access.js?v=20261207a"></script>
 </body>
 <script>
 // ── Constants ────────────────────────────────────────────────────────────
@@ -2934,21 +2934,27 @@ function renderOOS() {
     + btn(_oosStockFilter === 'low:shipped', '🟠 Low stock — already shipped (' + counts['low:shipped'] + ')', "oosSetStockFilter('low:shipped',this)")
     + '<span style="font-size:12px;color:var(--text3)">shipped = a container on the water · ordered = the vendor still owes it · not ordered, not shipped = nothing on an order and nothing on the water right now (owner 2026-12-07)</span></div>';
 
+  var HID = _SO.hidden || [];
+  if (HID.length) html += '<details class="so-hidden" style="font-size:12px;margin-bottom:6px"><summary style="cursor:pointer;color:var(--text2)">🙈 ' + HID.length + ' part #' + (HID.length === 1 ? '' : 's') + ' hidden — not used anymore (tap to see / show again)</summary>'
+    + HID.map(function(h) { return '<div style="margin:3px 0"><span style="font-family:var(--mono);font-weight:700">' + soEsc(h.part) + '</span> <span style="color:var(--text3)">' + soEsc(h.by_user || '') + ' ' + soEsc(String(h.at || '').slice(0, 10)) + '</span> '
+      + '<button class="ps-filter-btn" onclick="soUnhide(this.dataset.p)" data-p="' + soEsc(h.part) + '">👁 Show again</button></div>'; }).join('') + '</details>';
   if (!items.length) {
     document.getElementById('res-oos').innerHTML = html + '<div class="placeholder"><span class="placeholder-icon">✅</span><h3>No items found.</h3><p>No stock level items match your filter.</p></div>';
     return;
   }
   // Owner (2026-10-13): "a lot of weird part #s — a check box so I can delete them, and it deletes them in SKU Mgr too".
   // Only 🔗 Not linked rows (not our part # shape) get a box; the server never deletes stock (see soDelete).
-  var linkShown = items.filter(function(r) { return r.status === 'link'; });
+  // 🗑 Owner (2026-12-07): "want also to delete some SKU not used no more" — besides 🔗 weird part #s, any row with NO stock and NOTHING coming can be
+  // ticked: its empty SKU Mgr rows are deleted (kept in History) and the part # is hidden here (🙈 below to show it again). Stock / orders: never.
+  var linkShown = items.filter(soCanDel);
   _soPick = _soPick.filter(function(p) { return linkShown.some(function(r) { return r.part === p; }); });
   if (linkShown.length) html += '<div id="so-del-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;border:1.5px dashed var(--red);border-radius:8px;font-size:12px">'
-    + '<b style="color:var(--red)">🗑 Weird part #s:</b> tick the 🔗 Not linked ones that got in by mistake →'
-    + '<button class="ps-filter-btn" onclick="soDelete()" style="border-color:var(--red);color:var(--red);font-weight:700">🗑 Delete <span id="so-del-n">' + _soPick.length + '</span> from SKU Mgr too</button>'
-    + '<span style="color:var(--text3)">Managers only · kept in Inventory → History · a part # with cases in SKU Mgr or on a Reorder order is never deleted (it says why)</span>'
+    + '<b style="color:var(--red)">🗑 Not used anymore / weird part #s:</b> tick the ones to take off (only part #s with NO stock and nothing ordered / shipped have a box) →'
+    + '<button class="ps-filter-btn" onclick="soDelete()" style="border-color:var(--red);color:var(--red);font-weight:700">🗑 Delete <span id="so-del-n">' + _soPick.length + '</span></button>'
+    + '<span style="color:var(--text3)">Managers only · its empty SKU Mgr rows are deleted (kept in Inventory → History) and it is hidden here (🙈 to show it again) · a part # with cases or on a Reorder order is never deleted</span>'
     + '<span id="so-del-msg"></span></div>';
   html += '<div class="table-wrap"><table class="data-table">'
-    + '<thead><tr>' + (linkShown.length ? '<th style="width:28px"><input type="checkbox" title="Tick every 🔗 Not linked row shown" onclick="soPickAll(this.checked)"' + (_soPick.length && _soPick.length === linkShown.length ? ' checked' : '') + '></th>' : '') + '<th>' + (_soView === 'parent' ? 'Parent #' : 'Part #') + '</th><th>Product Name</th><th>Vendor</th><th>🏬 In stock now<br><span style="font-weight:400">SKU Mgr</span></th>'
+    + '<thead><tr>' + (linkShown.length ? '<th style="width:28px"><input type="checkbox" title="Tick every row shown that can be deleted" onclick="soPickAll(this.checked)"' + (_soPick.length && _soPick.length === linkShown.length ? ' checked' : '') + '></th>' : '') + '<th>' + (_soView === 'parent' ? 'Parent #' : 'Part #') + '</th><th>Product Name</th><th>Vendor</th><th>🏬 In stock now<br><span style="font-weight:400">SKU Mgr</span></th>'
     + '<th>🚢 Shipped — on the water<br><span style="font-weight:400">container, not received yet</span></th><th>🏭 Ordered — not shipped yet<br><span style="font-weight:400">vendor still owes</span></th>'
     + '<th>Sold<br><span style="font-weight:400">30 d / 90 d pcs</span></th><th>Lasts</th><th>Status</th></tr></thead><tbody>';
   items.forEach(function(r) {
@@ -2966,7 +2972,7 @@ function renderOOS() {
     var lasts = r.daysLeft == null ? '<span style="color:var(--text3)">' + (r.sold90Pcs > 0 ? '—' : 'no sales') + '</span>'
       : r.daysLeft >= 365 ? '1 yr +' : Math.floor(r.daysLeft) + ' days';
     html += '<tr>'
-      + (linkShown.length ? '<td>' + (r.status === 'link' ? '<input type="checkbox" class="so-pick" data-p="' + soEsc(r.part) + '" onclick="soPick(this.dataset.p, this.checked)"' + (_soPick.indexOf(r.part) >= 0 ? ' checked' : '') + '>' : '') + '</td>' : '')
+      + (linkShown.length ? '<td>' + (soCanDel(r) ? '<input type="checkbox" class="so-pick" data-p="' + soEsc(r.part) + '" onclick="soPick(this.dataset.p, this.checked)"' + (_soPick.indexOf(r.part) >= 0 ? ' checked' : '') + '>' : '') + '</td>' : '')
       + '<td class="sku-col"><a href="#" onclick="soLinkOpen(this.dataset.p);return false" data-p="' + soEsc(r.part) + '" title="See its parent (every pack size) · link it to the right part #" style="color:inherit;text-decoration:underline dotted">' + soEsc(r.part) + '</a>' + (r.packs && r.packs.length ? '<div style="font-size:10px;color:var(--text3)">' + soEsc(r.packs.join(', ')) + (_soView === 'parent' ? ' — tap for each' : '') + '</div>' : '') + '</td>'
       + '<td>' + soEsc(r.name) + '</td><td style="font-size:12px">' + soEsc(r.vendor || '—') + '</td>'
       + '<td style="font-size:12px;white-space:nowrap">' + stock + '</td>'
@@ -3042,19 +3048,27 @@ window.soLinkSave = function(part) {
 window.soSetView = function(v) { _soView = v; renderOOS(); };
 var _soPick = [];
 window.soPick = function(p, on) { _soPick = _soPick.filter(function(x) { return x !== p; }); if (on) _soPick.push(p); var n = document.getElementById('so-del-n'); if (n) n.textContent = _soPick.length; };
-window.soPickAll = function(on) { _soPick = on ? (window._soShown || []).filter(function(r) { return r.status === 'link'; }).map(function(r) { return r.part; }) : []; renderOOS(); };
+window.soPickAll = function(on) { _soPick = on ? (window._soShown || []).filter(soCanDel).map(function(r) { return r.part; }) : []; renderOOS(); };
+// 🗑 a row that can be deleted: 🔗 not our part #, or no stock (no minus cases) and nothing ordered / shipped (owner 2026-12-07)
+function soCanDel(r) { if (!r) return false; if (r.status === 'link') return true; var st = r.stock || {}, w = r.onWay || {}, o = r.owed || {};
+  return !(st.cases > 0) && !(st.negCases > 0) && !(w.units > 0 || w.pieces > 0) && !(o.units > 0 || o.pieces > 0); }
+// 🙈 the part #s deleted as not used anymore — shown again with one tap
+window.soUnhide = function(p) {
+  wFetch('https://xfitting-lookup.alfixedinc88.workers.dev/inventory/stock-levels/unhide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parts: [p] }) })
+    .then(function(r) { return r.json(); }).then(function(d) { if (!d || !d.ok) { alert('Not changed: ' + ((d && d.error) || 'managers only')); return; } _SO = null; renderOOS(); }).catch(function() { alert('Not changed — check WiFi'); });
+};
 // The part #s to delete: in the parent view a row is the parent → every part # under it.
 window.soDelete = function() {
   var msg = document.getElementById('so-del-msg');
-  if (!_soPick.length) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Tick at least one 🔗 Not linked row first'; } return; }
+  if (!_soPick.length) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Tick at least one row first (only part #s with no stock and nothing coming have a box)'; } return; }
   var parts = []; _soPick.forEach(function(p) { (_SO.rows || []).forEach(function(r) { if ((r.part === p || (_soView === 'parent' && r.parent === p)) && parts.indexOf(r.part) < 0) parts.push(r.part); }); if (parts.indexOf(p) < 0) parts.push(p); });
-  if (!confirm('Delete ' + parts.length + ' weird part #' + (parts.length === 1 ? '' : 's') + ' from Stock Levels AND SKU Mgr?\n\n' + parts.slice(0, 15).join('\n') + (parts.length > 15 ? '\n… +' + (parts.length - 15) + ' more' : '') + '\n\nEach one is kept in Inventory → History. Any with cases or on an order is skipped.')) return;
+  if (!confirm('Delete ' + parts.length + ' part #' + (parts.length === 1 ? '' : 's') + ' (not used anymore / weird) from Stock Levels AND SKU Mgr?\n\n' + parts.slice(0, 15).join('\n') + (parts.length > 15 ? '\n… +' + (parts.length - 15) + ' more' : '') + '\n\nEach one is kept in Inventory → History. Any with cases or on an order is skipped.')) return;
   if (msg) { msg.style.color = 'var(--text3)'; msg.textContent = 'Deleting…'; }
   wFetch('https://xfitting-lookup.alfixedinc88.workers.dev/inventory/stock-levels/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parts: parts }) })
     .then(function(r) { return r.json(); }).then(function(d) {
       if (!d || !d.ok) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '✗ ' + ((d && d.error) || 'not deleted (managers only)'); } return; }
       _soPick = [];
-      var text = '✓ Deleted ' + d.deleted.length + ' part #' + (d.deleted.length === 1 ? '' : 's') + ' (SKU Mgr rows: ' + d.deleted.reduce(function(t, x) { return t + x.rows; }, 0) + ')'
+      var text = '✓ Deleted ' + d.deleted.length + ' part #' + (d.deleted.length === 1 ? '' : 's') + ' (SKU Mgr rows: ' + d.deleted.reduce(function(t, x) { return t + x.rows; }, 0) + ')' + ((d.hidden || []).length ? ' · 🙈 hidden here: ' + d.hidden.length : '')
         + (d.skipped.length ? ' · skipped ' + d.skipped.length + ':\n' + d.skipped.map(function(x) { return x.part + ' — ' + x.why; }).join('\n') : '');
       _SO = null; renderOOS();
       setTimeout(function() { var m2 = document.getElementById('so-del-msg'); if (m2) { m2.style.color = d.skipped.length ? 'var(--orange, #c2410c)' : 'var(--green)'; m2.style.whiteSpace = 'pre-line'; m2.textContent = text; } }, 1500);

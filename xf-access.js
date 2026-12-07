@@ -39,7 +39,9 @@ document.addEventListener('input', function (e) {
         { key: 'veeqobox', label: '📦 Veeqo full box (19.99 lb) pieces', sel: '#pane-search [data-vb], #pane-search .wp-can[onclick="vbAll()"]' } ] },
       { key: 'awd', label: '🚛 AWD Lookup', sel: '.tabitem[onclick="switchTab(\'awd\')"]' },
       { key: 'oos', label: '📊 Stock Levels', sel: '.tabitem[onclick="switchTab(\'oos\')"]', parts: [
-        { key: 'logpo', label: '📋 Log PO Placed', sel: '#pane-oos .oos-header > div > button[onclick*="po-log-form"], #po-log-form' } ] } ] },
+        { key: 'logpo', label: '📋 Log PO Placed', sel: '#pane-oos .oos-header > div > button[onclick*="po-log-form"], #po-log-form' },
+        { key: 'del', label: '🗑 Delete part #s not used anymore (managers)', sel: '#so-del-bar, #res-oos .so-pick, #res-oos th:has(> input[onclick*="soPickAll"])' },
+        { key: 'hidden', label: '🙈 Hidden part #s (👁 Show again)', sel: '#res-oos .so-hidden' } ] } ] },
     { key: 'awd', file: 'awd.html', name: '🚛 AWD Planner', needs: 'Ops / Mgmt', card: card('awd.html'), tabs: [
       { key: 'upload', label: 'Import Reports', sel: '#tab-upload', parts: [
         { key: 'amzsync', label: '⚡ Sync from Amazon', sel: '#page-upload div:has(> #awd-amazon-sync-btn)' },

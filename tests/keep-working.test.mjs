@@ -6395,11 +6395,12 @@ console.log('\n🗑 Stock Levels: tick weird part #s → deleted in SKU Mgr too 
   const R = (part, cases) => ({ part, parent: part.split('=')[0], pack: 1, name: '', vendor: 'EFF', stock: { cases, pieces: cases * 10, spots: cases ? 1 : 0, noEaCases: 0, negCases: 0 },
     onWay: { units: 0, pieces: 0, cases: 0, titles: [] }, owed: { units: 0, pieces: 0, cases: 0, titles: [] }, sold90Pcs: 0, sold30Pcs: 0 });
   const api = new Function(...Object.keys(g), wh.slice(start, stop) + '; return { renderOOS, setSO: function (x) { _SO = x; } };')(...Object.values(g));
-  api.setSO({ ok: true, vendors: ['EFF'], totals: {}, check: { ok: true }, asOf: now, rows: [R('10-1/2X F TEE', 0), R('10-1/2X F TEE=2', 0), R('4-3-1=2', 0)] });
+  api.setSO({ ok: true, vendors: ['EFF'], totals: {}, check: { ok: true }, asOf: now, rows: [R('10-1/2X F TEE', 0), R('10-1/2X F TEE=2', 0), R('4-3-1=2', 0), R('4-4-4=2', 3)] });
   api.renderOOS();
   const h = els['res-oos'].innerHTML;
-  check('page: 🗑 bar + a box on "10-1/2X F TEE" (🔗 Not linked) only, none on 4-3-1 (our part #)',
-    /🗑 Delete <span id="so-del-n">0<\/span> from SKU Mgr too/.test(h) && /class="so-pick" data-p="10-1\/2X F TEE"/.test(h) && !/class="so-pick" data-p="4-3-1"/.test(h), h.slice(0, 1500));
+  // (owner 2026-12-07: "want also to delete some SKU not used no more" → our part #s with NO stock and nothing coming get a box too; one with stock never)
+  check('page: 🗑 bar + a box on "10-1/2X F TEE" (🔗 Not linked) and on 4-3-1 (our part #, 0 stock, nothing coming), none on 4-4-4 (3 cases)',
+    /🗑 Delete <span id="so-del-n">0<\/span><\/button>/.test(h) && /class="so-pick" data-p="10-1\/2X F TEE"/.test(h) && /class="so-pick" data-p="4-3-1"/.test(h) && !/class="so-pick" data-p="4-4-4"/.test(h), h.slice(0, 1500));
   g.window.soPick('10-1/2X F TEE', true); g.window.soDelete();
   check('…tick it + 🗑 → asks first, then sends every part # under it (10-1/2X F TEE, 10-1/2X F TEE=2) to /inventory/stock-levels/delete',
     sent && /\/inventory\/stock-levels\/delete$/.test(sent.u) && sent.b.parts.slice().sort().join('|') === '10-1/2X F TEE|10-1/2X F TEE=2', sent);
@@ -17544,6 +17545,27 @@ console.log('\n🧾 Part look-up = the same numbers as 🧾 Reorder / the vendor
   check('…⬇ Download sheet for vendor asks first when Order for / Lead time changed since 🧾 Calculate ("This file would use the OLD numbers"); the look-up says it in red with 🔄 Refresh = 🧾 Calculate again',
     /var setChg = typeof rvoSetChanged === 'function' \? rvoSetChanged\(\) : '';\n  if \(setChg && !confirm\('⚙ Order for \/ Lead time changed since you pressed 🧾 Calculate/.test(rh) && /This file would use the OLD numbers/.test(rh)
       && /RVO\.calcAt = Date\.now\(\); RVO\.calcSet = rvoSetNow\(\);/.test(rh) && /class="rlk-chg"/.test(rh) && /if \(force && typeof rvoLoad === 'function'\) \{ await rvoLoad\(\);/.test(rh), null);
+}
+
+// 🗑 Owner (2026-12-07, Stock Levels): "want also to delete some SKU not used no more"
+{
+  console.log('\n🗑 Stock Levels: delete part #s not used anymore (no stock, nothing coming) → SKU Mgr empty rows gone + hidden here; 👁 show again');
+  sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, sheet_row) VALUES ('97-9-9','97-9-9','Old cap','97-9-9=5','C1=9-9-9',0,50,0)").run();
+  try { sq.prepare("INSERT INTO products (sku, base_sku, name) VALUES ('97-8-8','97-8-8','Old elbow')").run(); } catch (e) { sq.prepare("INSERT INTO products (sku, name) VALUES ('97-8-8','Old elbow')").run(); }
+  const whB = sq.prepare('SELECT SUM(cases) t FROM master_list').get().t;
+  const so0 = await get('/inventory/stock-overview'), has = (so, p) => (so.rows || []).some(r => r.part === p || r.parent === p);
+  const d = await post('/inventory/stock-levels/delete', { parts: ['97-9-9=5', '97-8-8'] });
+  const so1 = await get('/inventory/stock-overview');
+  check('before both show (out of stock); 🗑 → 97-9-9=5\'s empty SKU Mgr row deleted (History), 97-8-8 (only in Products) hidden — neither on Stock Levels; 🙈 2 hidden (who / when); stock the same, still ✅ adds up',
+    has(so0, '97-9-9=5') && has(so0, '97-8-8') && d.ok && d.deleted.some(x => x.part === '97-9-9=5') && (d.hidden || []).sort().join() === '97-8-8,97-9-9=5'
+      && !has(so1, '97-9-9=5') && !has(so1, '97-8-8') && (so1.hidden || []).filter(h => /^97-/.test(h.part)).length === 2 && so1.hidden.every(h => h.by_user && h.at)
+      && sq.prepare("SELECT COUNT(*) n FROM master_list WHERE part_num = '97-9-9=5'").get().n === 0 && sq.prepare('SELECT SUM(cases) t FROM master_list').get().t === whB && so1.check.ok, { d, hidden: so1.hidden });
+  sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, sheet_row) VALUES ('97-9-9','97-9-9','Old cap','97-9-9=5','C1=9-9-9',2,50,0)").run();
+  const so2 = await get('/inventory/stock-overview');
+  const un = await post('/inventory/stock-levels/unhide', { parts: ['97-8-8'] }), so3 = await get('/inventory/stock-overview');
+  check('…a hidden part # that gets stock again (97-9-9=5, 2 cases) shows again by itself; 👁 Show again on 97-8-8 → back on Stock Levels',
+    has(so2, '97-9-9=5') && un.ok && has(so3, '97-8-8'), { so2: has(so2, '97-9-9=5'), so3: has(so3, '97-8-8') });
+  sq.exec("DELETE FROM master_list WHERE part_num = '97-9-9=5'; DELETE FROM products WHERE sku = '97-8-8'; DELETE FROM stock_levels_hidden");
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
