@@ -17522,5 +17522,29 @@ console.log('\n🖥 Reorder: Fit to screen — the whole table without scrolling
   sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '86-6-6%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '86-6-6%'");
 }
 
+// Owner (2026-12-07, 202-2-3): "Part look-up says recommend 1,000 — why does Download sheet for vendor show we only have to order 100 more?"
+// The look-up worked its own numbers out with Order for as typed (6 mo); the download used the last 🧾 Calculate. Now the look-up shows the
+// SAME calculation as 🧾 Reorder, and both say when Order for / Lead time were changed without pressing 🧾 Calculate.
+console.log('\n🧾 Part look-up = the same numbers as 🧾 Reorder / the vendor download; Order for changed without Calculate → said');
+{
+  const { readFileSync: rfSM } = await import('node:fs');
+  const rh = rfSM(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const fns = rh.slice(rh.indexOf('function rvoSetNow() {'), rh.indexOf('async function rlkFind(force) {'));
+  const box = { 'rvo-days': { value: '90' }, 'rvo-cover': { value: '3' }, 'rvo-lead': { value: '3' } };
+  const fetched = [];
+  const meta = { rows: [{ sku: '202-2-3=10XX', baseSku: '202-2-3', packSize: 10, orderUnits: 10, calc: { famPacks: [], famSales: [] } }, { sku: '202-2-3=2XX', baseSku: '202-2-3', packSize: 2, orderUnits: 50, calc: {} }] };
+  const RVO = { loaded: true, meta, rows: meta.rows, edits: {}, off: { '202-2-3=2XX': true }, calcAt: Date.now() - 60000 };
+  const F = new Function('document', 'RVO', 'wFetch', 'W', 'rvoLoad', 'RLK', fns + '; RVO.calcSet = rvoSetNow(); return { rlkData, rlkSum, rvoSetChanged };')(
+    { getElementById: id => box[id] }, RVO, (u) => { fetched.push(u); return Promise.resolve({ json: () => ({ rows: [] }) }); }, 'https://w', async () => {}, {});
+  box['rvo-cover'].value = '6';
+  const d = await F.rlkData(false), chg = F.rvoSetChanged(), S = F.rlkSum(d.rows);
+  check('the look-up reads 🧾 Reorder\'s last Calculate (no calculation of its own): 202-2-3=10XX 10 × =10 = 100 pcs, the same as the vendor sheet; an unticked row = 0; Order for typed 3 → 6 without Calculate → "calculated with … order for 3 mo, but the boxes now say … order for 6 mo"',
+    d === meta && fetched.length === 0 && S.T.orderPcs === 100 && S.lines.find(l => l.sku === '202-2-3=2XX').off === true
+      && /calculated with lead time 3 mo · order for 3 mo, but the boxes now say lead time 3 mo · order for 6 mo/.test(chg), { fetched, T: S.T, chg });
+  check('…⬇ Download sheet for vendor asks first when Order for / Lead time changed since 🧾 Calculate ("This file would use the OLD numbers"); the look-up says it in red with 🔄 Refresh = 🧾 Calculate again',
+    /var setChg = typeof rvoSetChanged === 'function' \? rvoSetChanged\(\) : '';\n  if \(setChg && !confirm\('⚙ Order for \/ Lead time changed since you pressed 🧾 Calculate/.test(rh) && /This file would use the OLD numbers/.test(rh)
+      && /RVO\.calcAt = Date\.now\(\); RVO\.calcSet = rvoSetNow\(\);/.test(rh) && /class="rlk-chg"/.test(rh) && /if \(force && typeof rvoLoad === 'function'\) \{ await rvoLoad\(\);/.test(rh), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
