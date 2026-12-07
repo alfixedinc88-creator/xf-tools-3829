@@ -7916,7 +7916,12 @@ async function inventoryStockOverview(env, url) {
   const hiddenRows = await all('SELECT part, by_user, at FROM stock_levels_hidden'), hid = new Set(hiddenRows.map(h => U(h.part)));
   const quiet = o => !((o.stock && o.stock.cases) > 0) && !((o.stock && o.stock.negCases) > 0) && !((o.onWay && o.onWay.units) > 0) && !((o.owed && o.owed.units) > 0);
   Object.keys(rows).forEach(k => { const o = rows[k]; if ((hid.has(U(o.part)) || hid.has(U(o.parent))) && quiet(o)) delete rows[k]; });
-  const list = Object.values(rows).map(o => { if (!o.name) o.name = prod[o.parent] || ''; return o; })
+  // 🚫 Owner (2026-12-07): "under Stock Levels, a discontinued SKU — don't show it on Out of stock, move it to Out of stock discontinued". The same
+  // 🚫 list as the Reorder Planner (reorder_discontinued); the whole part (no pack size, e.g. 44-5-11) covers every pack size of it.
+  await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {});
+  const disc0 = new Set((await all('SELECT part FROM reorder_discontinued')).map(r => U(reorderDashFix(r.part))));
+  const isDisc = o => disc0.has(U(reorderDashFix(o.part))) || disc0.has(U(o.parent));
+  const list = Object.values(rows).map(o => { if (!o.name) o.name = prod[o.parent] || ''; if (isDisc(o)) o.discontinued = true; return o; })
     .sort((a, b) => a.parent.localeCompare(b.parent, undefined, { numeric: true }) || a.pack - b.pack || a.part.localeCompare(b.part));
   const vendors = [...new Set(list.map(o => o.vendor).filter(Boolean))].sort();
   // ✅ Check: the same totals read straight from SKU Mgr / Reorder with plain SQL — the screen shows ✅ when the rows add up to them.

@@ -6325,6 +6325,44 @@ console.log('\n📊 Stock Levels: Out / Low each split into nothing coming · al
     !/<th>PO<\/th>/.test(h) && !/PO Placed|Not Ordered|>PO:</.test(h) && !/po-log-form|Log PO Placed<\/button>|poLogSubmit|oosSetFilter/.test(wh), null);
 }
 
+// Owner (2026-12-07): "under Stock Levels, if there's any discontinued SKU, don't show it on Out of stock — move it to Out of stock discontinued".
+console.log('\n🚫 Stock Levels: a discontinued part # (Reorder 🚫) is not in 🔴 Out of Stock — it is in 🚫 Out of stock — discontinued');
+{
+  // server: the row says discontinued (a pack size, or the whole part covering every pack size); stock still adds up
+  const now = new Date().toISOString();
+  sq.prepare("INSERT OR REPLACE INTO master_list (part_num, name, vendor, cases, units_per_case) VALUES ('944-5-11=10', 'disc test', 'JQ', 0, 10), ('944-5-12=10', 'disc test', 'JQ', 0, 10), ('944-5-12=25', 'disc test', 'JQ', 0, 25), ('944-5-13=10', 'disc test', 'JQ', 0, 10)").run();
+  sq.prepare("INSERT OR REPLACE INTO reorder_discontinued (part, by_user, at, note) VALUES ('944-5-11', 'TS', ?, 'sells too slow'), ('944-5-12=25', 'TS', ?, 'x')").run(now, now);
+  const so = await get('/inventory/stock-overview'), sr = p => (so.rows || []).find(r => r.part === p) || {};
+  check('server: 944-5-11=10 (the whole part 944-5-11 discontinued) and 944-5-12=25 → discontinued; 944-5-12=10 and 944-5-13=10 not; totals still add up ✅',
+    sr('944-5-11=10').discontinued === true && sr('944-5-12=25').discontinued === true && !sr('944-5-12=10').discontinued && !sr('944-5-13=10').discontinued && so.check.ok,
+    ['944-5-11=10', '944-5-12=10', '944-5-12=25', '944-5-13=10'].map(p => [p, sr(p).discontinued]));
+  sq.exec("DELETE FROM master_list WHERE part_num LIKE '944-5-1%'; DELETE FROM reorder_discontinued WHERE part IN ('944-5-11','944-5-12=25')");
+  // page
+  const { readFileSync: rfDS } = await import('node:fs');
+  const wh = rfDS(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8');
+  const start = wh.indexOf('var _SO = null'), stop = wh.indexOf('window.oosSetStockFilter');
+  const els = {}, el = id => els[id] = els[id] || { innerHTML: '', value: '', textContent: '' };
+  const g = { document: { getElementById: el, querySelectorAll: () => [] }, window: {}, DB: { master: [] }, _oosStockFilter: 'all', _oosOrderFilter: 'all', wFetch: () => new Promise(() => {}) };
+  const R = (part, cases, way, owe, disc) => ({ part, parent: part.split('=')[0], pack: 1, name: '', vendor: 'JQ', discontinued: disc || undefined, stock: { cases, pieces: cases * 10, spots: cases ? 1 : 0, noEaCases: 0, negCases: 0 },
+    onWay: { units: way, pieces: way, cases: 0, titles: way ? [{ title: 'CT 10/1', units: way }] : [] }, owed: { units: owe, pieces: owe, cases: 0, titles: [] }, sold90Pcs: 90, sold30Pcs: 0 });
+  const api = new Function(...Object.keys(g), wh.slice(start, stop) + '; return { renderOOS, setSO: function (d) { _SO = d; }, items: function () { return window._soShown; }, setF: function (f) { _oosStockFilter = f; } };')(...Object.values(g));
+  api.setSO({ ok: true, vendors: ['JQ'], totals: { stockCases: 1, stockPieces: 10 }, check: { ok: true }, asOf: now,
+    rows: [R('44-5-11=10', 0, 0, 0, true), R('44-5-11=25', 0, 0, 0, true), R('44-5-12=10', 0, 0, 0), R('44-5-12=25', 0, 0, 0, true), R('44-5-13=10', 0, 40, 0, true), R('44-5-14=10', 0, 0, 0), R('44-5-15=10', 1, 0, 0, true)] });
+  api.renderOOS(); // first page: one row per parent
+  const hp = els['res-oos'].innerHTML, byP = Object.fromEntries((api.items() || []).map(r => [r.part, r.status + ':' + r.sub]));
+  check('parent view: 44-5-11 (every pack size 🚫) → out:disc; 44-5-12 (only =25 🚫) stays out:none; 44-5-13 🚫 even with a container on the water → out:disc; 44-5-15 🚫 but in stock → in (not out); buttons 🔴 Out of Stock (2) · 🚫 Out of stock — discontinued (2)',
+    byP['44-5-11'] === 'out:disc' && byP['44-5-12'] === 'out:none' && byP['44-5-13'] === 'out:disc' && byP['44-5-14'] === 'out:none' && /^(in|low):/.test(byP['44-5-15'])
+      && /🔴 Out of Stock \(2\)/.test(hp) && /🚫 Out of stock — discontinued \(2\)/.test(hp) && /🔴 Out of stock — not ordered, not shipped \(2\)/.test(hp) && /Out of stock — already shipped \(0\)/.test(hp), [byP, hp.slice(0, 2500)]);
+  api.setF('out'); api.renderOOS(); const outP = (api.items() || []).map(r => r.part).join();
+  api.setF('out:disc'); api.renderOOS(); const discP = (api.items() || []).map(r => r.part).join(), hd = els['res-oos'].innerHTML;
+  check('…tap 🔴 Out of Stock → no discontinued one (44-5-12, 44-5-14); tap 🚫 Out of stock — discontinued → 44-5-11, 44-5-13, each says "Out of Stock — 🚫 discontinued"',
+    outP === '44-5-12,44-5-14' && discP === '44-5-11,44-5-13' && /Out of Stock — 🚫 discontinued<\/span>/.test(hd), [outP, discP]);
+  g.window.soSetView('part'); api.setF('out:disc'); api.renderOOS(); const discE = (api.items() || []).map(r => r.part).join();
+  api.setF('out'); api.renderOOS(); const outE = (api.items() || []).map(r => r.part).join();
+  check('…"Each part #": every 🚫 pack size goes to discontinued (44-5-12=25 too, its =10 stays in 🔴 Out of Stock)',
+    discE === '44-5-11=10,44-5-11=25,44-5-12=25,44-5-13=10' && outE === '44-5-12=10,44-5-14=10', [discE, outE]);
+}
+
 // Owner (2026-10-13): "4-3-1=OLD — we already have 4-3-1=2, 4-3-1=5 ordered, not shipped yet → it belongs in 'Out of stock -
 // already ordered'; 23-6-1=10, =5XX, =10XX → merge under the same parent 23-6-1, click on it; the first page: one parent = one item".
 console.log('\n📊 Stock Levels first page: one row per parent # (tap for each pack); a pack at 0 goes with its parent\'s order');
