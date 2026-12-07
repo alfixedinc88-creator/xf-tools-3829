@@ -17503,5 +17503,24 @@ console.log('\n🖥 Reorder: Fit to screen — the whole table without scrolling
     /📝 Description \(used on the vendor CSV\)/.test(rh) && /id="rvo-p-desc"/.test(rh) && /fields\.description = desc;/.test(rh) && /r\.description = fields\.description;/.test(rh), null);
 }
 
+// 🚫 Owner (2026-12-07, 🏷 Barcode / vendor for 44-5-11 says DISCONTINUED, but the vendor file still has 44-5-11=10XX, =1XX, =5XX): "this one is already
+// discontinued, why is it still showing up on the download sheet for vendor?" → a part # discontinued with no pack size = every pack size of it.
+{
+  console.log('\n🚫 Discontinued WITHOUT a pack size (44-5-11) = every pack size of it (=10XX, =1XX…) is out of the vendor file');
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  sq.prepare("INSERT INTO fba_catalog (sku, asin, product_name, available) VALUES ('86-6-6=10XX','B0T86610','coupling',0), ('86-6-6=1XX','B0T86601','coupling',0)").run();
+  sq.prepare("INSERT INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('86-6-6=10XX',?,30,'B0T86610'), ('86-6-6=1XX',?,40,'B0T86601')").run(wk, wk);
+  const rows = async () => { const d = await get('/reorder/vendor-order?days=90&lead=3&cover=3'); const f = k => (d.rows || []).find(r => r.sku === k) || {}; return { a: f('86-6-6=10XX'), b: f('86-6-6=1XX') }; };
+  const r0 = await rows();
+  const set = on => call('/reorder/fix/discontinued', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ part: '86-6-6', on, note: on ? 'sells too slow' : '' }) }).then(r => r.json());
+  const p1 = await set(true), r1 = await rows(), pi = await get('/reorder/fix/part-info?part=86-6-6%3D10XX');
+  check('before both pack sizes are ordered; 🚫 86-6-6 (no pack size) → =10XX and =1XX both discontinued: order 0 (out of the vendor file); searching 86-6-6=10XX says "the whole part 86-6-6 is discontinued"',
+    r0.a.orderUnits > 0 && r0.b.orderUnits > 0 && p1.ok && r1.a.discontinued && r1.b.discontinued && r1.a.orderUnits === 0 && r1.b.orderUnits === 0 && r1.a.needUnits === 0
+      && pi.discontinued && /the whole part 86-6-6 is discontinued/.test(pi.discontinued.note || ''), { r0: [r0.a.orderUnits, r0.b.orderUnits], r1: [r1.a.orderUnits, r1.b.orderUnits, !!r1.a.discontinued], pi: pi.discontinued });
+  await set(false); const r2 = await rows();
+  check('…↩ sold again (86-6-6) → both pack sizes ordered again, as before', !r2.a.discontinued && !r2.b.discontinued && r2.a.orderUnits === r0.a.orderUnits && r2.b.orderUnits === r0.b.orderUnits, [r2.a.orderUnits, r2.b.orderUnits]);
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '86-6-6%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '86-6-6%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

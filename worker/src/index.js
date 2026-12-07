@@ -3724,7 +3724,8 @@ async function reorderPartInfo(env, raw) {
     retired: (await upcRetiredMap(env)).get(P) || null,
     caseOf: ((await all('SELECT target FROM reorder_case_of WHERE part = ?', [P]))[0] || {}).target || '',
     // 🚫 Owner (2026-10-21): discontinued can be set from 🏷 Barcode / vendor (search the part #) too.
-    discontinued: (await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {}), (await all('SELECT by_user, at, note FROM reorder_discontinued WHERE part = ?', [reorderDashFix(P)]))[0] || null),
+    discontinued: (await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {}), (await all('SELECT by_user, at, note FROM reorder_discontinued WHERE part = ?', [reorderDashFix(P)]))[0]
+      || (P.indexOf('=') > 0 ? (r => r ? { ...r, note: (r.note ? r.note + ' — ' : '') + 'the whole part ' + base + ' is discontinued' } : null)((await all('SELECT by_user, at, note FROM reorder_discontinued WHERE part = ?', [reorderDashFix(base)]))[0]) : null) || null),
     orderPack: (await env.DB.prepare(REORDER_OPK_TABLE).run().catch(() => {}), (await all('SELECT part, by_user, at FROM reorder_order_pack WHERE base = ?', [String(base).toUpperCase()]))[0] || null),
     fix, catalog, upc, edit, builtIn, links, skuMgr: sm, upcDup: upcDup.length > 1 && !edit ? upcDup : [], upcWarn: reorderUpcWarn(ours, fix, catalog[0], builtIn), siblings: [...sib].filter(p => p !== P).sort(), vendors: [...vendors].sort() };
 }
@@ -4216,7 +4217,10 @@ async function reorderVendorOrder(env, url) {
   // 🚫 Discontinued part #s (owner 2026-10-21): never ordered; their stock still counts for the family; other channels' sales
   // that were shared over the FBA rows go to the part #s still sold.
   await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {});
-  const disc = {}; (await all('SELECT part, by_user, at, note FROM reorder_discontinued')).forEach(r => { disc[N(r.part)] = { by: r.by_user || '', at: r.at || '', note: r.note || '' }; });
+  const disc0 = {}; (await all('SELECT part, by_user, at, note FROM reorder_discontinued')).forEach(r => { disc0[N(r.part)] = { by: r.by_user || '', at: r.at || '', note: r.note || '' }; });
+  // 🚫 Owner (2026-12-07, 44-5-11 discontinued but 44-5-11=10XX / =1XX / =5XX still in the vendor file): a part # discontinued WITHOUT a pack size
+  // (44-5-11) is the whole part — every pack size of it is discontinued too (a pack size set on its own still works the same).
+  const disc = new Proxy(disc0, { get: (o, k) => typeof k !== 'string' ? o[k] : (o[k] || (k.indexOf('=') > 0 ? o[N(reorderGetBaseSku(k))] : undefined)) });
   await env.DB.prepare(REORDER_OPK_TABLE).run().catch(() => {});
   const opk = {}; (await all('SELECT base, part, by_user, at FROM reorder_order_pack')).forEach(r => { opk[U(r.base)] = { part: N(r.part), by: r.by_user || '', at: r.at || '' }; });
   // ASIN for any SKU Amazon knows — incl. Amazon's own auto seller SKUs like
@@ -17517,7 +17521,8 @@ async function awdStockSummary(request, env) {
     const o = inc[p] = inc[p] || { making: 0, water: 0 }, pcs = (parseFloat(r.qty) || 0) * pack(p);
     if (stage[r.title] === 'production') o.making += pcs; else o.water += pcs; });
   await env.DB.prepare(REORDER_DISC_TABLE).run().catch(() => {});
-  const disc = new Set((await all('SELECT part FROM reorder_discontinued')).map(r => U(r.part)));
+  const disc0 = new Set((await all('SELECT part FROM reorder_discontinued')).map(r => U(r.part)));
+  const disc = { has: p => disc0.has(U(p)) || (String(p).indexOf('=') > 0 && disc0.has(U(reorderGetBaseSku(p)))) }; // 🚫 the whole part (no pack size) covers every pack size
   const byFam = {}; [...new Set([...Object.keys(shelf), ...Object.keys(inc)])].forEach(p => { (byFam[fam(p)] = byFam[fam(p)] || []).push(p); });
   // 🔗 Owner (2026-12-01, "10-1/2F19 TEE"): a SKU whose part # is in SKU Mgr at all (any spot, even 0 boxes) is "known"; one that is not is not
   // linked to a part # yet (map it in Reorder → ✏️) — the page then never reads it as "0 in stock" (and never blocks a shipment on it).
