@@ -5941,6 +5941,21 @@ function rvoPartMissing() {
 }
 // 📦 Owner (2026-10-17): "24-2-1&2=100X we sell as a whole case of =10X — we don't order =100X, add its quantities to =10X;
 // give a button so I can let the system know which one we sell as a case". Saved on the server (Reorder 🕘 History).
+// 🔁 Owner (2026-12-07, 23-3-7=5 "got hacked, we can't ship that listing any more"): discontinuing an FBA listing asks where its Amazon sales go —
+// another FBA listing of the same part (the system's pick first: the one that sells most on Amazon, then the nearest pack size). Empty = not moved.
+// Returns null = Cancel, '' = don't move, else the part # (or 'AUTO').
+function rvoDiscMoveAsk(part) {
+  var P = String(part || '').toUpperCase(), rows = (typeof RVO !== 'undefined' && RVO.rows) || [], me = rows.filter(function (r) { return r.sku === P; })[0];
+  if (!me || !me.fbaSku) return '';
+  var pk = function (k) { return parseFloat(String(k).split('=')[1]) || 0; }, amz = function (r) { return ((r.sales || {}).Amazon || {}).u90 || 0; };
+  var alt = rows.filter(function (r) { return r.baseSku === me.baseSku && r.fbaSku && r.sku !== P && !r.discontinued; })
+    .sort(function (a, b) { return (amz(b) - amz(a)) || (Math.abs(pk(a.sku) - pk(P)) - Math.abs(pk(b.sku) - pk(P))) || a.sku.localeCompare(b.sku); });
+  if (!alt.length) return '';
+  var a = prompt('🔁 ' + P + ' is an FBA listing. Order its Amazon sales on another FBA listing of ' + me.baseSku + ' instead?\n\nThe system picks: ' + alt[0].sku + ' (sells most on Amazon' + (alt.length > 1 ? '; others: ' + alt.slice(1, 6).map(function (r) { return r.sku; }).join(', ') : '') + ').\n'
+    + 'Keep it, or type another one. Empty = don\'t move (its sales are not ordered any more).', alt[0].sku);
+  if (a == null) return null;
+  a = a.trim().toUpperCase(); return !a ? '' : a === alt[0].sku ? 'AUTO' : a;
+}
 // 🚫 Owner (2026-10-21): "something I can change the part # as discontinued — it sells too slow, we are not going to sell it anymore".
 async function rvoDisc(i) {
   var r = RVO.rows[i]; if (!r) return;
@@ -5948,14 +5963,15 @@ async function rvoDisc(i) {
   if (on) {
     note = prompt('🚫 ' + r.sku + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file. Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow');
     if (note == null) return;
+    var mv = rvoDiscMoveAsk(r.sku); if (mv == null) return;
   } else {
     if (!confirm('↩ Sell ' + r.sku + ' again?\n\nDiscontinued' + (r.discontinued.by ? ' by ' + r.discontinued.by : '') + (r.discontinued.at ? ' ' + String(r.discontinued.at).slice(0, 10) : '') + (r.discontinued.note ? ': ' + r.discontinued.note : '') + '.\nThe planner orders it again when it needs it.')) return;
     note = '';
   }
   try {
-    var res = await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note }) });
+    var res = await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note, moveTo: on ? mv || '' : '' }) });
     var d = await res.json(); if (!d.ok) throw new Error(d.error || 'Not saved');
-    showToast(on ? '🚫 ' + d.part + ' discontinued — not ordered' : '↩ ' + d.part + ' sold again');
+    showToast(on ? '🚫 ' + d.part + ' discontinued — not ordered' + (d.moveTo ? ' · 🔁 its Amazon sales go to ' + (d.moveTo === 'AUTO' ? 'the FBA listing that sells most' : d.moveTo) : '') : '↩ ' + d.part + ' sold again');
     rvoLoad();
   } catch (e) { alert('Not saved: ' + e.message); }
 }
@@ -6253,14 +6269,16 @@ function rvoUpcFixAsk(list) {
     // (/reorder/fix/discontinued, why asked, kept in 🕘 History): never ordered again, and left out of THIS file too; ↩ undoes it.
     [].slice.call(ov.querySelectorAll('.rvo-upcfix-disc')).forEach(function (b) { b.onclick = async function () {
       var i = +b.getAttribute('data-i'), r = list[i], on = !r.discontinued, note = '';
-      if (on) { note = prompt('🚫 ' + r.sku + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file (this one too). Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow'); if (note == null) return; }
+      var mv = '';
+      if (on) { note = prompt('🚫 ' + r.sku + ' — DISCONTINUED?\n\nThe planner never orders it again and it is left out of every vendor file (this one too). Its stock still counts for the part (sold off first). Kept in 🕘 History.\n\nWhy? (e.g. sells too slow)', 'sells too slow'); if (note == null) return;
+        mv = typeof rvoDiscMoveAsk === 'function' ? rvoDiscMoveAsk(r.sku) : ''; if (mv == null) return; }
       b.disabled = true;
       try {
-        var d = await (await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note }) })).json();
+        var d = await (await wFetch(W + '/reorder/fix/discontinued', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: r.sku, on: on, note: note, moveTo: on ? mv : '' }) })).json();
         if (!d || !d.ok) throw new Error((d && d.error) || 'Not saved');
         r.discontinued = on ? { by: d.by || '', note: note, at: new Date().toISOString() } : null;
         b.textContent = on ? '↩ Undo' : '🚫 Discontinue';
-        msg0(i, on ? '🚫 ' + escHtml(r.sku) + ' discontinued (' + escHtml(note) + ') — never ordered again, <b>left out of this file</b>. No UPC needed.' : '', false);
+        msg0(i, on ? '🚫 ' + escHtml(r.sku) + ' discontinued (' + escHtml(note) + ') — never ordered again, <b>left out of this file</b>. No UPC needed.' + (d.moveTo ? ' 🔁 Its Amazon sales are ordered on ' + escHtml(d.moveTo === 'AUTO' ? 'the FBA listing that sells most' : d.moveTo) + ' from the next 🧾 Calculate.' : '') : '', false);
         var tr = b.closest && b.closest('tr'); if (tr) tr.style.opacity = on ? '.5' : '';
         ov.querySelectorAll('.rvo-upcfix-in[data-i="' + i + '"], .rvo-upcfix-one[data-i="' + i + '"]').forEach(function (x) { x.disabled = on; });
         showToast(on ? '🚫 ' + r.sku + ' discontinued — not ordered' : '↩ ' + r.sku + ' sold again');
