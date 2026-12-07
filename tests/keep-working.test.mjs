@@ -17768,5 +17768,28 @@ console.log('\n📝 A description saved for the PARENT part # is used on every p
   sq.exec("DELETE FROM ebay_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM fba_catalog WHERE sku LIKE '943-%'; DELETE FROM reorder_fix WHERE part LIKE '943-%'");
 }
 
+// Owner (2026-12-07): "why, when I download the Download sheet for vendor, are some of our out of stock (Stock Levels) still not on our order sheet,
+// when we are sold out already?" — Stock Levels' Out of stock = nothing on OUR shelves; Reorder counts the whole part (Amazon too). Each Out / Low
+// row now says what Reorder does with it and why.
+console.log('\n🧾 Stock Levels: each Out / Low row says if it is on the order, and why not (Amazon stock, on the way, no sales, discontinued, no vendor)');
+{
+  const { readFileSync: rfWY } = await import('node:fs');
+  const wh = rfWY(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8'), xa = rfWY(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = wh.slice(wh.indexOf('function soParentOf(p) {'), wh.indexOf('function renderOOS() {'));
+  const by = {
+    '50-1-1': [{ sku: '50-1-1=10', orderUnits: 0, packSize: 10, vendor: 'JQ', calc: { famHave: 900, famTarget: 600, horizon: 6, famPacks: [{ shelfPcs: 0, fbaPcs: 700, seaPcs: 200, makingPcs: 0 }] } }],
+    '50-2-2': [{ sku: '50-2-2=5', orderUnits: 30, packSize: 5, vendor: '', calc: {} }],
+    '50-3-3': [{ sku: '50-3-3=1', orderUnits: 0, packSize: 1, discontinued: { by: 'TS' }, calc: {} }],
+  };
+  const F = new Function('soEsc', '_SORO', src + '; return soWhy;')(v => String(v), { by });
+  const a = F({ parent: '50-1-1', sold90Pcs: 300 }), b = F({ parent: '50-2-2', sold90Pcs: 50 }), c = F({ parent: '50-3-3', sold90Pcs: 9 }), d = F({ parent: '50-4-4', sold90Pcs: 0 }), e = F({ parent: '50-5-5', sold90Pcs: 20 });
+  check('Out on our shelves but 700 at Amazon + 200 on the sea → "Not ordered — enough for now: has 900 pcs (🅰 at Amazon 700 + 🚢 on the sea 200), needs 600 for 6 months"; on the order but NO vendor → "✅ On the order: 50-2-2=5 150 pcs" + "⚠ NO vendor — not in any one vendor\'s sheet"; 🚫 discontinued; no sales → nothing to order; sold but not in Reorder → ⚠ under another part #',
+    /enough for now: has 900 pcs \(🅰 at Amazon 700 \+ 🚢 on the sea 200\), needs 600 for 6 months/.test(a) && /✅ On the order: 50-2-2=5 150 pcs/.test(b) && /NO vendor — not in any one vendor/.test(b)
+      && /🚫 Discontinued/.test(c) && /No sales in the last 90 days/.test(d) && /Not in Reorder/.test(e), { a, b, c, d, e });
+  check('…the 🧾 On the order? column (Out / Low rows; Reorder loaded once when needed, 🔄 Refresh loads it again); 🧩 check mark',
+    /<th class="so-why-h">🧾 On the order\?/.test(wh) && /class="so-why"/.test(wh) && /if \(!_SORO && items\.some\(function\(r\) \{ return r\.status === 'out' \|\| r\.status === 'low'; \}\)\) soRoLoad\(\);/.test(wh)
+      && /_SO = null; _SORO = null; renderOOS\(\);/.test(wh) && /key: 'why'[^\n]*sel: '#res-oos \.so-why-h, #res-oos \.so-why'/.test(xa), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
