@@ -17485,6 +17485,39 @@ console.log('\n📦 Vendor download UPC pop-up: 📦 Whole case of… on each ro
     /class="btn btn-secondary rvo-upcfix-case" data-i="' \+ i \+ '"[^\n]*>📦 Whole case of…<\/button><\/td><\/tr>'/.test(rh), null);
 }
 
+// Owner (2026-12-07, Reorder Planner): "after we click on the Calculate, how do we know it is done or not?"
+console.log('\n⏳ Reorder Planner ↻ Calculate: ⏳ Calculating… (can\'t press twice) → ✓ Done (time) · N part #s; ✗ in red if it failed; ⚙ Changed when the boxes change');
+{
+  const { readFileSync: rfCL } = await import('node:fs');
+  const rh = rfCL(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoLoad() {'), rh.indexOf('// 📊 Owner (2026-10-07): "201-2-12 sold ~7,000 pcs'));
+  const els = {}, mk = (id) => els[id] = els[id] || { id, value: id === 'rvo-cover' ? '6' : '3', innerHTML: '', textContent: '', disabled: false, checked: false, style: {}, ls: [], addEventListener(t, f) { this.ls.push(f); } };
+  const doc = { getElementById: mk };
+  let resolveFetch, fail = false; const toasts = [];
+  const wFetch = () => new Promise(r => { resolveFetch = () => r({ json: () => fail ? { ok: false, error: 'Worker busy' } : { ok: true, rows: [{ sku: 'A=10' }, { sku: 'B=5' }], vendors: [] } }); });
+  const RVO = { pend: {}, picks: {}, inlInit: 1 };
+  let setNow = { days: '3', cover: '6', lead: '3' };
+  const rvoLoad = new Function('document', 'RVO', 'wFetch', 'W', 'escHtml', 'fmt0', 'showToast', 'rvoLoadXlsx', 'rvoInlBar', 'rvoSetNow', 'rvoSetChanged', 'rvoRenderIncoming', 'rvoLoadOrders', 'rvoRender', 'rvoLoadTitles', 'rvoSalesCheck', 'confirm', 'localStorage', 'setInterval', 'clearInterval',
+    src + '; return rvoLoad;')(doc, RVO, wFetch, 'https://w', v => String(v), v => String(v), t => toasts.push(t), () => Promise.resolve(), () => {}, () => setNow, () => (els['rvo-cover'].value !== RVO.calcSet.cover ? 'changed' : ''), () => {}, () => {}, () => {}, () => {}, () => {}, () => true, { getItem() { return null; } }, () => 1, () => {});
+  const p = rvoLoad(); await new Promise(r => setTimeout(r, 0));
+  const busyBtn = els['rvo-calc-btn'].textContent, busyDis = els['rvo-calc-btn'].disabled, busySt = els['rvo-calc-st'].innerHTML;
+  resolveFetch(); await p;
+  const doneBtn = els['rvo-calc-btn'].textContent, doneDis = els['rvo-calc-btn'].disabled, doneSt = els['rvo-calc-st'].innerHTML;
+  els['rvo-cover'].value = '9'; els['rvo-cover'].ls.forEach(f => f()); const chSt = els['rvo-calc-st'].innerHTML;
+  els['rvo-cover'].value = '6'; els['rvo-cover'].ls.forEach(f => f()); const backSt = els['rvo-calc-st'].innerHTML;
+  fail = true; const p2 = rvoLoad(); await new Promise(r => setTimeout(r, 0)); resolveFetch(); await p2;
+  const failSt = els['rvo-calc-st'].innerHTML, failBtn = els['rvo-calc-btn'].textContent, failDis = els['rvo-calc-btn'].disabled;
+  check('↻ Calculate pressed → the button says ⏳ Calculating… and can\'t be pressed again; next to it "wait for ✓ Done"',
+    /^⏳ Calculating…/.test(busyBtn) && busyDis && /wait for ✓ Done/.test(busySt), { busyBtn, busyDis, busySt });
+  check('…done → button back to ↻ Calculate, "✓ Done <time> · 2 part #s" next to it + a toast',
+    doneBtn === '↻ Calculate' && !doneDis && /^✓ Done \d{1,2}:\d\d [AP]M · 2 part #s$/.test(doneSt) && /✓ Calculated — 2 part #s/.test(toasts.join()), { doneBtn, doneSt, toasts });
+  check('…Order for changed after ✓ Done → "⚙ Changed — press ↻ Calculate again"; changed back → ✓ Done again',
+    /⚙ Changed — press ↻ Calculate again/.test(chSt) && backSt === doneSt, { chSt, backSt });
+  check('…failed → "✗ Not done — Worker busy · press ↻ Calculate again" in red, the button works again',
+    /^✗ Not done — Worker busy · press ↻ Calculate again$/.test(failSt) && failBtn === '↻ Calculate' && !failDis, { failSt, failBtn });
+  check('…the button and the ✓ Done line are next to each other at the top', /id="rvo-calc-btn"[^\n]*onclick="rvoLoad\(\)">↻ Calculate<\/button>\n\s*<span id="rvo-calc-st"/.test(rh), null);
+}
+
 // Owner (2026-12-06): "make me one more tab, so I can search with SKU or parent SKU, to see all the sales we make for 30 and 90 days and how many
 // pieces we have left in stock, on the sea, still making, and how many pieces you recommend we should get".
 console.log('\n🔎 Reorder → Part look-up: sales 30 / 90 days, stock (shelves + Amazon), on the sea, still making, recommend — every piece once');
