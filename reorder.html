@@ -2173,7 +2173,7 @@ body { display:flex; flex-direction:column; min-height:100vh; background:var(--b
         <button class="btn" style="font-size:12px" onclick="rvoWeirdCsv()" title="Same list as a CSV file">⬇ Weird list CSV</button>
         <span style="flex:1"></span>
         <button class="btn" id="rvo-add-btn" style="font-size:12px;border-color:#0e7f3e;color:#0e7f3e;font-weight:700" onclick="rvoAddPart()" title="Put a part # on this order by hand (e.g. sold out on our shelves) — it is in the vendor file until that file is downloaded">➕ Add a part # to this order</button>
-        <button class="btn btn-primary" style="font-size:12px" onclick="rvoCsv()" title="An Excel file (.xlsx) for the vendor — UPCs as text, every digit">⬇ Download sheet for vendor</button>
+        <button class="btn btn-primary" style="font-size:12px" id="rvo-csv-btn" onclick="rvoCsv()" title="An Excel file (.xlsx) for the vendor — UPCs as text, every digit">⬇ Download sheet for vendor</button>
         <button class="btn btn-secondary" style="font-size:12px" onclick="rvoPartOpen()" title="Any part #, even one not in this list: its outside box / inside bag UPC (both on one part #) and the vendor it is ordered from">🏷 Barcode / vendor for a part #</button>
         <button class="btn btn-secondary" style="font-size:12px" onclick="rvoUpcCheck()" title="Every part #'s outside box / inside bag UPC checked against the vendor's lists: swapped boxes, typos, no box UPC">🔢 Check every UPC</button>
       </div>
@@ -4560,6 +4560,7 @@ async function rvoOosAsk(rows, v) {
     .sort(function (a, b) { return b.sold90 - a.sold90 || a.parent.localeCompare(b.parent, undefined, { numeric: true }); });
   if (!miss.length) return true;
   return new Promise(function (done) {
+    var old = document.getElementById('rvo-oos-ask'); if (old && old.parentNode) old.parentNode.removeChild(old); // never two on top of each other
     var ov = document.createElement('div'); ov.id = 'rvo-oos-ask';
     ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:14px';
     var added = 0;
@@ -4577,10 +4578,10 @@ async function rvoOosAsk(rows, v) {
     var end = function (val) { ov.remove(); done(val); };
     [].slice.call(ov.querySelectorAll('.rvo-oos-add')).forEach(function (b) { b.onclick = async function () { var p = miss[+b.getAttribute('data-i')];
       var ok = await rvoAddPart(p.packs.length === 1 ? p.packs[0] : p.parent, function () {}); if (!ok) return;
-      added++; b.textContent = '✓ Added'; b.disabled = true; var go = document.getElementById('rvo-oos-go'); go.textContent = '🧾 Calculate again (then download)';
-      document.getElementById('rvo-oos-st').textContent = added + ' added — 🧾 Calculate again, then ⬇ download again'; }; });
-    document.getElementById('rvo-oos-cancel').onclick = function () { end(false); if (added) rvoLoad(); };
-    document.getElementById('rvo-oos-go').onclick = function () { if (added) { end(false); rvoLoad(); } else end(true); };
+      added++; b.textContent = '✓ Added'; b.disabled = true; var go = ov.querySelector('#rvo-oos-go'); go.textContent = '🧾 Calculate again (then download)';
+      ov.querySelector('#rvo-oos-st').textContent = added + ' added — 🧾 Calculate again, then ⬇ download again'; }; });
+    ov.querySelector('#rvo-oos-cancel').onclick = function () { end(false); if (added) rvoLoad(); };
+    ov.querySelector('#rvo-oos-go').onclick = function () { if (added) { end(false); rvoLoad(); } else end(true); };
   });
 }
 async function rvoLoadOrders() {
@@ -6491,7 +6492,16 @@ function rvoUpcFixAsk(list) {
     [].slice.call(ov.querySelectorAll('.rvo-upcfix-one')).forEach(function (b) { b.onclick = function () { saveRows(b, +b.getAttribute('data-i')); }; });
   });
 }
+// ⏳ Owner (2026-12-07, the "🔴 sold out … NOT in this file" list: "click on Download without them, nothing happened"): ⬇ Download pressed again
+// while the checks were still loading opened the lists TWICE, one on top of the other — the top one's buttons did nothing. Now ⬇ Download runs
+// once at a time (the button says ⏳ until it is done); a second press only says it is still getting ready.
 async function rvoCsv() {
+  if (RVO.csvBusy) { if (typeof showToast === 'function') showToast('⏳ Still getting the vendor file ready — finish the window that is open'); return; }
+  var cb = document.getElementById('rvo-csv-btn'), cbTxt = cb ? cb.textContent : '';
+  RVO.csvBusy = true; if (cb) cb.textContent = '⏳ Getting the vendor file ready…';
+  try { return await rvoCsvGo(); } finally { RVO.csvBusy = false; if (cb) cb.textContent = cbTxt; }
+}
+async function rvoCsvGo() {
   if (!RVO.loaded) { alert('Press Calculate first.'); return; }
   // 🧾 Calculated a while ago → anything saved on another screen / device since then is not in it (owner 2026-10-20).
   var ageMin = RVO.calcAt ? Math.round((Date.now() - RVO.calcAt) / 60000) : 0;

@@ -3710,7 +3710,7 @@ console.log('\nReorder vendor CSV: pieces per case + SKU Mgr price when there is
   check('…a part # with a vendor sheet price keeps it (88-4-4=10 $0.11, not SKU Mgr $0.99)', a.price === 0.11 && a.priceSrc === 'vendor sheet', [a.price, a.priceSrc]);
   check('…order quantities do not depend on price: same sales (40 × 10 pcs) → same order for both (88-4-4=10 in cases of 10 = 100 pcs ÷ 10; 88-3-3=10 in cases of 20 = 200 pcs ÷ 10)', a.caseQty === 10 && a.orderUnits % 10 === 0 && a.orderUnits === c.orderUnits && c.caseQty === 20 && c.orderUnits % 20 === 0, [a.orderUnits, c.caseQty, c.orderUnits]);
   const rh = rf3(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
-  const csv = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0] + '\nfunction rvoLoadXlsx() { return Promise.reject(new Error("no Excel in the test")); }';
+  const csv = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoCsvGo\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0] + '\nfunction rvoLoadXlsx() { return Promise.reject(new Error("no Excel in the test")); }';
   const head = (csv.match(/var head = (\[[^\]]*\])/) || [])[1];
   const H2 = head ? JSON.parse(head.replace(/'/g, '"')) : [];
   const total = (csv.match(/lines\.push\(\[cell\('TOTAL'\)[\s\S]*?\[\]\)\)\);/) || [''])[0];
@@ -3832,7 +3832,7 @@ console.log('\nReorder vendor CSV: pieces and cases add up on every line');
 {
   const { readFileSync: rf6 } = await import('node:fs');
   const rh = rf6(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
-  const fn = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0] + '\nfunction rvoLoadXlsx() { return Promise.reject(new Error("no Excel in the test")); }';
+  const fn = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoCsvGo\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0] + '\nfunction rvoLoadXlsx() { return Promise.reject(new Error("no Excel in the test")); }';
   let out = '';
   const RVOx = { loaded: true, off: {}, edits: { '24-9-9=10': 31 }, meta: {} };
   const rowsX = [
@@ -4004,7 +4004,7 @@ console.log('\nReorder: 30 / 90 day sales per channel per part # (rows, 🔍, CS
     fs.length === 2 && fs.some(x => x.sku === F + '=1000' && x.ch === 'eBay' && x.u90 === 3 && x.p90 === 3000 && x.p30 === 0) && fs.some(x => x.sku === F + '=10' && x.ch === 'Amazon' && x.p90 === 300), fs);
   const { readFileSync: rf9 } = await import('node:fs');
   const rh = rf9(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
-  const fn = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0] + '\nfunction rvoLoadXlsx() { return Promise.reject(new Error("no Excel in the test")); }';
+  const fn = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoCsvGo\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0] + '\nfunction rvoLoadXlsx() { return Promise.reject(new Error("no Excel in the test")); }';
   let out = '';
   await new Function('document', 'RVO', 'rvoVisible', 'rvoVendorCheck', 'Blob', 'URL', 'setTimeout', 'showToast', 'wFetch', 'alert', 'confirm', 'W', (rh.match(/function rvoQty\(r\) \{[^\n]*\}/) || [''])[0] + '\n' + fn + '; return rvoCsv();')(
     { getElementById: () => ({ value: 'JQ' }), createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } }, { loaded: true, off: {}, edits: {}, meta: {} },
@@ -8483,7 +8483,7 @@ console.log('\n📗 Vendor sheet: "Order" sheet = the order only; SALES BY PART 
 {
   const { readFileSync: rfV } = await import('node:fs');
   const rh = rfV(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
-  const fn = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0];
+  const fn = (rh.match(/async function rvoCsv\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoCsvGo\(\) \{[\s\S]*?\n\}/) || [''])[0] + '\n' + (rh.match(/async function rvoSheetBlob\(lines\) \{[\s\S]*?\n\}/) || [''])[0];
   const r = { sku: '728-1-1=10', baseSku: '728-1-1', packSize: 10, orderUnits: 10, needUnits: 10, caseQty: 0, price: 0.1, priceAt: '2026-10-01', vendor: 'JQ', description: 'tee', outsideUpc: '', insideUpc: '', note: '', sales: {},
     calc: { famSoldPcs: 300, months: 3, famTarget: 600, horizon: 6, famHave: 500, famNeed: 100, famSales: [{ sku: '728-1-1=10', ch: 'Amazon', u30: 1, u90: 3, p30: 10, p90: 30 }, { sku: '728-1-1=OLD', ch: 'eBay', u30: 0, u90: 2, p30: 0, p90: 20 }] } };
   const run = async xlsx => {
@@ -17961,7 +17961,7 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
     R('202-2-2=5', '202-2-2', 0, { discontinued: true }), R('202-2-3=5', '202-2-3', 0, { vendor: 'EFF' }), R('202-2-4=5', '202-2-4', 0), R('202-2-5=10', '202-2-5', 0, { sold90Pcs: 90 })] };
   let shown = null;
   const RVO = { rows: [{ sku: '202-1-8=10', calc: { famHave: 5000, famFba: 5000, famTarget: 300 }, orderUnits: 0 }, { sku: '202-2-4=5', orderUnits: 10, vendor: 'EFF' }, { sku: '202-2-5=10', orderUnits: 30, vendor: 'JQ' }], off: {} };
-  const doc = { createElement: () => ({ style: {}, set innerHTML(h) { shown = h; }, querySelectorAll: () => [], remove() {} }), body: { appendChild() {} }, getElementById: () => ({ set onclick(f) {} }) };
+  const doc = { createElement: () => ({ style: {}, set innerHTML(h) { shown = h; }, querySelectorAll: () => [], querySelector: () => ({ set onclick(f) {} }), remove() {} }), body: { appendChild() {} }, getElementById: () => ({ set onclick(f) {} }) };
   const F = new Function('document', 'RVO', 'wFetch', 'W', 'escHtml', 'rvoParent', 'rvoQty', 'rvoAddPart', 'rvoLoad', src + '; return rvoOosAsk;')(doc, RVO, () => Promise.resolve({ json: () => so }), 'https://w', v => String(v),
     p => String(p).split('=')[0], r => r.orderUnits, () => true, () => {});
   F([{ sku: '202-2-5=10' }], 'JQ');
@@ -17985,6 +17985,12 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   const row717 = (shown || '').slice((shown || '').indexOf('>202-1-7<'), (shown || '').indexOf('>202-1-7<') + 900);
   check('…a part sold as a pack size with no stock row (202-1-7=2XX 30 pcs in 90 days) → Sold 90 d 30, "sold as 202-1-7=2XX 30", and the why says it sold (not "no sales in the last 90 days")',
     /<td[^>]*>30<div class="rvo-oos-soldas"[^>]*>sold as 202-1-7=2XX 30<\/div><\/td>/.test(row717) && /sold 30 pcs in 90 days but not on Reorder/.test(row717) && !/no sales in the last 90 days/.test(row717), row717.slice(0, 600));
+  // Owner (2026-12-07): "click on Download without them, nothing happened" — ⬇ Download pressed twice opened the list twice, one on top of the other,
+  // and the top one's buttons were wired to the hidden one. Now ⬇ Download runs once at a time, and the list clears an old copy first.
+  check('…⬇ Download sheet for vendor runs once at a time (⏳ on the button; a second press only says it is getting ready); the list clears an old copy and wires its OWN buttons',
+    /async function rvoCsv\(\) \{\n  if \(RVO\.csvBusy\) \{[^\n]*return; \}\n[^\n]*\n  RVO\.csvBusy = true;[^\n]*\n  try \{ return await rvoCsvGo\(\); \} finally \{ RVO\.csvBusy = false;/.test(rh) && /id="rvo-csv-btn" onclick="rvoCsv\(\)"/.test(rh)
+      && /var old = document\.getElementById\('rvo-oos-ask'\); if \(old && old\.parentNode\) old\.parentNode\.removeChild\(old\);/.test(src)
+      && /ov\.querySelector\('#rvo-oos-go'\)\.onclick = /.test(src) && !/document\.getElementById\('rvo-oos-go'\)/.test(src), null);
   sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
