@@ -17937,6 +17937,12 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   check('…page: ➕ Add a part # to this order button + the ➕ Added by hand list (✕ each); the check runs before the UPC check; 🧩 check mark',
     /id="rvo-add-btn"[^>]*onclick="rvoAddPart\(\)"/.test(rh) && /id="rvo-add-list"/.test(rh) && /if \(typeof rvoOosAsk === 'function' && !\(await rvoOosAsk\(rows, v\)\)\) return;\n  var upcBad/.test(rh)
       && /key: 'addbyhand'[^\n]*sel: '#rvo-add-btn, #rvo-add-list'/.test(xa), null);
+  // Owner (2026-12-07, this list): "I want it to have the description for each one also"
+  so.rows[0].name = '1/2" Brass Ball Valve'; RVO.rows[0].description = 'Gate valve 3/4"'; F([{ sku: '202-2-5=10' }], 'JQ');
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const oosDesc = [...(shown || '').matchAll(/class="rvo-oos-desc"[^>]*>(.*?)<\/td>/g)].map(m => m[1]);
+  check('…each part # has its Description: 202-1-7 → its SKU Mgr / Products name (1/2&quot; Brass Ball Valve); 202-1-8 → the planner row\'s description (Gate valve 3/4&quot;); 202-2-4 none → "— no description"',
+    /<th[^>]*>Description<\/th>/.test(shown) && oosDesc.length === 3 && oosDesc[0] === 'Gate valve 3/4"' && oosDesc[1] === '1/2" Brass Ball Valve' && /— no description/.test(oosDesc[2]), oosDesc);
   sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
