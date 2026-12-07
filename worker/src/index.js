@@ -4150,6 +4150,7 @@ async function reorderUpcCheck(env) {
   okList.sort((a, b) => a.part.localeCompare(b.part, undefined, { numeric: true }));
   return { ok: true, checked: ours.size, rows, confirmed: okList, retired: retList, caseOf: caseRows, counts: { swapped: cnt('swapped'), typo: cnt('typo'), nobox: cnt('nobox'), same: cnt('same'), differs: cnt('differs'), shared: cnt('shared') } };
 }
+const SHELF_AMZ_BACKUP_MO = 1; // 🏬 months of Amazon sales kept on our shelves as a backup to refill Amazon (owner 2026-12-07)
 const REORDER_DISC_TABLE = 'CREATE TABLE IF NOT EXISTS reorder_discontinued (part TEXT PRIMARY KEY, by_user TEXT, at TEXT, note TEXT, move_to TEXT)';
 // 📦 Owner (2026-12-05, 43-5-1=1X "small item, we don't sell 1 piece — tell the system to order it in =10 until we have an Amazon FBA
 // listing"): per part (parent #) the pack size to order while it has NO FBA listing. Ignored once it has one (then its FBA listing is ordered).
@@ -4477,7 +4478,7 @@ async function reorderVendorOrder(env, url) {
       shelf.forEach(o => { pool -= o.pcs; });
       pool = Math.max(0, pool);
       const live = v.filter(x => !disc[x.sku]), lv = live.length ? live : v, wl = lv.reduce((a, x) => a + x.amzUnits, 0);
-      targets = v.map(x => ({ ...x, demand: x.amzPieces + (live.length && disc[x.sku] ? 0 : pool * (wl > 0 ? x.amzUnits / wl : 1 / lv.length)), fbaSku: true,
+      targets = v.map(x => ({ ...x, demand: x.amzPieces + (live.length && disc[x.sku] ? 0 : pool * (wl > 0 ? x.amzUnits / wl : 1 / lv.length)), amzD: x.amzPieces || 0, fbaSku: true,
         ...(shelf.length ? { shelfMoved: shelf.map(o => ({ sku: o.sku, pcs: Math.round(o.pcs) })) } : {}) }));
       // 🔁 Owner (2026-12-07, 23-3-7=5 "got hacked, we can't ship that listing any more"): an FBA listing discontinued with "move its sales"
       // → its Amazon pieces are ordered on another FBA listing of the part (the one picked, else the one that sells most on Amazon, then the
@@ -4485,7 +4486,7 @@ async function reorderVendorOrder(env, url) {
       for (const t of targets) { const dd = disc0[t.sku] || disc0[N(t.sku)]; if (!dd || !dd.moveTo || !(t.demand > 0)) continue;
         const alive = targets.filter(y => y !== t && y.fbaSku && !disc[y.sku]); if (!alive.length) { t.movedOut = { to: '', pcs: 0, asked: dd.moveTo }; continue; }
         const to = alive.find(y => y.sku === N(dd.moveTo)) || alive.slice().sort((a, c) => ((c.amzUnits || 0) - (a.amzUnits || 0)) || (Math.abs(pack(a.sku) - pack(t.sku)) - Math.abs(pack(c.sku) - pack(t.sku))) || a.sku.localeCompare(c.sku))[0];
-        to.demand += t.demand; (to.movedIn = to.movedIn || []).push({ sku: t.sku, pcs: Math.round(t.demand) }); t.movedOut = { to: to.sku, pcs: Math.round(t.demand), asked: dd.moveTo }; t.demand = 0; }
+        to.demand += t.demand; to.amzD = (to.amzD || 0) + (t.amzD || 0); t.amzD = 0; (to.movedIn = to.movedIn || []).push({ sku: t.sku, pcs: Math.round(t.demand) }); t.movedOut = { to: to.sku, pcs: Math.round(t.demand), asked: dd.moveTo }; t.demand = 0; }
       shelf.forEach(o => targets.push({ sku: o.sku, asin: '', demand: o.pcs, fbaAvailPieces: 0, fbaSku: false,
         shelfPack: { pack: o.pack, fbaPacks, unitsPerMonth: Math.round(o.perMonth * 10) / 10, box: o.box, boxSrc: o.boxSrc, boxes: Math.round(o.boxes * 10) / 10, skus: o.skus } }));
     } else {
@@ -4527,13 +4528,23 @@ async function reorderVendorOrder(env, url) {
       const xs = bySku[x.sku] || { units: 0 }, xps = pack(x.sku);
       const target = disc[x.sku] ? 0 : (x.demand || 0) / months * f * H; // 🚫 discontinued: nothing more to have on hand
       const have = xs.units * xps + incUnitsOf(x.sku) * xps + (countFba ? x.fbaAvailPieces : 0);
-      return { sku: x.sku, target, have, short: Math.max(0, target - have) };
+      // 🏬 Owner (2026-12-07): "if Amazon still has plenty in its warehouse but our shelves are sold out, we still need to order for our shelves".
+      // Amazon's stock can only fill Amazon's own orders (never eBay / Walmart / Shopify). So our shelves (+ on the way) must also hold
+      // every other channel's sales for lead time + order for, plus 1 month of Amazon sales as a backup to refill Amazon.
+      const amzD = disc[x.sku] ? 0 : Math.min(x.demand || 0, x.amzD || 0), othD = disc[x.sku] ? 0 : (x.demand || 0) - amzD;
+      const shelfTarget = (othD * H + amzD * SHELF_AMZ_BACKUP_MO) / months * f, shelfHave = have - (countFba ? x.fbaAvailPieces : 0);
+      return { sku: x.sku, target, have, short: Math.max(0, target - have), shelfTarget, shelfHave, sshort: Math.max(0, shelfTarget - shelfHave), fba: countFba ? (x.fbaAvailPieces || 0) : 0 };
     });
     let famOtherShelf = 0, famOtherInc = 0; const famOtherList = [];
     [...bo.skus].forEach(s => { if (!tset.has(s) && bySku[s] && bySku[s].units > 0) { const p = bySku[s].units * pack(s); famOtherShelf += p; famOtherList.push(s + ' ' + Math.round(p)); } });
     for (const k in incoming) if (!tset.has(k) && U(reorderGetBaseSku(k)) === b) famOtherInc += incUnitsOf(k) * pack(k);
     const famTarget = famRows.reduce((a, x) => a + x.target, 0), famHave = famRows.reduce((a, x) => a + x.have, 0) + famOtherShelf + famOtherInc;
-    const famNeed = Math.max(0, famTarget - famHave), famShort = famRows.reduce((a, x) => a + x.short, 0);
+    const famNeedAll = Math.max(0, famTarget - famHave), famShort = famRows.reduce((a, x) => a + x.short, 0);
+    // 🏬 the shelves' own need (every piece counted once: Amazon's stock is left out of it, nothing added twice — the family orders the BIGGER
+    // of the two needs, never both)
+    const famFba = famRows.reduce((a, x) => a + x.fba, 0), famShelfTarget = famRows.reduce((a, x) => a + x.shelfTarget, 0), famShelfHave = famHave - famFba;
+    const famShelfNeed = Math.max(0, famShelfTarget - famShelfHave), famSShort = famRows.reduce((a, x) => a + x.sshort, 0);
+    const byShelf = famShelfNeed > famNeedAll + 1e-9 && famSShort > 0, famNeed = Math.max(famNeedAll, famShelfNeed);
     // 🔎 Owner (2026-12-06): "a tab to search a SKU or parent SKU: sales 30 / 90 days, pieces left in stock, on the sea, still making, and how
     // many you recommend". The SAME pieces as famHave, per pack size: shelf (SKU Mgr) + at Amazon (FBA) + on the way, split by the title's
     // stage (🚢 shipped = on the sea, else 🏭 still making). Sum of every pack = famHave exactly (each piece once).
@@ -4566,7 +4577,7 @@ async function reorderVendorOrder(env, url) {
       const incUnits = incUnitsOf(t.sku);
       const stockPcs = ownPcs + incUnits * ps + otherIncPcs + (countOtherPacks ? otherPcs : 0) + (countFba ? t.fbaAvailPieces : 0);
       const fr = famRows.find(x => x.sku === t.sku) || { short: 0, target: 0, have: 0 };
-      const needPcs = famShort > 0 ? famNeed * fr.short / famShort : 0; // this row's part of the family need
+      const needPcs = byShelf ? famNeed * (fr.sshort || 0) / famSShort : famShort > 0 ? famNeed * fr.short / famShort : 0; // this row's part of the family need
       const needUnits = Math.ceil(needPcs / ps - 1e-9);
       const fx = fixes[t.sku] || {};
       // One vendor per part # (never on two vendors' orders). The row's
@@ -4615,6 +4626,7 @@ async function reorderVendorOrder(env, url) {
       if (sc.high) notes.push(`📈 Sales check (pcs a month, whole ${b}): ${scTxt()} — the last ${days} days sold more than normal (another seller out of stock?): ordered for ${nf(sc.normal)} a month (normal: the middle of 30 d · 30–90 d · 3–6 mo · 6–12 mo), not ${nf(sc.chosen)}`);
       if (sc.flag30 === 'low') notes.push(`📉 The last 30 days sold much LESS than normal (${nf(sc.r30)} vs ${nf(sc.normal)} pcs a month: ${scTxt()}) — out of stock, or a seller came back? Check before ordering`);
       if (sc.flag30 === 'high') notes.push(`📈 The last 30 days sold much MORE than normal (${nf(sc.r30)} vs ${nf(sc.normal)} pcs a month: ${scTxt()}) — not normal yet, not ordered for it; check if it keeps up`);
+      if (byShelf && needPcs > 0) notes.push(`🏬 For our shelves: Amazon has ${Math.round(famFba)} pcs, but that only fills Amazon's orders — our shelves + on the way have ${Math.round(famShelfHave)} pcs for ${Math.round(famShelfTarget)} needed (other channels for ${H} months + 1 month of Amazon as a backup)`);
       if (t.movedOut) notes.push(t.movedOut.to ? `🔁 Its Amazon sales (${t.movedOut.pcs} pcs) are ordered on ${t.movedOut.to}` + (N(t.movedOut.asked) !== t.movedOut.to && t.movedOut.asked !== 'AUTO' ? ` (${t.movedOut.asked} is not a live FBA listing — the one that sells most picked)` : '') : `🔁 Its sales should move to ${t.movedOut.asked}, but no other FBA listing of ${b} is still sold — not moved`);
       (t.movedIn || []).forEach(x => notes.push(`🔁 Incl. ${x.pcs} pcs Amazon sales of ${x.sku} (discontinued — moved here)`));
       if (disc[t.sku]) notes.push(`🚫 Discontinued${disc[t.sku].by ? ' by ' + disc[t.sku].by : ''}${disc[t.sku].at ? ' ' + String(disc[t.sku].at).slice(0, 10) : ''}${disc[t.sku].note ? ': ' + disc[t.sku].note : ''} — not ordered; its stock still counts`);
@@ -4680,6 +4692,7 @@ async function reorderVendorOrder(env, url) {
         calc: { months: Math.round(months * 10) / 10, horizon: H, famSoldPcs, famTarget: Math.round(famTarget), famHave: Math.round(famHave),
           famListings: famRows.map(x => ({ sku: x.sku, target: Math.round(x.target), have: Math.round(x.have), short: Math.round(x.short) })),
           famOtherShelf: Math.round(famOtherShelf), famOtherList, famOtherInc: Math.round(famOtherInc), famNeed: Math.round(famNeed), famPacks,
+          famNeedAll: Math.round(famNeedAll), shelfTarget: Math.round(famShelfTarget), shelfHave: Math.round(famShelfHave), shelfNeed: Math.round(famShelfNeed), byShelf, famFba: Math.round(famFba),
           rowNeedPcs: Math.round(needPcs), negative: negSkus, badPack: badPack[b] || [], salesCheck: sc,
           // every part # of the family that sold, per channel, 30 / 90 days (units and pieces)
           famSales: Object.keys(ch3090).filter(k => U(reorderGetBaseSku(k)) === b).sort().flatMap(k => Object.entries(sales3090(k)).filter(([, c]) => c.u90 > 0).map(([ch, c]) => ({ sku: k, ch, ...c }))).sort((x, y) => y.p90 - x.p90) }, // biggest first
