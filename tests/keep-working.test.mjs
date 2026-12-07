@@ -17594,5 +17594,45 @@ console.log('\n🧾 Part look-up = the same numbers as 🧾 Reorder / the vendor
   sq.exec("DELETE FROM master_list WHERE part_num = '97-9-9=5'; DELETE FROM products WHERE sku = '97-8-8'; DELETE FROM stock_levels_hidden");
 }
 
+// Owner (2026-12-07, 23-3-7=5 on the UPC pop-up): "if I click discontinue, the whole parent 23-3-7 or only this listing? This listing got hacked, we can't
+// ship to it any more — discontinue it and map it to whatever the system thinks is the next FBA listing".
+console.log('\n🔁 Discontinue ONE FBA listing → its Amazon sales ordered on another FBA listing of the part (every piece once)');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  // 942-1-1: FBA =5 (Amazon 40 bags = 200 pcs, the hacked one), FBA =10 (Amazon 30 bags = 300 pcs), FBA =2 (Amazon 5 bags = 10 pcs). No stock.
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('942-1-1=5','B0TEST9425','t5',0), ('942-1-1=10','B0TEST9420','t10',0), ('942-1-1=2','B0TEST9422','t2',0)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('942-1-1=5',?,40,'B0TEST9425'), ('942-1-1=10',?,30,'B0TEST9420'), ('942-1-1=2',?,5,'B0TEST9422')").run(wk, wk, wk);
+  const rowsOf = async () => Object.fromEntries(((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).filter(r => r.baseSku === '942-1-1').map(r => [r.sku, r]));
+  const need = R => Object.values(R).reduce((a, r) => a + (r.discontinued ? 0 : r.needUnits * r.packSize), 0);
+  const a0 = await rowsOf();
+  const bad = await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked', moveTo: '943-1-1=10' });
+  await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked' });
+  const a1 = await rowsOf(); // old way: no move → its 200 pcs are not ordered
+  const mv = await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked', moveTo: 'AUTO' });
+  const a2 = await rowsOf();
+  const pick = await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: true, note: 'hacked', moveTo: '942-1-1=2' });
+  const a3 = await rowsOf();
+  check('before: the family sold 510 pcs (=5 200 + =10 300 + =2 10), needs 1,020 for 6 months; 🚫 =5 alone (old way): 620 (=5\'s 200 pcs not ordered); another part # refused',
+    a0['942-1-1=5'].calc.famSoldPcs === 510 && need(a0) === 1020 && need(a1) === 620 && a1['942-1-1=5'].discontinued && !a1['942-1-1=10'].discontinued && bad.ok === false, [need(a0), need(a1), bad]);
+  check('🚫 =5 + 🔁 the system picks → =10 (sells most on Amazon): =10 orders its own 300 + =5\'s 200 pcs; family sold 510 = needs 1,020 again — every piece once, none twice; notes on both rows; kept in History',
+    mv.ok && mv.moveTo === 'AUTO' && a2['942-1-1=5'].calc.famSoldPcs === 510 && need(a2) === 1020 && a2['942-1-1=10'].needUnits * 10 === 1000 && a2['942-1-1=2'].needUnits * 2 === 20
+      && a2['942-1-1=5'].movedOut.to === '942-1-1=10' && a2['942-1-1=5'].movedOut.pcs === 200 && /🔁 Its Amazon sales \(200 pcs\) are ordered on 942-1-1=10/.test(a2['942-1-1=5'].note) && /🔁 Incl\. 200 pcs Amazon sales of 942-1-1=5/.test(a2['942-1-1=10'].note)
+      && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'discontinued' AND part = '942-1-1=5' AND detail LIKE '%ordered on the FBA listing that sells most%'").get().n === 1,
+    { need: need(a2), r10: a2['942-1-1=10'].needUnits, r2: a2['942-1-1=2'].needUnits, out: a2['942-1-1=5'].movedOut });
+  check('…typed another one (=2) → =2 takes the 200 pcs (=2 needs 420 = 210 bags); still 1,020 in all',
+    pick.ok && a3['942-1-1=2'].needUnits * 2 === 420 && a3['942-1-1=10'].needUnits * 10 === 600 && need(a3) === 1020, [a3['942-1-1=2'].needUnits, a3['942-1-1=10'].needUnits]);
+  const { readFileSync: rfMV } = await import('node:fs');
+  const rh = rfMV(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const ask = rh.slice(rh.indexOf('function rvoDiscMoveAsk(part) {'), rh.indexOf('// 🚫 Owner (2026-10-21): "something I can change the part # as discontinued'));
+  let shown = ''; const F = (ans) => new Function('RVO', 'prompt', ask + '; return rvoDiscMoveAsk;')({ rows: Object.values(a0) }, (t, v) => { shown = t + '|' + v; return ans; });
+  const k = F(undefined)('942-1-1=5'), t0 = shown;
+  check('page: 🚫 Discontinue (UPC pop-up and the planner row) on an FBA listing asks where its Amazon sales go — the system\'s pick (=10, sells most) filled in → AUTO; another typed → that one; empty → not moved; Cancel → not discontinued',
+    /The system picks: 942-1-1=10/.test(t0) && /\|942-1-1=10$/.test(t0) && F('942-1-1=10')('942-1-1=5') === 'AUTO' && F('942-1-1=2')('942-1-1=5') === '942-1-1=2' && F('')('942-1-1=5') === '' && F(null)('942-1-1=5') === null
+      && /mv = typeof rvoDiscMoveAsk === 'function' \? rvoDiscMoveAsk\(r\.sku\) : ''; if \(mv == null\) return;/.test(rh) && /var mv = rvoDiscMoveAsk\(r\.sku\); if \(mv == null\) return;/.test(rh), { t0, k });
+  await post('/reorder/fix/discontinued', { part: '942-1-1=5', on: false });
+  sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '942-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '942-%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
