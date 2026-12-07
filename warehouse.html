@@ -2847,9 +2847,12 @@ function soStatus(r) {
   // Owner (2026-10-13): "Out of stock / Low stock — if there's an order or it already shipped, separate it out".
   // shipped = a container on the water (Reorder) · ordered = the vendor still owes it (Reorder) — shipped first, it comes sooner.
   r.sub = (r.onWay.pieces > 0 || r.onWay.units > 0) ? 'shipped' : (r.owed.pieces > 0 || r.owed.units > 0) ? 'ordered' : 'none';
+  // 🚫 Owner (2026-12-07): "if there's any discontinued SKU, don't show it on Out of stock, move it to Out of stock discontinued" (the Reorder
+  // Planner's 🚫 list). A parent # counts as discontinued when every pack size of it is.
+  if (r.status === 'out' && r.discontinued) r.sub = 'disc';
   return r;
 }
-var SO_SUB = { none: '', ordered: ' — already ordered', shipped: ' — already shipped' };
+var SO_SUB = { none: '', ordered: ' — already ordered', shipped: ' — already shipped', disc: ' — 🚫 discontinued' };
 function soParents(rows) {
   var by = {};
   rows.forEach(function(r) {
@@ -2857,6 +2860,7 @@ function soParents(rows) {
       stock: { cases: 0, pieces: 0, spots: 0, noEaCases: 0, negCases: 0 }, onWay: { units: 0, pieces: 0, cases: 0, titles: [] }, owed: { units: 0, pieces: 0, cases: 0, titles: [] }, sold90Pcs: 0, sold30Pcs: 0 };
     if (!p.name && r.name) p.name = r.name; if (!p.vendor && r.vendor) p.vendor = r.vendor;
     if (r.part !== r.parent) p.packs.push(r.part);
+    p.discontinued = (p.discontinued === undefined ? true : p.discontinued) && !!r.discontinued; // 🚫 only when every pack size is
     ['cases', 'pieces', 'spots', 'noEaCases', 'negCases'].forEach(function(k) { p.stock[k] += r.stock[k] || 0; });
     ['onWay', 'owed'].forEach(function(c) { ['units', 'pieces', 'cases'].forEach(function(k) { p[c][k] += r[c][k] || 0; });
       r[c].titles.forEach(function(t) { p[c].titles.push({ title: t.title + ' (' + r.part + ')', units: t.units, cases: t.cases }); }); });
@@ -2885,16 +2889,17 @@ function renderOOS() {
     : _SO.rows.map(function(r0) { var r = soStatus(JSON.parse(JSON.stringify(r0))), p = parMap[r.parent];
         r.own = r.status; r.ownDays = r.daysLeft;
         if (!soLinked(r.part)) r.status = 'link';
-        else if (p) { r.status = p.status; r.daysLeft = p.daysLeft; r.par = p; r.comingPcs = p.comingPcs; r.sub = p.sub; }
+        else if (p) { r.status = p.status; r.daysLeft = p.daysLeft; r.par = p; r.comingPcs = p.comingPcs; r.sub = p.sub; if (r.status === 'out' && r.discontinued) r.sub = 'disc'; /* 🚫 each part # on its own */ }
         return r; });
-  var counts = { out: 0, low: 0, in: 0, link: 0, 'out:none': 0, 'out:ordered': 0, 'out:shipped': 0, 'low:none': 0, 'low:ordered': 0, 'low:shipped': 0 };
+  var counts = { out: 0, low: 0, in: 0, link: 0, 'out:none': 0, 'out:ordered': 0, 'out:shipped': 0, 'out:disc': 0, 'low:none': 0, 'low:ordered': 0, 'low:shipped': 0 };
   var items = all.filter(function(r) {
     if (_soVendor && (r.vendor || '(no vendor)') !== _soVendor) return false;
     if (textFilter && (r.part + ' ' + r.name).toLowerCase().indexOf(textFilter) < 0) return false;
-    counts[r.status]++; if (r.status === 'out' || r.status === 'low') counts[r.status + ':' + r.sub]++;
-    return _oosStockFilter === 'all' || r.status === _oosStockFilter || r.status + ':' + r.sub === _oosStockFilter;
+    var dsc = r.status === 'out' && r.sub === 'disc'; // 🚫 not in 🔴 Out of Stock — only in 🚫 Out of stock — discontinued
+    if (!dsc) counts[r.status]++; if (r.status === 'out' || r.status === 'low') counts[r.status + ':' + r.sub]++;
+    return _oosStockFilter === 'all' || (r.status === _oosStockFilter && !dsc) || r.status + ':' + r.sub === _oosStockFilter;
   });
-  var order = { out: 0, link: 1, low: 2, in: 3 }, subOrder = { none: 0, ordered: 1, shipped: 2 }; // nothing coming first
+  var order = { out: 0, link: 1, low: 2, in: 3 }, subOrder = { none: 0, ordered: 1, shipped: 2, disc: 3 }; // nothing coming first
   items.sort(function(a, b) { return order[a.status] - order[b.status] || ((a.status === 'out' || a.status === 'low') ? subOrder[a.sub] - subOrder[b.sub] : 0) || (a.status === 'low' ? a.daysLeft - b.daysLeft : 0) || a.parent.localeCompare(b.parent, undefined, { numeric: true }) || a.pack - b.pack; });
   document.querySelectorAll('#oos-num').forEach(function(el) { el.textContent = items.length.toLocaleString(); });
 
@@ -2929,6 +2934,7 @@ function renderOOS() {
     + btn(_oosStockFilter === 'out:none', '🔴 Out of stock — not ordered, not shipped (' + counts['out:none'] + ')', "oosSetStockFilter('out:none',this)")
     + btn(_oosStockFilter === 'out:ordered', '🔴 Out of stock — already ordered (' + counts['out:ordered'] + ')', "oosSetStockFilter('out:ordered',this)")
     + btn(_oosStockFilter === 'out:shipped', '🔴 Out of stock — already shipped (' + counts['out:shipped'] + ')', "oosSetStockFilter('out:shipped',this)")
+    + btn(_oosStockFilter === 'out:disc', '🚫 Out of stock — discontinued (' + counts['out:disc'] + ')', "oosSetStockFilter('out:disc',this)")
     + btn(_oosStockFilter === 'low:none', '🟠 Low stock — not ordered, not shipped (' + counts['low:none'] + ')', "oosSetStockFilter('low:none',this)")
     + btn(_oosStockFilter === 'low:ordered', '🟠 Low stock — already ordered (' + counts['low:ordered'] + ')', "oosSetStockFilter('low:ordered',this)")
     + btn(_oosStockFilter === 'low:shipped', '🟠 Low stock — already shipped (' + counts['low:shipped'] + ')', "oosSetStockFilter('low:shipped',this)")
