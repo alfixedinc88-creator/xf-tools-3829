@@ -7921,9 +7921,15 @@ async function inventoryStockOverview(env, url) {
   }
   // Sales (all 4 channels, units × pack = pieces) to tell how long the stock lasts → low stock.
   const d90 = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10), d30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const otherSales = {}; // parent # → { p30, p90, parts: { part #: { p30, p90 } } } — sold as a part # that has no stock row
   for (const t of ['amazon_sales_weekly', 'ebay_sales_weekly', 'walmart_sales_weekly', 'shopify_sales_weekly']) {
     for (const r of await all(`SELECT sku, SUM(units_ordered) AS u90, SUM(CASE WHEN period_start >= ? THEN units_ordered ELSE 0 END) AS u30 FROM ${t} WHERE period_start >= ? GROUP BY sku`, d30, d90)) {
-      const part = P(r.sku); if (!part || !rows[part]) continue; // sales of a part # we never stocked or ordered are not a stock row
+      const part = P(r.sku); if (!part) continue;
+      if (!rows[part]) { // a part # we never stocked or ordered is not a stock row — but its sales are still the parent's sales
+        // 📊 Owner (2026-12-07): "is the 30 / 90 sold right? 33-5-3 sold a few days ago, that is why it sold out" — e.g. Amazon sells 33-5-3=10XX
+        // while SKU Mgr has 33-5-3=10: those pieces were dropped. Now they count on the parent (every pack size), named, not on a pack row.
+        const par = U(reorderGetBaseSku(part)), o = otherSales[par] = otherSales[par] || { p30: 0, p90: 0, parts: {} }, x = o.parts[part] = o.parts[part] || { p30: 0, p90: 0 };
+        const a = (r.u30 || 0) * pack(part), b = (r.u90 || 0) * pack(part); o.p30 += a; o.p90 += b; x.p30 += a; x.p90 += b; continue; }
       rows[part].sold90Pcs += (r.u90 || 0) * pack(part); rows[part].sold30Pcs += (r.u30 || 0) * pack(part);
     }
   }
@@ -7955,7 +7961,9 @@ async function inventoryStockOverview(env, url) {
   const r2 = x => Math.round((x || 0) * 1000) / 1000;
   const check = { skuMgrCases: r2(sm.c), skuMgrPieces: r2(sm.p), reorderOnWayUnits: r2(ow.w), reorderOwedUnits: r2(ow.o) };
   check.ok = check.skuMgrCases === r2(T.stockCases) && check.skuMgrPieces === r2(T.stockPieces) && check.reorderOnWayUnits === r2(T.onWayUnits) && check.reorderOwedUnits === r2(T.owedUnits);
-  return J({ ok: true, rows: list, vendors, totals: T, check, hidden: hiddenRows, asOf: new Date().toISOString() });
+  const rq = x => Math.round((x || 0) * 100) / 100;
+  Object.values(otherSales).forEach(o => { o.p30 = rq(o.p30); o.p90 = rq(o.p90); Object.values(o.parts).forEach(x => { x.p30 = rq(x.p30); x.p90 = rq(x.p90); }); });
+  return J({ ok: true, rows: list, vendors, totals: T, check, hidden: hiddenRows, otherSales, asOf: new Date().toISOString() });
 }
 
 // POST /inventory/stock-levels/delete {parts:[…]} — managers only.

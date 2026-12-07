@@ -17814,5 +17814,32 @@ console.log('\n🏬 Reorder: Amazon\'s stock only fills Amazon\'s orders — our
   sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '944-%' OR sku LIKE '945-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '944-%' OR sku LIKE '945-%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '944-%'; DELETE FROM master_list WHERE base_sku = '944-1-1'");
 }
 
+// Owner (2026-12-07): "is the 30 / 90 sold number right? under Stock Levels, 33-5-3 — we had sales a few days ago, that is why it sold out".
+// Pieces sold as a part # with no stock row (e.g. Amazon's 33-5-3=10XX, eBay's 33-5-3=25 when SKU Mgr only has 33-5-3=10) were dropped from Stock
+// Levels. Now they count on the parent (Sold, Lasts, Out / Low), named under Sold; the pack row keeps only its own sales; stock totals untouched.
+console.log('\n📊 Stock Levels: 30 / 90 d sold counts every pack size of the parent (sold as a part # not in SKU Mgr)');
+{
+  const wk = new Date(Date.now() - 4 * 864e5).toISOString().slice(0, 10), wk60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('33-5-3','tee','33-5-3=10','C2=1-1-1',1,100)").run();
+  sq.prepare("INSERT INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('33-5-3=10XX-',?,12,'B0T3353'), ('33-5-3=10XX-',?,5,'B0T3353'), ('33-5-3=10',?,2,'B0T3354')").run(wk, wk60, wk);
+  sq.prepare("INSERT INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('33-5-3=25',?,4)").run(wk);
+  const so = await get('/inventory/stock-overview');
+  const r10 = (so.rows || []).find(r => r.part === '33-5-3=10') || {}, o = (so.otherSales || {})['33-5-3'] || {};
+  // expected pieces: =10 own 2×10 = 20 (30 d) · =10XX 12×10 = 120 (30 d) + 5×10 = 50 more (90 d) · =25 4×25 = 100 → parent 30 d 240, 90 d 290
+  check('server: 33-5-3=10 row keeps its own 20 / 20 pcs; 33-5-3=10XX (Amazon, 120 / 170) and 33-5-3=25 (eBay, 100 / 100) — not in SKU Mgr — are in otherSales for parent 33-5-3 (220 / 270); stock still 1 case · 100 pcs, no new stock row, totals ✅',
+    r10.sold30Pcs === 20 && r10.sold90Pcs === 20 && o.p30 === 220 && o.p90 === 270 && o.parts['33-5-3=10XX'].p30 === 120 && o.parts['33-5-3=10XX'].p90 === 170 && o.parts['33-5-3=25'].p90 === 100
+      && r10.stock.cases === 1 && r10.stock.pieces === 100 && !(so.rows || []).some(r => r.part === '33-5-3=10XX' || r.part === '33-5-3=25') && so.check.ok, { r10: [r10.sold30Pcs, r10.sold90Pcs, r10.stock], o });
+  const { readFileSync: rfS } = await import('node:fs');
+  const wh = rfS(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8');
+  const fn = wh.slice(wh.indexOf('function soParents(rows) {'), wh.indexOf('function soCell(c, byPart) {')), fo = wh.slice(wh.indexOf('function soOtherSold('), wh.indexOf('function soEsc(v) {'));
+  const W = new Function('_SO', 'soEsc', 'soN', fn + fo + '; return { soParents, soOtherSold };')({ otherSales: so.otherSales }, x => String(x), n => String(n));
+  const par = W.soParents((so.rows || []).filter(r => r.parent === '33-5-3'))[0] || {};
+  const note = W.soOtherSold(par.otherSold, true);
+  check('…the screen: parent 33-5-3 Sold 240 / 290 pcs (20 + 120 + 100 / 20 + 170 + 100), so Lasts = 100 pcs ÷ (290 ÷ 90) ≈ 31 days, not 450; under Sold: "incl. 33-5-3=10XX 120 / 170, 33-5-3=25 100 / 100"; by part #: "parent also sold … (not in SKU Mgr)"',
+    par.sold30Pcs === 240 && par.sold90Pcs === 290 && /incl\. 33-5-3=10XX 120 \/ 170, 33-5-3=25 100 \/ 100/.test(note) && /parent also sold 33-5-3=10XX/.test(W.soOtherSold(par.otherSold, false))
+      && /soOtherSold\(_soView === 'parent' \? r\.otherSold : r\.par && r\.par\.otherSold, _soView === 'parent'\)/.test(wh), { par: [par.sold30Pcs, par.sold90Pcs], note });
+  sq.exec("DELETE FROM master_list WHERE part_num = '33-5-3=10'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '33-5-3%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '33-5-3%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
