@@ -17933,6 +17933,25 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   check('…downloaded in a vendor file → done (off the list, row gone again); ✕ → taken off; every step in Reorder 🕘 History',
     done.ok && x.ok && !r3['946-1-7=10'] && !(r3['947-1-1=5'] || {}).manual && lst.list.length === 0
       && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'add-by-hand' AND part IN ('946-1-7=10','947-1-1=5')").get().n === 4, lst);
+  // Owner (2026-12-07, 43-5-1=10X "why this one keep there? I thought I have done everything on this one"): ➕ Add with a vendor on a part # that was
+  // already a row with NO vendor → the vendor typed was dropped. Now it is used.
+  await post('/reorder/fix/add', { part: '947-1-1=5', units: 500, vendor: 'EFF' });
+  const r2v = await rowsOf(), v947 = r2v['947-1-1=5'] || {};
+  check('…➕ Add with vendor EFF on 947-1-1=5 (a row already, with NO vendor before: "' + (r2['947-1-1=5'].vendor || '') + '") → the row is EFF\'s now, no "No vendor"; the quantity unchanged',
+    !r2['947-1-1=5'].vendor && ['EFF', '#2'].includes(v947.vendor) /* #2 = EFF for a non-owner */ && v947.vendorSrc === 'added by hand' && !(v947.issues || []).includes('No vendor') && v947.orderUnits === r2['947-1-1=5'].orderUnits, [v947.vendor, v947.issues, v947.orderUnits]);
+  await post('/reorder/fix/add', { part: '947-1-1=5', remove: true });
+  // page: a vendor saved on the 🏷 part # card goes straight onto the order's row (owner 2026-12-07, 43-5-1=10X kept showing under NO vendor)
+  {
+    const { readFileSync: rfRV } = await import('node:fs');
+    const rh0 = rfRV(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+    const f0 = rh0.slice(rh0.indexOf('function rvoRowVendorSet(parts, ven) {'), rh0.indexOf('function rvoPartSave() {'));
+    const RVO = { rows: [{ sku: '43-5-1=10X', vendor: '', issues: ['No vendor', 'No outside box UPC'] }, { sku: '43-5-1=1X', vendor: '', issues: ['No vendor'] }] };
+    const n0 = new Function('RVO', f0 + '; return rvoRowVendorSet;')(RVO)(['43-5-1=10x'], 'JQ');
+    check('…🏷 part # card: ✏️ vendor JQ saved for 43-5-1=10X → its row on this order is JQ\'s at once (no Calculate needed; "No vendor" gone, other issues kept; 43-5-1=1X untouched); 💾 Save also saves a vendor the card already showed when the row has none',
+      n0 === 1 && RVO.rows[0].vendor === 'JQ' && RVO.rows[0].vendorSrc === 'picked' && RVO.rows[0].issues.join() === 'No outside box UPC' && RVO.rows[1].vendor === ''
+        && /var venOn = venParts\.length \? rvoRowVendorSet\(venParts, fields\.vendor\) : 0;/.test(rh0)
+        && /else if \(ven && \(RVO\.rows \|\| \[\]\)\.some\(function \(r\) \{ return String\(r\.sku \|\| ''\)\.toUpperCase\(\) === String\(RVP\.part \|\| ''\)\.toUpperCase\(\) && !r\.vendor; \}\)\) fields\.vendor = ven;/.test(rh0), RVO.rows);
+  }
   // page: before the vendor file — sold out on our shelves, nothing coming, not in this file
   const { readFileSync: rfAB } = await import('node:fs');
   const rh = rfAB(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = rfAB(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');

@@ -4720,6 +4720,10 @@ async function reorderVendorOrder(env, url) {
     const roundUp = (units, cq) => cq > 0 ? { orderUnits: Math.ceil(units / cq - 1e-9) * cq, cases: Math.ceil(units / cq - 1e-9) } : { orderUnits: units, cases: null };
     if (ex) {
       ex.manual = tag;
+      // ✏️ Owner (2026-12-07, 43-5-1=10X "I thought I have done everything on this one"): the vendor typed in ➕ Add was dropped when the part # was
+      // already a row → it stayed under "NO vendor". The vendor typed there is the one for this order.
+      const av = reorderVendorName(String(a.vendor || '').trim());
+      if (av && av !== ex.vendor) { ex.vendor = av; ex.vendorSrc = 'added by hand'; ex.vendors = [av]; ex.issues = (ex.issues || []).filter(t => t !== 'No vendor'); }
       if (!ex.discontinued && ex.orderUnits < want) { const ru = roundUp(want, ex.caseQty); ex.orderUnits = ru.orderUnits; ex.cases = ru.cases; }
       ex.note = `➕ Added by hand by ${tag.by || '?'}: at least ${want}` + (tag.note ? ` (${tag.note})` : '') + (ex.note ? ' · ' + ex.note : '');
       continue;

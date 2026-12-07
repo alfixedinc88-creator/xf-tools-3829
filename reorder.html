@@ -5866,6 +5866,13 @@ function rvoPartFind() {
     document.getElementById('rvo-p-save').style.display = '';
   }).catch(function () { body.textContent = '✗ Could not load — try again'; });
 }
+// ✏️ Owner (2026-12-07, 43-5-1=10X: "why this one keep there? I thought I have done everything on this one?"): a vendor saved on the 🏷 part # card
+// only reached the order after 🧾 Calculate, so the NO-vendor list kept showing it. Now it goes straight onto the order's row(s), like the description.
+function rvoRowVendorSet(parts, ven) {
+  var U = function (x) { return String(x || '').trim().toUpperCase(); }, P = parts.map(U), n = 0;
+  (RVO.rows || []).forEach(function (r) { if (P.indexOf(U(r.sku)) < 0) return; r.vendor = ven; r.vendorSrc = 'picked'; r.vendors = [ven]; r.issues = (r.issues || []).filter(function (t) { return t !== 'No vendor'; }); n++; });
+  return n;
+}
 function rvoPartSave() {
   if (!RVP) return;
   var clean = function (v) { return String(v || '').replace(/\D/g, ''); };
@@ -5876,6 +5883,8 @@ function rvoPartSave() {
   if (out !== clean(n.outside_upc)) fields.outside_upc = out;
   if (inn !== clean(n.inside_upc)) fields.inside_upc = inn;
   if (ven !== (n.vendor || '')) fields.vendor = ven;
+  // ✏️ the card already shows this vendor (SKU Mgr), but the order's row has none → save it as the picked vendor anyway (else "Nothing changed")
+  else if (ven && (RVO.rows || []).some(function (r) { return String(r.sku || '').toUpperCase() === String(RVP.part || '').toUpperCase() && !r.vendor; })) fields.vendor = ven;
   var dEl = document.getElementById('rvo-p-desc'), desc = dEl ? String(dEl.value || '').trim() : null;
   if (desc != null && desc !== String(n.description || '').trim()) { if (!desc) { alert('📝 The description can\'t be empty — type the right one'); return; } fields.description = desc; }
   var items = Object.keys(fields).length ? [{ part: RVP.part, fields: fields, was: n }] : [];
@@ -5902,7 +5911,9 @@ function rvoPartSave() {
       if (fields.description) (RVO.rows || []).forEach(function (r) { if (String(r.sku || '').toUpperCase() === String(part).toUpperCase()) r.description = fields.description; }); // 📝 straight onto its row → the vendor file
       // 📝 a parent part # (28-2-2): onto every pack size row of it without a description of its own (owner 2026-12-07, "Blue")
       if (fields.description && String(part).indexOf('=') < 0) (RVO.rows || []).forEach(function (r) { if (String(r.baseSku || '').toUpperCase() === String(part).toUpperCase() && !r.descOwn) r.description = fields.description; });
-      showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + ' — press Calculate to see it');
+      var venParts = fields.vendor ? items.filter(function (it) { return it.fields && it.fields.vendor; }).map(function (it) { return it.part; }) : [];
+      var venOn = venParts.length ? rvoRowVendorSet(venParts, fields.vendor) : 0; // ✏️ vendor → straight onto its row(s)
+      showToast('💾 Saved ' + part + (items.length > 1 ? ' + ' + (items.length - 1) + ' other pack size' + (items.length > 2 ? 's' : '') : '') + (venOn ? ' — on ' + fields.vendor + '\'s file now' : ' — press Calculate to see it'));
       if (oursNew || fields.outside_upc != null || fields.inside_upc != null) rvoUpcWriteOurs(part, out, inn).then(function (m) { if (m) showToast(m); done(m); });
       else done();
     }).catch(function () { btn.disabled = false; alert('Not saved — check WiFi and try again'); });
