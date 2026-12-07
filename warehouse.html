@@ -2926,13 +2926,13 @@ function renderOOS() {
     + '<span style="font-size:12px;color:var(--text3)">Low = lasts less than <input type="number" min="1" max="365" value="' + _soLowDays + '" onchange="soSetLowDays(this.value)" style="width:52px;padding:3px 5px;border:1.5px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:12px"> days at the last 90 days\' sales</span></div>'
     + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center">'
     + '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text3)">Out / Low:</span>'
-    + btn(_oosStockFilter === 'out:none', '🔴 Out of stock (' + counts['out:none'] + ')', "oosSetStockFilter('out:none',this)")
+    + btn(_oosStockFilter === 'out:none', '🔴 Out of stock — not ordered, not shipped (' + counts['out:none'] + ')', "oosSetStockFilter('out:none',this)")
     + btn(_oosStockFilter === 'out:ordered', '🔴 Out of stock — already ordered (' + counts['out:ordered'] + ')', "oosSetStockFilter('out:ordered',this)")
     + btn(_oosStockFilter === 'out:shipped', '🔴 Out of stock — already shipped (' + counts['out:shipped'] + ')', "oosSetStockFilter('out:shipped',this)")
-    + btn(_oosStockFilter === 'low:none', '🟠 Low stock (' + counts['low:none'] + ')', "oosSetStockFilter('low:none',this)")
+    + btn(_oosStockFilter === 'low:none', '🟠 Low stock — not ordered, not shipped (' + counts['low:none'] + ')', "oosSetStockFilter('low:none',this)")
     + btn(_oosStockFilter === 'low:ordered', '🟠 Low stock — already ordered (' + counts['low:ordered'] + ')', "oosSetStockFilter('low:ordered',this)")
     + btn(_oosStockFilter === 'low:shipped', '🟠 Low stock — already shipped (' + counts['low:shipped'] + ')', "oosSetStockFilter('low:shipped',this)")
-    + '<span style="font-size:12px;color:var(--text3)">shipped = a container on the water · ordered = the vendor still owes it</span></div>';
+    + '<span style="font-size:12px;color:var(--text3)">shipped = a container on the water · ordered = the vendor still owes it · not ordered, not shipped = nothing on an order and nothing on the water right now (owner 2026-12-07)</span></div>';
 
   if (!items.length) {
     document.getElementById('res-oos').innerHTML = html + '<div class="placeholder"><span class="placeholder-icon">✅</span><h3>No items found.</h3><p>No stock level items match your filter.</p></div>';
