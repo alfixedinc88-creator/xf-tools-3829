@@ -4154,6 +4154,7 @@ const SHELF_AMZ_BACKUP_MO = 1; // 🏬 months of Amazon sales kept on our shelve
 const REORDER_DISC_TABLE = 'CREATE TABLE IF NOT EXISTS reorder_discontinued (part TEXT PRIMARY KEY, by_user TEXT, at TEXT, note TEXT, move_to TEXT)';
 // 📦 Owner (2026-12-05, 43-5-1=1X "small item, we don't sell 1 piece — tell the system to order it in =10 until we have an Amazon FBA
 // listing"): per part (parent #) the pack size to order while it has NO FBA listing. Ignored once it has one (then its FBA listing is ordered).
+const REORDER_ADD_TABLE = 'CREATE TABLE IF NOT EXISTS reorder_add (part TEXT PRIMARY KEY, units REAL NOT NULL, vendor TEXT, note TEXT, by_user TEXT, at TEXT)';
 const REORDER_OPK_TABLE = 'CREATE TABLE IF NOT EXISTS reorder_order_pack (base TEXT PRIMARY KEY, part TEXT NOT NULL, by_user TEXT, at TEXT)';
 async function reorderVendorOrder(env, url) {
   const num = (k, d, lo, hi) => { const v = parseFloat(url.searchParams.get(k)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
@@ -4708,6 +4709,39 @@ async function reorderVendorOrder(env, url) {
       if (!row.vendor) row.issues.push('No vendor');
       rows.push(row);
     }
+  }
+  // ➕ Owner (2026-12-07, 202-1-7 "sold out under Stock Levels but still not on our order form — if we don't check by hand we miss it"): part #s
+  // ADDED BY HAND to this order (Reorder → ➕ Add a part #). Already a row → it orders at least that many; not a row → its own row. They stay
+  // until the vendor file with them is downloaded (then they are done) or ✕ taken off. Only an order line — no stock is counted or changed.
+  await env.DB.prepare(REORDER_ADD_TABLE).run().catch(() => {});
+  for (const a of await all('SELECT part, units, vendor, note, by_user, at FROM reorder_add')) {
+    const k = N(a.part), want = Math.max(0, Math.ceil((+a.units || 0) - 1e-9)); if (!k || !want) continue;
+    const tag = { units: want, by: a.by_user || '', at: a.at || '', note: a.note || '' }, ex = rows.find(r => r.sku === k);
+    const roundUp = (units, cq) => cq > 0 ? { orderUnits: Math.ceil(units / cq - 1e-9) * cq, cases: Math.ceil(units / cq - 1e-9) } : { orderUnits: units, cases: null };
+    if (ex) {
+      ex.manual = tag;
+      if (!ex.discontinued && ex.orderUnits < want) { const ru = roundUp(want, ex.caseQty); ex.orderUnits = ru.orderUnits; ex.cases = ru.cases; }
+      ex.note = `➕ Added by hand by ${tag.by || '?'}: at least ${want}` + (tag.note ? ` (${tag.note})` : '') + (ex.note ? ' · ' + ex.note : '');
+      continue;
+    }
+    const b = U(reorderGetBaseSku(k)), ps = pack(k), sm = bySku[k] || { units: 0, caseQty: 0 }, fx = fixes[k] || {}, bo = byBase[b] || {};
+    const vn = v => reorderVendorName(String(v || '').trim()), pk = (...v) => { for (const x of v) if (x != null && String(x).trim() !== '') return String(x).trim(); return ''; };
+    const vendor = vn(a.vendor) || vn(fx.vendor) || (lastV[k] ? lastV[k].v : '') || vn(sm.vendor) || (cat[k] ? vn(cat[k].vendor) : '') || vn(bo.vendor);
+    const ct = (catAll[k] || []).find(c => vn(c.vendor) === vendor) || cat[k] || {}, u = upc[k] || {};
+    let caseQty = parseFloat(fx.case_qty) || sm.caseQty || 0, casePcs = caseQty > 0 ? caseQty * ps : 0;
+    if (!caseQty) { const fam = [...((bo.skus) || [])].filter(x => x !== k && bySku[x] && bySku[x].caseQty > 0).map(x => ({ same: pack(x) === ps, pcs: bySku[x].caseQty * pack(x) })).sort((x, y) => (y.same - x.same) || (y.pcs - x.pcs));
+      if (fam.length) { casePcs = fam[0].pcs; caseQty = Math.max(1, Math.round(casePcs / ps)); } }
+    const ru = roundUp(want, caseQty), incU = Math.round(incUnitsOf(k));
+    rows.push({ sku: k, baseSku: b, fbaSku: false, packSize: ps, src: null, from: [], asin: pk(fx.asin, ct.asin, asinOf[k]), description: pk(fx.description, (fixes[b] || {}).description, ct.description, sm.name, bo.name, prodName[b], amzName[k]),
+      channels: {}, sameAsin: [], amazonCode: false, vendor, vendorSrc: vendor ? 'added by hand' : '', vendors: vendor ? [vendor] : [], lastVendor: lastV[k] ? lastV[k].v : '',
+      outsideUpc: pk(u.outside_upc, fx.outside_upc, ct.outside_upc), insideUpc: pk(u.inside_upc, fx.inside_upc, ct.inside_upc), upcWarn: '', caseFrom: [], itemNo: pk(ct.item_no), caseSrc: caseQty ? 'SKU Mgr' : '', fixed: !!fixes[k], descOwn: !!String(fx.description || '').trim(),
+      ...(parseFloat(ct.price) > 0 ? { price: parseFloat(ct.price), priceAt: ct.price_at || ct.updated_at || '', priceSrc: 'vendor sheet' } : incPrice[k] ? { price: parseFloat(incPrice[k].price), priceAt: incPrice[k].updated_at || '', priceSrc: 'last order' }
+        : mlPrice[k] ? { price: mlPrice[k].price, priceAt: mlPrice[k].at, priceSrc: 'SKU Mgr' } : famPrice(b, k, vendor)),
+      casePcs: casePcs > 0 ? Math.round(casePcs * 1000) / 1000 : null, soldPcs: 0, monthlyPcs: 0, stockUnits: Math.round(sm.units * 100) / 100, stockPcs: Math.round(sm.units * ps), otherPackPcs: 0, otherPacks: [], noEa: [],
+      fbaPcs: 0, needUnits: want, caseQty, cases: ru.cases, orderUnits: ru.orderUnits, daysLeft: null, urgent: false, incoming: incoming[k] || {}, incomingUnits: incU, otherIncPcs: 0, otherIncUnits: 0, share: 1,
+      note: `➕ Added by hand by ${tag.by || '?'}: ${want}` + (tag.note ? ` (${tag.note})` : '') + (ru.orderUnits !== want ? ` · Rounded up to ${ru.orderUnits} (${ru.cases} case${ru.cases === 1 ? '' : 's'} of ${caseQty})` : '') + (incU > 0 ? ` · ${incU} already on the way` : '') + (disc[k] ? ' · 🚫 discontinued' : ''),
+      calc: null, sales: {}, salesCheck: null, onePack: null, shelfPack: null, discontinued: null, movedOut: null, movedIn: [], manual: tag,
+      issues: [!vendor ? 'No vendor' : '', !pk(u.outside_upc, fx.outside_upc, ct.outside_upc) ? 'No outside box UPC' : ''].filter(Boolean) });
   }
   // A corrected part # that isn't ordered itself (e.g. "3N-ZFDW-TPB4" fixed
   // to "27-3-2=2+", a pack we don't send to FBA) has its sales folded into
@@ -12081,6 +12115,32 @@ const _app = {
       }
       // 📦 POST { part, as }: while the part has no FBA listing, order it as `as` (same parent, e.g. 43-5-1=1X → 43-5-1=10); as '' = back to
       // the size most orders are in. GET → the list. Every change kept in Reorder History.
+      // ➕ POST { part, units, vendor, note } → added by hand to the order (units 0 / remove → taken off; done → ordered in a vendor file). GET → the list.
+      if (url.pathname === '/reorder/fix/add' && method === 'POST') {
+        const b = await request.json().catch(() => ({}));
+        const part = reorderDashFix(reorderCleanPart(String(b.part || '').trim().toUpperCase())), units = Math.ceil(+b.units || 0);
+        if (!part || !/=/.test(part) || !reorderIsProperFormat(part)) return _roResp({ ok: false, error: 'Type the whole part # with its pack size, e.g. 202-1-7=10' }, 400);
+        await env.DB.prepare(REORDER_ADD_TABLE).run();
+        const who = _roWho(roCs || session), now = new Date().toISOString(), note = String(b.note || '').trim().slice(0, 200);
+        const before = await env.DB.prepare('SELECT units FROM reorder_add WHERE part = ?').bind(part).first().catch(() => null);
+        if (b.remove || b.done || !(units > 0)) {
+          await env.DB.prepare('DELETE FROM reorder_add WHERE part = ?').bind(part).run();
+          if (before) await reorderLog(env, who, 'add-by-hand', part, b.done ? `➕ ${before.units} added by hand — ordered (${String(b.done).slice(0, 80)})` : `➕ Taken off the order (was ${before.units} added by hand)` + (note ? ': ' + note : ''));
+          return _roResp({ ok: true, part, removed: !!before });
+        }
+        if (units > 1000000) return _roResp({ ok: false, error: 'Too many' }, 400);
+        const dsc = await env.DB.prepare(REORDER_DISC_TABLE).run().then(() => env.DB.prepare('SELECT part FROM reorder_discontinued WHERE part = ? OR part = ?').bind(part, String(reorderGetBaseSku(part)).toUpperCase()).first()).catch(() => null);
+        if (dsc) return _roResp({ ok: false, error: part + ' is 🚫 discontinued — ↩ Sell it again first' }, 400);
+        const vendor = reorderVendorName(String(b.vendor || '').trim());
+        await env.DB.prepare('INSERT INTO reorder_add (part, units, vendor, note, by_user, at) VALUES (?,?,?,?,?,?) ON CONFLICT(part) DO UPDATE SET units = excluded.units, vendor = excluded.vendor, note = excluded.note, by_user = excluded.by_user, at = excluded.at')
+          .bind(part, units, vendor, note, who, now).run();
+        await reorderLog(env, who, 'add-by-hand', part, `➕ Added by hand to the order: ${units}` + (vendor ? ' (' + vendor + ')' : '') + (before ? ` (was ${before.units})` : '') + (note ? ': ' + note : ''));
+        return _roResp({ ok: true, part, units, vendor });
+      }
+      if (url.pathname === '/reorder/fix/add' && method === 'GET') {
+        await env.DB.prepare(REORDER_ADD_TABLE).run().catch(() => {});
+        return _roResp({ ok: true, list: ((await env.DB.prepare('SELECT part, units, vendor, note, by_user, at FROM reorder_add ORDER BY part').all()).results || []) });
+      }
       if (url.pathname === '/reorder/fix/order-pack' && method === 'POST') {
         const b = await request.json().catch(() => ({}));
         const N = x => reorderDashFix(reorderCleanPart(String(x || '').trim().toUpperCase()));
