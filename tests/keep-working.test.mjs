@@ -6312,8 +6312,8 @@ console.log('\n📊 Stock Levels: Out / Low each split into nothing coming · al
     by['1-1-1=1'] === 'out:none' && by['2-2-2=1'] === 'out:ordered' && by['3-3-3=1'] === 'out:shipped' && by['7-7-7=1'] === 'out:none'
     && by['4-4-4=1'] === 'low:none' && by['5-5-5=1'] === 'low:ordered' && by['6-6-6=1'] === 'low:shipped' && by['8-8-8=1'].startsWith('in'), by);
   check('…buttons with counts: Out of stock (2) / — already ordered (1) / — already shipped (1); Low stock (1) / (1) / (1); the old 🔴 Out of Stock (4) / 🟠 Low Stock (3) stay',
-    /🔴 Out of stock \(2\)/.test(h) && /Out of stock — already ordered \(1\)/.test(h) && /Out of stock — already shipped \(1\)/.test(h)
-    && /🟠 Low stock \(1\)/.test(h) && /Low stock — already ordered \(1\)/.test(h) && /Low stock — already shipped \(1\)/.test(h)
+    /🔴 Out of stock — not ordered, not shipped \(2\)/.test(h) && /Out of stock — already ordered \(1\)/.test(h) && /Out of stock — already shipped \(1\)/.test(h) // name: owner 2026-12-07
+    && /🟠 Low stock — not ordered, not shipped \(1\)/.test(h) && /Low stock — already ordered \(1\)/.test(h) && /Low stock — already shipped \(1\)/.test(h)
     && /🔴 Out of Stock \(4\)/.test(h) && /🟠 Low Stock \(3\)/.test(h) && /Out of Stock — already shipped<\/span>/.test(h), h.slice(0, 3000));
   api.setF('out:ordered'); api.renderOOS();
   const shown = (api.items() || []).map(r => r.part).sort().join(',');
