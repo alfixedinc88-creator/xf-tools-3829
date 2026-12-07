@@ -17446,6 +17446,45 @@ console.log('\n🚫 Vendor download UPC pop-up: 🚫 Discontinue on each row →
       && /function rvoQty\(r\) \{ return r\.discontinued \? 0 :/.test(rh), null);
 }
 
+// Owner (2026-12-07, the UPC pop-up, 26-2-3=50 "no outside box UPC"): "I can also do the 26-2-3=50 as whole case of 26-2-3=10".
+console.log('\n📦 Vendor download UPC pop-up: 📦 Whole case of… on each row → the same setting as 📦 on a planner row; Save all says Calculate again');
+{
+  const { readFileSync: rfWC } = await import('node:fs');
+  const rh = rfWC(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoUpcAmzSave(amz, btn, st, msg) {'), rh.indexOf('async function rvoCsv() {'));
+  const els = {}, mk = (id) => els[id] = els[id] || { id, style: {}, textContent: '', innerHTML: '', onclick: null, disabled: false, attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, select() {}, addEventListener() {}, closest() { return null; }, firstChild: { style: {}, innerHTML: '' } };
+  const ins = [0, 1].flatMap(i => ['out', 'inn'].map(k => Object.assign(mk('in' + i + k), { attrs: { 'data-i': String(i), 'data-k': k }, value: '' })));
+  const ones = [0, 1].map(i => Object.assign(mk('one' + i), { attrs: { 'data-i': String(i) } })), cases = [0, 1].map(i => Object.assign(mk('case' + i), { attrs: { 'data-i': String(i) }, textContent: '📦 Whole case of…' }));
+  [0, 1].forEach(i => mk('msg' + i));
+  const ov = { style: {}, remove() { ov.gone = true; }, set innerHTML(h) { ov.html = h; }, querySelectorAll(q) { if (q === '.rvo-upcfix-in') return ins; if (q === '.rvo-upcfix-one') return ones; if (q === '.rvo-upcfix-case') return cases; if (q === '.rvo-upcfix-disc') return []; const m = q.match(/data-i="(\d)"/); return m ? [els['in' + m[1] + 'out'], els['in' + m[1] + 'inn'], els['one' + m[1]]] : []; },
+    querySelector(q) { let m = q.match(/rvo-upcfix-in\[data-i="(\d)"\]\[data-k="(\w+)"\]/); if (m) return els['in' + m[1] + m[2]]; m = q.match(/rvo-upcfix-one\[data-i="(\d)"\]/); if (m) return els['one' + m[1]]; m = q.match(/rvo-upcfix-msg\[data-i="(\d)"\]/); if (m) return els['msg' + m[1]]; return null; } };
+  const doc = { getElementById: (id) => id === 'rvo-upcfix' ? null : mk(id), createElement: () => ov, body: { appendChild() {} } };
+  const calls = [], asked = [];
+  const wFetch = (u, o) => { const b = JSON.parse(o.body); calls.push(u.replace('https://w', '') + ':' + (b.part ? b.part + '>' + b.target : (b.rows || []).map(r => r.part).join('+')));
+    return Promise.resolve({ json: () => b.part ? { ok: true, part: b.part, target: b.target } : b.dryRun ? { ok: true, rows: b.rows.map(r => ({ part: r.part, status: 'ok' })) } : { ok: true, saved: b.rows.map(r => ({ part: r.part })) } }); };
+  const list = [{ sku: '26-2-3=50', baseSku: '26-2-3', src: { kind: 'fba', asin: 'B0C6LPN59Y' } }, { sku: '26-2-3=25', baseSku: '26-2-3', src: { kind: 'fba' } }];
+  const RVO = { rows: [list[0], list[1], { sku: '26-2-3=5', baseSku: '26-2-3' }, { sku: '26-2-3=10', baseSku: '26-2-3' }, { sku: '30-3-4=10', baseSku: '30-3-4' }] };
+  let result = 'pending';
+  const ask = new Function('document', 'window', 'escHtml', 'rvoUpcSrcHtml', 'wFetch', 'W', 'showToast', 'rvoUpcOkPost', 'rvoRowUpcSet', 'confirm', 'prompt', 'alert', 'setTimeout', 'RVO', src + '; return rvoUpcFixAsk;')(
+    doc, {}, v => String(v), () => '', wFetch, 'https://w', () => {}, () => {}, () => {}, () => true, (t, d) => { asked.push(t + '|' + d); return d; }, () => {}, () => 0, RVO);
+  ask(list).then(v => { result = v; });
+  await cases[0].onclick(); await cases[1].onclick(); await cases[1].onclick(); // 2nd: set, then ↩ Undo
+  const after = calls.join(), t0 = cases[0].textContent, t1 = cases[1].textContent, m0 = els.msg0.firstChild.innerHTML;
+  els.in1out.value = '00840428935115'; calls.length = 0;
+  await els['rvo-upcfix-save'].onclick(); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+  const st = els['rvo-upcfix-st'].innerHTML;
+  check('📦 Whole case of… on 26-2-3=50: asks which part # (26-2-3=10 offered, the other part #s of 26-2-3 listed) → the same save as 📦 on a planner row (/reorder/fix/case-of, kept in 🕘 History); "No UPC needed", its boxes off; ↩ Undo sends it back',
+    after === '/reorder/fix/case-of:26-2-3=50>26-2-3=10,/reorder/fix/case-of:26-2-3=25>26-2-3=10,/reorder/fix/case-of:26-2-3=25>'
+      && /other part #s: 26-2-3=25, 26-2-3=5, 26-2-3=10\|26-2-3=10$/.test(asked[0]) && !/30-3-4/.test(asked[0])
+      && t0 === '↩ Undo (26-2-3=10)' && t1 === '📦 Whole case of…' && list[0].caseOf === '26-2-3=10' && !list[1].caseOf
+      && /whole case of <b>26-2-3=10<\/b>/.test(m0) && /No UPC needed for 26-2-3=50/.test(m0) && els.in0out.disabled && !els.in1out.disabled, { after, asked, t0, t1, m0 });
+  check('…💾 Save all saves only the UPC typed (26-2-3=25, never 26-2-3=50) and does NOT download — says Cancel → 🧾 Calculate → download again (the file still orders 26-2-3=50 on its own)',
+    calls.join() === '/inventory/upc-manager/save:26-2-3=25,/inventory/upc-manager/save:26-2-3=25' && result === 'pending' && !ov.gone
+      && /26-2-3=50 → 26-2-3=10 saved — this file still orders it on its own: <b>Cancel<\/b> → 🧾 <b>Calculate<\/b>/.test(st), { calls, result, st });
+  check('…the button is on every pop-up row, next to 🚫 Discontinue',
+    /class="btn btn-secondary rvo-upcfix-case" data-i="' \+ i \+ '"[^\n]*>📦 Whole case of…<\/button><\/td><\/tr>'/.test(rh), null);
+}
+
 // Owner (2026-12-06): "make me one more tab, so I can search with SKU or parent SKU, to see all the sales we make for 30 and 90 days and how many
 // pieces we have left in stock, on the sea, still making, and how many pieces you recommend we should get".
 console.log('\n🔎 Reorder → Part look-up: sales 30 / 90 days, stock (shelves + Amazon), on the sea, still making, recommend — every piece once');
