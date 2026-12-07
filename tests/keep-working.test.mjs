@@ -17744,5 +17744,29 @@ console.log('\n🔁 Discontinue ONE FBA listing → its Amazon sales ordered on 
   sq.exec("DELETE FROM fba_catalog WHERE sku LIKE '942-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '942-%'");
 }
 
+// Owner (2026-12-07, 28-2-2): "I changed the description to Blue (🏷 Barcode / vendor for 28-2-2), why does our order sheet still have no Blue for 28-2-2?"
+console.log('\n📝 A description saved for the PARENT part # is used on every pack size of it (vendor sheet), unless a pack size has its own');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('943-2-2=1XX',?,40), ('943-2-2=2XX',?,30)").run(wk, wk);
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('943-2-2=1XX','B0TEST9431','1/2 push fit ball valve',0), ('943-2-2=2XX','B0TEST9432','1/2 push fit ball valve',0)").run();
+  sq.prepare("INSERT OR REPLACE INTO amazon_sales_weekly (sku, period_start, units_ordered, asin) VALUES ('943-2-2=1XX',?,10,'B0TEST9431'), ('943-2-2=2XX',?,10,'B0TEST9432')").run(wk, wk);
+  const rowsOf = async () => Object.fromEntries(((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).filter(r => r.baseSku === '943-2-2').map(r => [r.sku, r]));
+  const sv = await post('/reorder/fix/batch', { items: [{ part: '943-2-2', fields: { description: '1/2 push fit ball valve Blue' } }] });
+  const a1 = await rowsOf();
+  await post('/reorder/fix/batch', { items: [{ part: '943-2-2=2XX', fields: { description: '1/2 ball valve 2 pack RED' } }] });
+  const a2 = await rowsOf();
+  check('📝 "…Blue" saved on 943-2-2 (no pack size) → =1XX and =2XX both say "…Blue" on the vendor sheet; =2XX given its own → its own wins, =1XX still Blue',
+    sv.ok && a1['943-2-2=1XX'].description === '1/2 push fit ball valve Blue' && a1['943-2-2=2XX'].description === '1/2 push fit ball valve Blue' && !a1['943-2-2=1XX'].descOwn
+      && a2['943-2-2=2XX'].description === '1/2 ball valve 2 pack RED' && a2['943-2-2=2XX'].descOwn && a2['943-2-2=1XX'].description === '1/2 push fit ball valve Blue',
+    [a1['943-2-2=1XX'] && a1['943-2-2=1XX'].description, a2['943-2-2=2XX'] && a2['943-2-2=2XX'].description]);
+  const { readFileSync: rfPD } = await import('node:fs');
+  const rh = rfPD(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  check('…the card says so for a parent part # ("used on EVERY pack size of it that has no description of its own"), and 💾 Save puts it straight onto those rows of the calculated list',
+    /class="rvo-p-desc-all"/.test(rh) && /r\.baseSku \|\| ''\)\.toUpperCase\(\) === String\(part\)\.toUpperCase\(\) && !r\.descOwn\) r\.description = fields\.description;/.test(rh), null);
+  sq.exec("DELETE FROM ebay_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM fba_catalog WHERE sku LIKE '943-%'; DELETE FROM reorder_fix WHERE part LIKE '943-%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

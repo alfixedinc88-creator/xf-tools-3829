@@ -4646,7 +4646,9 @@ async function reorderVendorOrder(env, url) {
           : t.onePack ? { kind: 'nofba', orderAs: t.onePack.set ? t.sku : '', by: t.onePack.set ? t.onePack.set.by || '' : '', mostSold: t.onePack.set ? t.onePack.set.mostSold || '' : t.sku } : null,
         from: [...(fromMap[t.sku] || [])],
         asin: pick(fx.asin, t.asin, ct.asin, asinOf[t.sku], ...[...(fromMap[t.sku] || [])].map(r => asinOf[r])),
-        description: pick(fx.description, ct.description, sm.name, bo.name, prodName[b], t.fbaName, amzName[t.sku]),
+        // 📝 Owner (2026-12-07, 28-2-2 "changed the description to Blue, why does the order sheet still have no Blue?"): a description saved for the
+        // PARENT part # (no pack size) is used for every pack size of it that has no description of its own.
+        description: pick(fx.description, (fixes[b] || {}).description, ct.description, sm.name, bo.name, prodName[b], t.fbaName, amzName[t.sku]),
         channels: chanUnits[t.sku] || {},
         sameAsin: Object.entries(sameAsin[t.sku] || {}).map(([sku, x]) => ({ sku, units: Math.round(x.units), asin: x.asin })),
         amazonCode: /^[0-9A-Z]{2}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(t.sku),
@@ -4656,7 +4658,7 @@ async function reorderVendorOrder(env, url) {
         outsideUpc: pick(u.outside_upc, fx.outside_upc, ct.outside_upc), insideUpc: pick(u.inside_upc, fx.inside_upc, ct.inside_upc),
         upcWarn: upcW,
         caseFrom: t.caseFrom || [],
-        itemNo: pick(ct.item_no), caseSrc, fixed: !!fixes[t.sku],
+        itemNo: pick(ct.item_no), caseSrc, fixed: !!fixes[t.sku], descOwn: !!String(fx.description || '').trim(),
         // 💲 Newest price per single piece: the vendor's sheet (latest import), else the latest order / shipment.
         // (No vendor names / file titles in the text — only owners see vendor names.)
         ...(parseFloat(ct.price) > 0 ? { price: parseFloat(ct.price), priceAt: ct.price_at || ct.updated_at || '', priceSrc: 'vendor sheet' }
