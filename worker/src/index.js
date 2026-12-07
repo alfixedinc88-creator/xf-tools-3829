@@ -7911,6 +7911,11 @@ async function inventoryStockOverview(env, url) {
   // and from then on it only shows under JQ") — wins over whatever SKU Mgr / Reorder rows say, now and later.
   const vOver = await stockVendorOverrides(env);
   Object.values(rows).forEach(o => { if (vOver[o.parent]) { o.vendor = vOver[o.parent]; o.vendorSet = true; } });
+  // 🙈 Owner (2026-12-07): "want also to delete some SKU not used no more" — a part # deleted on Stock Levels stays hidden here while it has no stock and
+  // nothing coming (it can still be in Products / the sales reports); once it has cases or is on an order again it shows again by itself.
+  const hiddenRows = await all('SELECT part, by_user, at FROM stock_levels_hidden'), hid = new Set(hiddenRows.map(h => U(h.part)));
+  const quiet = o => !((o.stock && o.stock.cases) > 0) && !((o.stock && o.stock.negCases) > 0) && !((o.onWay && o.onWay.units) > 0) && !((o.owed && o.owed.units) > 0);
+  Object.keys(rows).forEach(k => { const o = rows[k]; if ((hid.has(U(o.part)) || hid.has(U(o.parent))) && quiet(o)) delete rows[k]; });
   const list = Object.values(rows).map(o => { if (!o.name) o.name = prod[o.parent] || ''; return o; })
     .sort((a, b) => a.parent.localeCompare(b.parent, undefined, { numeric: true }) || a.pack - b.pack || a.part.localeCompare(b.part));
   const vendors = [...new Set(list.map(o => o.vendor).filter(Boolean))].sort();
@@ -7921,7 +7926,7 @@ async function inventoryStockOverview(env, url) {
   const r2 = x => Math.round((x || 0) * 1000) / 1000;
   const check = { skuMgrCases: r2(sm.c), skuMgrPieces: r2(sm.p), reorderOnWayUnits: r2(ow.w), reorderOwedUnits: r2(ow.o) };
   check.ok = check.skuMgrCases === r2(T.stockCases) && check.skuMgrPieces === r2(T.stockPieces) && check.reorderOnWayUnits === r2(T.onWayUnits) && check.reorderOwedUnits === r2(T.owedUnits);
-  return J({ ok: true, rows: list, vendors, totals: T, check, asOf: new Date().toISOString() });
+  return J({ ok: true, rows: list, vendors, totals: T, check, hidden: hiddenRows, asOf: new Date().toISOString() });
 }
 
 // POST /inventory/stock-levels/delete {parts:[…]} — managers only.
@@ -7945,24 +7950,27 @@ async function inventoryStockLevelsDelete(request, env, session) {
   const rowsBy = {}; (await all(`SELECT * FROM master_list WHERE TRIM(COALESCE(part_num,'')) != ''`)).forEach(r => { const k = P(r.part_num); (rowsBy[k] = rowsBy[k] || []).push(r); });
   const orders = {}; (await all('SELECT title, part FROM reorder_incoming')).forEach(r => { const k = P(r.part); (orders[k] = orders[k] || new Set()).add(r.title); });
   const whBefore = await invWarehouseCases(env).catch(() => null);
-  const deleted = [], skipped = [];
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS stock_levels_hidden (part TEXT PRIMARY KEY, by_user TEXT, at TEXT)').run();
+  const deleted = [], skipped = [], hidden = [];
+  const hide = async part => { await env.DB.prepare('INSERT INTO stock_levels_hidden (part, by_user, at) VALUES (?,?,?) ON CONFLICT(part) DO UPDATE SET by_user = excluded.by_user, at = excluded.at').bind(part, who, new Date().toISOString()).run(); hidden.push(part); };
   for (const part of want) {
     const rows = rowsBy[part] || [];
     const cases = rows.reduce((t, r) => t + (parseFloat(r.cases) || 0), 0), neg = rows.some(r => (parseFloat(r.cases) || 0) < 0);
     if (rows.some(r => (parseFloat(r.cases) || 0) > 0)) { skipped.push({ part, why: `has ${cases} cases in SKU Mgr — stock it out / move it first (or 🔗 link it to the right part #)` }); continue; }
     if (neg) { skipped.push({ part, why: 'has minus cases in SKU Mgr — check it there first' }); continue; }
     if (orders[part]) { skipped.push({ part, why: 'on a Reorder order (' + [...orders[part]].slice(0, 3).join(', ') + ') — fix it on Reorder (✏️)' }); continue; }
-    if (!rows.length) { skipped.push({ part, why: 'not in SKU Mgr (it comes from the Products list) — nothing to delete' }); continue; }
+    if (!rows.length) { await hide(part); continue; } // only in Products / sales → nothing in SKU Mgr to delete: hidden from Stock Levels (🙈, can be shown again)
     for (const r of rows) {
       await env.DB.prepare('DELETE FROM master_list WHERE id = ?').bind(r.id).run();
       const keep = ['part_num', 'location', 'cases', 'name', 'sku', 'base_sku', 'units_per_case', 'vendor', 'price', 'prev_notes'].map(k => k + '=' + (r[k] == null ? '' : r[k])).join(' | ');
       await _skuMgrInsertLog(env, who, r, `[SKU MGR DELETE] Removed row (Stock Levels 🗑, weird part #): ${U(r.part_num)} @ ${r.location || ''}, 0 cases — was: ${keep}`,
         { newPart: U(r.part_num), newBefore: 0, wh: whBefore }, null).catch(e => console.error('[stock-levels delete history]', e.message));
     }
-    deleted.push({ part, rows: rows.length });
+    deleted.push({ part, rows: rows.length }); await hide(part);
   }
+  if (hidden.length && session && session.userId) await logUserActivity(env, session.userId, 'stock_hide', { parts: hidden }).catch(() => {}); // 🙈 who / when
   const whAfter = await invWarehouseCases(env).catch(() => null);
-  return J({ ok: true, deleted, skipped, warehouseCases: { before: whBefore, after: whAfter } });
+  return J({ ok: true, deleted, skipped, hidden, warehouseCases: { before: whBefore, after: whAfter } });
 }
 
 // 🏭 Vendor of a parent # set on Stock Levels (kept here so it stays, even when a new SKU Mgr row / order comes in with another).
@@ -12281,6 +12289,14 @@ const _app = {
       if (path === '/inventory/stock-levels/vendor' && method === 'POST') {
         if (session.pin_level !== 'mgmt') return cors(new Response(JSON.stringify({ error: 'Management access required' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
         return await inventoryStockLevelsVendor(request, env, session);
+      }
+      if (path === '/inventory/stock-levels/unhide' && method === 'POST') { // 🙈 → shown on Stock Levels again
+        if (session.pin_level !== 'mgmt') return cors(new Response(JSON.stringify({ error: 'Management access required' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+        const b = await request.json().catch(() => ({})), parts = (Array.isArray(b.parts) ? b.parts : []).map(x => String(x || '').trim().toUpperCase()).filter(Boolean).slice(0, 500);
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS stock_levels_hidden (part TEXT PRIMARY KEY, by_user TEXT, at TEXT)').run();
+        for (const x of parts) await env.DB.prepare('DELETE FROM stock_levels_hidden WHERE part = ?').bind(x).run();
+        if (parts.length && session.userId) await logUserActivity(env, session.userId, 'stock_unhide', { parts }).catch(() => {});
+        return cors(new Response(JSON.stringify({ ok: true, shown: parts }), { headers: { 'Content-Type': 'application/json' } }));
       }
       if (path === '/inventory/stock-levels/delete' && method === 'POST') {
         if (session.pin_level !== 'mgmt') return cors(new Response(JSON.stringify({ error: 'Management access required' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
