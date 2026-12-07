@@ -17841,5 +17841,57 @@ console.log('\n📊 Stock Levels: 30 / 90 d sold counts every pack size of the p
   sq.exec("DELETE FROM master_list WHERE part_num = '33-5-3=10'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '33-5-3%'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '33-5-3%'");
 }
 
+// Owner (2026-12-07, 202-1-7): "add something under Reorder so I can add some SKU to the order form, to make sure when it downloads it is on the
+// order form — 202-1-7 shows sold out under Stock Levels but is still not on our order form; if we don't check by hand we miss that SKU".
+console.log('\n➕ Reorder: add a part # to the order by hand · before the vendor file: every sold-out part NOT in it, with why + ➕ Add');
+{
+  const wk = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  await call('/reorder/fix/history', { headers: H });
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case, vendor) VALUES ('946-1-7','sold out elbow','946-1-7=10','C1=1-1-1',0,40,'JQ')").run();
+  sq.prepare("INSERT OR REPLACE INTO ebay_sales_weekly (sku, period_start, units_ordered) VALUES ('947-1-1=5',?,30)").run(wk);
+  const rowsOf = async () => Object.fromEntries(((await get('/reorder/vendor-order?days=90&lead=3&cover=3&fbaStock=1&otherPacks=1')).rows || []).filter(r => /^94[67]-/.test(r.sku)).map(r => [r.sku, r]));
+  const r0 = await rowsOf();
+  const bad = await post('/reorder/fix/add', { part: '946-1-7', units: 5 });
+  const add = await post('/reorder/fix/add', { part: '946-1-7=10', units: 50, vendor: 'JQ', note: 'sold out on our shelves' });
+  const r1 = await rowsOf(), m = r1['946-1-7=10'] || {};
+  const before947 = (r0['947-1-1=5'] || {}).orderUnits;
+  await post('/reorder/fix/add', { part: '947-1-1=5', units: 500 });
+  const r2 = await rowsOf();
+  await post('/reorder/fix/discontinued', { part: '948-1-1=5', on: true, note: 'x' });
+  const dsc = await post('/reorder/fix/add', { part: '948-1-1=5', units: 5 });
+  check('946-1-7=10 (0 on our shelves, no sales → no row before): ➕ 50 bags (JQ) → its own row, rounded up to whole cases (40 pcs = 4 bags a case → 52 = 13 cases), "➕ Added by hand by TS: 50 (sold out on our shelves)", vendor JQ, no stock counted or changed; a parent # without pack size / a 🚫 discontinued one refused',
+    !r0['946-1-7=10'] && add.ok && m.orderUnits === 52 && m.cases === 13 && m.vendor === add.vendor && !!add.vendor && m.manual && m.manual.units === 50 && /➕ Added by hand by .*: 50 \(sold out on our shelves\)/.test(m.note) && m.stockUnits === 0
+      && bad.ok === false && dsc.ok === false && /discontinued/.test(dsc.error), { add, m: m && [m.orderUnits, m.cases, m.vendor, m.note] });
+  check('…a part # already on the order (947-1-1=5, planner ' + before947 + ') + ➕ 500 → at least 500, the planner\'s calculation (family need) unchanged',
+    r2['947-1-1=5'].orderUnits >= 500 && r2['947-1-1=5'].manual.units === 500 && r2['947-1-1=5'].calc.famNeed === r0['947-1-1=5'].calc.famNeed, [before947, r2['947-1-1=5'].orderUnits]);
+  const done = await post('/reorder/fix/add', { part: '946-1-7=10', done: 'JQ_PO_2026-12-07.xlsx' }), x = await post('/reorder/fix/add', { part: '947-1-1=5', remove: true });
+  const r3 = await rowsOf(), lst = await get('/reorder/fix/add');
+  check('…downloaded in a vendor file → done (off the list, row gone again); ✕ → taken off; every step in Reorder 🕘 History',
+    done.ok && x.ok && !r3['946-1-7=10'] && !(r3['947-1-1=5'] || {}).manual && lst.list.length === 0
+      && sq.prepare("SELECT COUNT(*) n FROM reorder_history WHERE action = 'add-by-hand' AND part IN ('946-1-7=10','947-1-1=5')").get().n === 4, lst);
+  // page: before the vendor file — sold out on our shelves, nothing coming, not in this file
+  const { readFileSync: rfAB } = await import('node:fs');
+  const rh = rfAB(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8'), xa = rfAB(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoOosAsk(rows, v) {'), rh.indexOf('async function rvoLoadOrders() {'));
+  const R = (part, parent, cases, extra) => Object.assign({ part, parent, vendor: 'JQ', stock: { cases }, onWay: { pieces: 0 }, owed: { pieces: 0 }, sold90Pcs: 0 }, extra || {});
+  const so = { ok: true, rows: [R('202-1-7=10', '202-1-7', 0), R('202-1-8=10', '202-1-8', 0, { sold90Pcs: 40 }), R('202-1-9=10', '202-1-9', 0, { owed: { pieces: 100 } }), R('202-2-1=5', '202-2-1', 3),
+    R('202-2-2=5', '202-2-2', 0, { discontinued: true }), R('202-2-3=5', '202-2-3', 0, { vendor: 'EFF' }), R('202-2-4=5', '202-2-4', 0), R('202-2-5=10', '202-2-5', 0, { sold90Pcs: 90 })] };
+  let shown = null;
+  const RVO = { rows: [{ sku: '202-1-8=10', calc: { famHave: 5000, famFba: 5000, famTarget: 300 }, orderUnits: 0 }, { sku: '202-2-4=5', orderUnits: 10, vendor: 'EFF' }, { sku: '202-2-5=10', orderUnits: 30, vendor: 'JQ' }], off: {} };
+  const doc = { createElement: () => ({ style: {}, set innerHTML(h) { shown = h; }, querySelectorAll: () => [], remove() {} }), body: { appendChild() {} }, getElementById: () => ({ set onclick(f) {} }) };
+  const F = new Function('document', 'RVO', 'wFetch', 'W', 'escHtml', 'rvoParent', 'rvoQty', 'rvoAddPart', 'rvoLoad', src + '; return rvoOosAsk;')(doc, RVO, () => Promise.resolve({ json: () => so }), 'https://w', v => String(v),
+    p => String(p).split('=')[0], r => r.orderUnits, () => true, () => {});
+  F([{ sku: '202-2-5=10' }], 'JQ');
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const has = k => (shown || '').indexOf('>' + k + '<') >= 0;
+  check('⬇ Download sheet for vendor (JQ) first lists every part sold out on our shelves, nothing ordered / shipped, NOT in this file: 202-1-7 (no sales in 90 days — Reorder only orders what sold), 202-1-8 (enough for now: Amazon 5,000), 202-2-4 (on the order under EFF, not JQ); not 202-1-9 (coming), 202-2-1 (in stock), 202-2-2 (🚫), 202-2-3 (EFF\'s), 202-2-5 (in this file); each with ➕ Add',
+    has('202-1-7') && has('202-1-8') && has('202-2-4') && !has('202-1-9') && !has('202-2-1') && !has('202-2-2') && !has('202-2-3') && !has('202-2-5')
+      && /no sales in the last 90 days/.test(shown) && /enough for now: has 5,000 pcs \(Amazon 5,000\)/.test(shown) && /on the order under EFF, not JQ/.test(shown) && /class="btn btn-secondary rvo-oos-add"/.test(shown), shown && shown.slice(0, 300));
+  check('…page: ➕ Add a part # to this order button + the ➕ Added by hand list (✕ each); the check runs before the UPC check; 🧩 check mark',
+    /id="rvo-add-btn"[^>]*onclick="rvoAddPart\(\)"/.test(rh) && /id="rvo-add-list"/.test(rh) && /if \(typeof rvoOosAsk === 'function' && !\(await rvoOosAsk\(rows, v\)\)\) return;\n  var upcBad/.test(rh)
+      && /key: 'addbyhand'[^\n]*sel: '#rvo-add-btn, #rvo-add-list'/.test(xa), null);
+  sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
