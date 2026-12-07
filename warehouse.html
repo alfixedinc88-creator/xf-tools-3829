@@ -2866,6 +2866,13 @@ function soWhy(r) {
   var parts = [['🏬 our shelves', sum('shelfPcs')], ['🅰 at Amazon', sum('fbaPcs')], ['🚢 on the sea', sum('seaPcs')], ['🏭 still making', sum('makingPcs')]].filter(function(x) { return x[1] > 0; });
   return '<span style="color:var(--text2)">Not ordered — enough for now: has ' + n(c.famHave) + ' pcs' + (parts.length ? ' (' + parts.map(function(x) { return x[0] + ' ' + n(x[1]); }).join(' + ') + ')' : '') + ', needs ' + n(c.famTarget) + ' for ' + soEsc(c.horizon || 6) + ' months</span>';
 }
+// the pieces sold as a part # with no stock row (not in SKU Mgr / not on an order) — named under Sold, so the number can be checked
+function soOtherSold(o, inTotal) {
+  if (!o || !(o.p90 > 0 || o.p30 > 0)) return '';
+  var ps = Object.keys(o.parts || {}).filter(function(k) { return o.parts[k].p90 > 0 || o.parts[k].p30 > 0; });
+  return '<div class="so-other-sold" style="font-family:inherit;font-size:10.5px;color:#b45309;white-space:normal" title="Sold as a part # that is not in SKU Mgr or on an order — the same item, so it counts on the parent">'
+    + (inTotal ? 'incl. ' : 'parent also sold ') + ps.map(function(k) { return soEsc(k) + ' ' + soN(o.parts[k].p30) + ' / ' + soN(o.parts[k].p90); }).join(', ') + (inTotal ? '' : ' (not in SKU Mgr)') + '</div>';
+}
 function soEsc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function soN(v) { return (Math.round((+v || 0) * 100) / 100).toLocaleString(); }
 // One row → what the table shows. Out of stock = nothing in SKU Mgr; Low = what we have lasts less than N days of sales.
@@ -2898,6 +2905,10 @@ function soParents(rows) {
       r[c].titles.forEach(function(t) { p[c].titles.push({ title: t.title + ' (' + r.part + ')', units: t.units, cases: t.cases }); }); });
     p.sold90Pcs += r.sold90Pcs; p.sold30Pcs += r.sold30Pcs;
   });
+  // 📊 Owner (2026-12-07): "is the 30 / 90 sold right? 33-5-3 sold a few days ago" — pieces sold as a part # that has no stock row (e.g. Amazon's
+  // 33-5-3=10XX when SKU Mgr has 33-5-3=10) count on the parent too, so its Sold, Lasts and Out / Low are right.
+  var oth = (_SO && _SO.otherSales) || {};
+  Object.keys(by).forEach(function(k) { var o = oth[k]; if (!o) return; by[k].sold30Pcs += o.p30 || 0; by[k].sold90Pcs += o.p90 || 0; by[k].otherSold = o; });
   return Object.keys(by).map(function(k) { return by[k]; });
 }
 function soCell(c, byPart) {
@@ -3016,7 +3027,7 @@ function renderOOS() {
       + '<td style="font-size:12px;white-space:nowrap">' + stock + '</td>'
       + '<td style="font-size:12px">' + soCell(r.onWay, _soView === 'part') + '</td>'
       + '<td style="font-size:12px">' + soCell(r.owed, _soView === 'part') + '</td>'
-      + '<td style="font-family:var(--mono);font-size:12px;white-space:nowrap">' + soN(r.sold30Pcs) + ' / ' + soN(r.sold90Pcs) + '</td>'
+      + '<td style="font-family:var(--mono);font-size:12px;white-space:nowrap">' + soN(r.sold30Pcs) + ' / ' + soN(r.sold90Pcs) + soOtherSold(_soView === 'parent' ? r.otherSold : r.par && r.par.otherSold, _soView === 'parent') + '</td>'
       + '<td style="font-size:12px;white-space:nowrap">' + lasts + '</td>'
       + '<td>' + st + '</td>'
       + '<td class="so-why" style="font-size:12px;max-width:320px">' + (r.status === 'out' || r.status === 'low' ? soWhy(r) : '') + '</td>'
