@@ -6307,8 +6307,46 @@ function rvoAsinHtml(asin) {
   return '<span class="rvo-asin-cp" data-a="' + e + '" onclick="event.stopPropagation(); rvoCopyAsin(this)" title="Click = copy the ASIN" style="font-family:var(--mono);cursor:copy;color:var(--accent,#2563eb);text-decoration:underline dotted">' + e + '</span>'
     + ' <a href="https://www.amazon.com/dp/' + encodeURIComponent(a) + '" target="_blank" rel="noopener" title="Open on Amazon" style="text-decoration:none">↗</a>';
 }
+// 🔁 Owner (2026-12-08, 202-1-7=10 in the UPC pop-up: "how can I change it to a different SKU?"): a part # ➕ added by hand → order another part #
+// instead, the SAME pieces (500 pcs of =10 → 100 bags of =5XX, rounded up to a whole bag): the new one is added by hand (same vendor, kept in
+// 🕘 History), then the old one taken off — never both, never neither. This file still has the old one: Cancel → 🧾 Calculate → ⬇ download again.
+async function rvoUpcSwap(part, btn, off) {
+  var r = (RVO.rows || []).filter(function (x) { return x.sku === part; })[0]; if (!r) return;
+  // ✕ (owner 2026-12-08: "I didn't see the 'added by hand', don't know how to delete it") — take it off right here
+  var rowDone = function (txt, msg) { if (!btn) return; btn.textContent = txt; var tr = btn.closest && btn.closest('tr'), nx = tr && tr.nextElementSibling;
+    if (tr) { tr.style.opacity = '.6'; [].slice.call(tr.querySelectorAll('.rvo-upcfix-in, .rvo-upcfix-one, .rvo-upcfix-swap, .rvo-upcfix-off')).forEach(function (x) { x.disabled = true; }); }
+    if (nx && /rvo-upcfix-msg/.test(nx.className)) { nx.style.display = ''; nx.firstChild.style.color = 'var(--orange,#b45309)'; nx.firstChild.innerHTML = msg; } };
+  if (off) {
+    if (!confirm('✕ Take ' + part + ' off this order? (it was ➕ added by hand — kept in 🕘 History)')) return;
+    try { var d0 = await (await wFetch(W + '/reorder/fix/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ part: part, remove: true }) })).json();
+      if (!d0 || !d0.ok) throw new Error((d0 && d0.error) || 'not saved');
+      r.swapped = 'nothing (taken off)'; rowDone('✓ Taken off', '✕ ' + escHtml(part) + ' is off this order — no UPC needed. This file still has it: <b>Cancel</b> → 🧾 <b>Calculate</b> → ⬇ download again.');
+      showToast('✕ ' + part + ' taken off — 🧾 Calculate again');
+    } catch (e) { alert('Not taken off: ' + e.message); }
+    return;
+  }
+  var pk = function (p) { return parseFloat(String(p).split('=')[1]) || 1; }, ps = r.packSize || pk(part), units = (r.manual && r.manual.units) || rvoQty(r) || 0, pcs = units * ps, base = rvoParent(part);
+  var fam = (RVO.rows || []).filter(function (x) { return rvoParent(x.sku) === base && x.sku !== part; }).map(function (x) { return x.sku; });
+  var np = prompt('🔁 Order another part # instead of ' + part + ' (' + units + ' × =' + ps + ' = ' + pcs + ' pcs)\n\nType the part # to order' + (fam.length ? ' (this order has: ' + fam.join(', ') + ')' : '') + ':', fam[0] || base + '=');
+  if (np == null) return; np = np.trim().toUpperCase(); if (!np || np === part || np.indexOf('=') < 0) { if (np && np.indexOf('=') < 0) alert('Type the whole part # with its pack size, e.g. ' + base + '=5'); return; }
+  if (rvoParent(np) !== base && !confirm(np + ' is not the same part as ' + part + ' (' + base + ') — order it instead anyway?')) return;
+  var nps = pk(np), nu = Math.ceil(pcs / nps - 1e-9);
+  if (!confirm('🔁 ' + part + ' → ' + np + '\n\n' + units + ' × =' + ps + ' = ' + pcs + ' pcs  →  ' + nu + ' × =' + nps + ' = ' + nu * nps + ' pcs\n\nOK = order ' + np + ' instead')) return;
+  var post = function (b) { return wFetch(W + '/reorder/fix/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(function (x) { return x.json(); }); };
+  if (btn) btn.disabled = true;
+  try {
+    var a = await post({ part: np, units: nu, vendor: r.vendor || '', note: 'instead of ' + part + ' (' + pcs + ' pcs)' }); if (!a || !a.ok) throw new Error((a && a.error) || 'not saved');
+    var d = await post({ part: part, remove: true }); if (!d || !d.ok) throw new Error((d && d.error) || ('added ' + np + ', but ' + part + ' is still on — ✕ it in ➕ Added by hand'));
+    r.swapped = np;
+    rowDone('✓ ' + np + ' instead', '🔁 Saved: ' + escHtml(np) + ' × ' + nu + ' (' + (nu * nps) + ' pcs) is on the order instead of ' + escHtml(part) + ' — no UPC needed for ' + escHtml(part) + '. This file still has ' + escHtml(part) + ': <b>Cancel</b> → 🧾 <b>Calculate</b> → ⬇ download again.');
+    showToast('🔁 ' + np + ' × ' + nu + ' instead of ' + part + ' — 🧾 Calculate again');
+  } catch (e) { if (btn) btn.disabled = false; alert('Not changed: ' + e.message); }
+}
 function rvoUpcSrcHtml(r) {
   var x = r.src || (r.fbaSku ? { kind: 'fba' } : null), e = function (v) { return escHtml(String(v == null ? '' : v)); };
+  if (!x && r.manual) return '<span style="font-weight:700;color:#047857">➕ Added by hand</span>' + (r.manual.by ? ' <span style="color:var(--text3)">(' + e(r.manual.by) + ')</span>' : '')
+    + '<br><button type="button" class="rvo-upcfix-swap btn btn-secondary" style="font-size:11px;padding:2px 7px;margin-top:3px" data-p="' + e(r.sku).replace(/"/g, '') + '" onclick="rvoUpcSwap(this.dataset.p, this)">🔁 Order another part # instead</button>'
+    + ' <button type="button" class="rvo-upcfix-off btn btn-secondary" style="font-size:11px;padding:2px 7px;margin-top:3px;color:var(--red,#c52a1a)" data-p="' + e(r.sku).replace(/"/g, '') + '" onclick="rvoUpcSwap(this.dataset.p, this, true)">✕ Take it off this order</button>';
   if (!x) return '<span style="color:var(--text3)">—</span>';
   if (x.kind === 'fba') return '<span style="color:#b45309;font-weight:700">🅰 FBA listing</span> ' + e(r.sku) + (x.name ? '<div style="color:var(--text2)">' + e(String(x.name).slice(0, 60)) + '</div>' : '')
     + (x.asin ? '<div><span class="rvo-asin-cp" data-a="' + e(x.asin).replace(/"/g, '') + '" onclick="rvoCopyAsin(this)" title="Click = copy the ASIN" style="font-family:var(--mono);cursor:copy;color:var(--accent,#2563eb);text-decoration:underline dotted">' + e(x.asin) + '</span>'
@@ -6396,7 +6434,7 @@ function rvoUpcFixAsk(list) {
       var isA = function (v) { return /^B0[A-Z0-9]{8}$/.test(v); }, isF = function (v) { return /^X0[A-Z0-9]{8}$/.test(v); };
       list.forEach(function (r, i) {
         if (only != null && i !== only) return;
-        if (r.amzDone || r.discontinued || r.caseOf) return;
+        if (r.amzDone || r.discontinued || r.caseOf || r.swapped) return;
         var ro = R(i, 'out'), rn = R(i, 'inn');
         if (isA(ro) || isF(ro) || isA(rn) || isF(rn)) { amz.push({ i: i, r: r, asin: isA(ro) ? ro : isA(rn) ? rn : '', fnsku: isF(rn) ? rn : isF(ro) ? ro : '' }); return; }
         var o = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="out"]') || {}).value), n = D((ov.querySelector('.rvo-upcfix-in[data-i="' + i + '"][data-k="inn"]') || {}).value);
@@ -6441,9 +6479,9 @@ function rvoUpcFixAsk(list) {
     // needs a new 🧾 Calculate (its sales move to the other part #), so 💾 Save all saves what was typed and says to Calculate again — no download
     // of a file that still orders it on its own.
     document.getElementById('rvo-upcfix-save').onclick = async function () {
-      var cs = list.filter(function (r) { return r.caseOf; }), st = document.getElementById('rvo-upcfix-st');
+      var cs = list.filter(function (r) { return r.caseOf || r.swapped; }), st = document.getElementById('rvo-upcfix-st');
       var ok = await saveRows(this);
-      if (cs.length) { if (ok || /Nothing typed/.test(st.textContent)) st.innerHTML = '<span style="color:var(--orange,#b45309)">📦 ' + cs.map(function (r) { return escHtml(r.sku) + ' → ' + escHtml(r.caseOf); }).join(', ')
+      if (cs.length) { if (ok || /Nothing typed/.test(st.textContent)) st.innerHTML = '<span style="color:var(--orange,#b45309)">📦 ' + cs.map(function (r) { return escHtml(r.sku) + ' → ' + escHtml(r.caseOf || r.swapped); }).join(', ')
         + ' saved — this file still orders ' + (cs.length === 1 ? 'it' : 'them') + ' on ' + (cs.length === 1 ? 'its' : 'their') + ' own: <b>Cancel</b> → 🧾 <b>Calculate</b> → ⬇ download again.</span>'; return; }
       if (ok) end(true); };
     // 📦 Whole case of… (owner 2026-12-07, 26-2-3=50 → 26-2-3=10): the same /reorder/fix/case-of as 📦 on a planner row; ↩ undoes it.
