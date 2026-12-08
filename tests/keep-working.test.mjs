@@ -17595,6 +17595,25 @@ console.log('\n📦 Vendor download UPC pop-up: 📦 Whole case of… on each ro
     /class="btn btn-secondary rvo-upcfix-case" data-i="' \+ i \+ '"[^\n]*>📦 Whole case of…<\/button><\/td><\/tr>'/.test(rh), null);
 }
 
+// Owner (2026-12-08, 202-6-5=1 set to 📦 Order as 202-6-5=2X in the UPC pop-up, then 💾 Save → "✗ part # 202-6-5=1 is not in SKU Mgr…"): "why? how to fix it?"
+console.log('\n📦 UPC pop-up: a row set to 📦 Order as… another pack needs no UPC — its boxes go off, 💾 Save all skips it, says Calculate again');
+{
+  const { readFileSync: rfOA } = await import('node:fs');
+  const rh = rfOA(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoOrderPack(part, cur, btn) {'), rh.indexOf('async function rvoDiscPart(part, on) {'));
+  const row = { sku: '202-6-5=1', src: { kind: 'nofba' } }, RVO = { rows: [row], loaded: false }, ins = [{ disabled: false }, { disabled: false }, { disabled: false }];
+  const td = { style: {}, innerHTML: '' }, tr = { style: {}, querySelectorAll: () => ins, nextElementSibling: { className: 'rvo-upcfix-msg', style: {}, firstChild: td } }, btn = { textContent: '', closest: () => tr };
+  const go = (as) => new Function('RVO', 'wFetch', 'W', 'prompt', 'showToast', 'escHtml', 'alert', 'rvoPartFind', 'rvoLoad', src + '; return rvoOrderPack;')(RVO,
+    () => Promise.resolve({ json: () => ({ ok: true, base: '202-6-5', as }) }), 'https://w', () => as, () => {}, v => String(v), () => {}, () => {}, () => {});
+  await go('202-6-5=2X')('202-6-5=1', '', btn);
+  const on = { as: row.orderAsNow, dis: ins.map(x => x.disabled).join(), msg: td.innerHTML };
+  await go('')('202-6-5=1', '202-6-5=2X', btn);
+  check('📦 Order as 202-6-5=2X on the 202-6-5=1 row → its UPC boxes + 💾 Save go off (no UPC needed for =1), the row says Cancel → Calculate → download again; ↩ back → on again',
+    on.as === '202-6-5=2X' && on.dis === 'true,true,true' && /No UPC needed for 202-6-5=1/.test(on.msg) && row.orderAsNow === '' && ins.every(x => !x.disabled), on);
+  check('…💾 Save all skips that row (never "not in SKU Mgr") and says to Calculate again',
+    /if \(r\.amzDone \|\| r\.discontinued \|\| r\.caseOf \|\| r\.swapped \|\| r\.orderAsNow\) return;/.test(rh) && /return r\.caseOf \|\| r\.swapped \|\| r\.orderAsNow; \}\)/.test(rh), null);
+}
+
 // Owner (2026-12-08, 202-1-7=10 ➕ added by hand, in the UPC pop-up): "how can I change the 202-1-7=10 to a different SKU?"
 {
   const { readFileSync: rfSW } = await import('node:fs');
@@ -17622,7 +17641,7 @@ console.log('\n📦 Vendor download UPC pop-up: 📦 Whole case of… on each ro
     /class="rvo-upcfix-off[^"]*"[^>]*onclick="rvoUpcSwap\(this\.dataset\.p, this, true\)">✕ Take it off this order/.test(cell)
       && JSON.stringify(posts) === JSON.stringify([{ part: '202-1-8=10', remove: true }]) && b2.textContent === '✓ Taken off' && row2.swapped && /Cancel<\/b> → 🧾 <b>Calculate/.test(td2.innerHTML), { posts, t: b2.textContent });
   check('…💾 Save all skips the changed row and says to Calculate again (like 📦 Whole case of…)',
-    /if \(r\.amzDone \|\| r\.discontinued \|\| r\.caseOf \|\| r\.swapped\) return;/.test(rh) && /var cs = list\.filter\(function \(r\) \{ return r\.caseOf \|\| r\.swapped; \}\)/.test(rh), null);
+    /if \(r\.amzDone \|\| r\.discontinued \|\| r\.caseOf \|\| r\.swapped( \|\| r\.orderAsNow)?\) return;/.test(rh) && /var cs = list\.filter\(function \(r\) \{ return r\.caseOf \|\| r\.swapped( \|\| r\.orderAsNow)?; \}\)/.test(rh), null);
 }
 
 // Owner (2026-12-07, Reorder Planner): "after we click on the Calculate, how do we know it is done or not?"
