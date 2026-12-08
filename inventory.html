@@ -2667,6 +2667,10 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
   }
   function invPkLabel(m, ss) {
     var S = PK[m], C = PKC[m];
+    if (m === 'whole' && S.ready.length && S.ready[0].sscc !== ss) { var w0 = S.ready[0]; if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+      invPkShow(m, invPkHead(w0.L) + invPkBig('#B45309', '🟫 Box ' + ckE(w0.seq) + ' is waiting for its PALLET<div style="font-size:14px;font-weight:700">Scan the PALLET label it is on first — then the next Amazon label</div>')
+        + '<button type="button" class="inv-pk-unready" onclick="invPkUnready(\'' + m + '\')" style="margin-top:8px;width:100%;padding:11px;border-radius:9px;border:2px solid #6b7280;background:var(--bg);color:#6b7280;font-weight:800;cursor:pointer">✕ Not putting Box ' + ckE(w0.seq) + ' on a pallet now</button>');
+      return Promise.resolve(); }
     if (S.cur && S.cur.step === 'box' && m === 'whole' && S.cur.phase === 'pallet' && S.cur.sscc !== ss) invFlash('Box ' + S.cur.seq + ' was not matched to a box — scan it again when you have its box', 'warn');
     invPkShow(m, '<div style="color:var(--text3)">⏳ reading the Amazon label…</div>');
     return wFetch(W + '/awd/box-pallet?open=' + encodeURIComponent(ss)).then(function(r) { return r.json(); }).then(function(d) {
@@ -2718,7 +2722,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       invPkShow(m, invPkBig(e && e.done ? '#6b7280' : 'var(--red)', ckE((e && e.msg) || 'Could not read the label — WiFi? Try again'))
         + (e && e.off ? '<div class="inv-pk-why" style="margin-top:6px;padding:8px;border-radius:9px;background:var(--bg3);font-size:13px">🔎 How it got there: <b>' + ckE(e.why || 'no note kept') + '</b>'
           + '<div style="font-size:12px;color:var(--text2)">' + (/WHOLE BOX/.test(e.why || '') ? 'put on the pallet from 📦 Scan for Whole Box (label → that box code → PALLET)' : /RECOUNT/.test(e.why || '') ? 'from 🔢 Scan for Recount' : 'from 🔍 Box check → PALLET') + ' · every step is in 🕘 History below</div>'
-          + '<button type="button" class="inv-pk-off" onclick="invPkOff(\'' + m + '\',' + JSON.stringify(e.off).replace(/"/g, '&quot;') + ')" style="margin-top:6px;width:100%;padding:11px;border-radius:9px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:900;cursor:pointer">📤 Not right — take it OFF PALLET ' + ckE(e.off.pallet) + ' (then do it again)</button></div>' : '')
+          + '<button type="button" class="inv-pk-off" onclick="invPkOff(\'' + m + '\',' + JSON.stringify(e.off).replace(/"/g, '&quot;') + ')" style="margin-top:6px;width:100%;padding:11px;border-radius:9px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:900;cursor:pointer">📤 Not right / moving it to another pallet — take it OFF PALLET ' + ckE(e.off.pallet) + ' (then its box → the new PALLET)</button></div>' : '')
         + (e && e.tab ? '<button type="button" class="inv-pk-go" onclick="invBcoSub(\'' + e.tab + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font-weight:900;cursor:pointer">→ ' + PK_TABN[e.tab] + '</button>' : ''));
     }).then(function() { invPkRender(m); });
   }
@@ -2743,10 +2747,12 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       if (X.phase === 'pallet') { // 📦 at the pallet: the box this label goes on = the part # grabbed for it
         var ok = P && X.items.some(function(o) { return invPkU(o.x.partNum) === P; });
         if (!ok) { invPkWrong(m, L, v, P, 'not the box grabbed for it'); invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '❌ WRONG BOX' + (P ? ' — this is ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">Box ' + ckE(L.seq) + ' goes on ' + X.items.map(function(o) { return ckE(o.x.partNum); }).filter(function(v, i, a) { return a.indexOf(v) === i; }).join(' / ') + '</div>')); return; }
-        if (!S.ready.some(function(r) { return r.sscc === L.sscc; })) S.ready.push({ sscc: L.sscc, seq: L.seq, L: L, code: v, boxPart: P });
+        // 🟫 Owner (2026-12-08: "we scan one box and then one pallet, and ALL the boxes go to that pallet — 7 boxes can't fit, they must go on another
+        // pallet and it won't let us"): one box at a time — label → its box → the PALLET it goes on, for EVERY box (never a pile of boxes at once).
+        S.ready = [{ sscc: L.sscc, seq: L.seq, L: L, code: v, boxPart: P }];
         invPkLog(m, 'box at pallet', L, { code: v, boxPart: P });
-        S.cur = null; invPkStep(m, '3️⃣ Next Amazon label + its box — or scan the PALLET (' + S.ready.length + ' ready)');
-        invPkShow(m, invPkHead(L) + invPkBig('var(--green)', '✅ RIGHT BOX — Box ' + ckE(L.seq) + '<div style="font-size:13px;font-weight:600">' + S.ready.length + ' box(es) ready — next label, or the PALLET</div>'));
+        S.cur = null; invPkStep(m, '3️⃣ Now scan the PALLET Box ' + L.seq + ' goes on');
+        invPkShow(m, invPkHead(L) + invPkBig('var(--green)', '✅ RIGHT BOX — Box ' + ckE(L.seq) + '<div style="font-size:15px;font-weight:800">Put it on the pallet → scan that PALLET label</div>'));
         return; }
       var hit = P ? X.items.filter(function(o) { return invPkU(o.x.partNum) === P && !o.x.submitted; })[0] : null;
       if (!hit) { invPkWrong(m, L, v, P, 'not the box on the list');
@@ -2794,6 +2800,8 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         invPkRender(m);
       });
   }
+  window.invPkUnready = function(m) { var S = PK[m]; if (!S || !S.ready.length) return; var w0 = S.ready[0]; S.ready = []; invPkLog(m, 'not on a pallet now', w0.L, { detail: 'Box ' + w0.seq + ' matched, not put on a pallet' });
+    invPkStep(m, '1️⃣ Scan the NEXT AMAZON BOX LABEL'); invPkShow(m, invPkBig('#6b7280', 'Box ' + ckE(w0.seq) + ' is not on a pallet — scan its label again when you put it on one')); invPkRender(m); };
   // 📤 a box on a pallet that should not be (owner 2026-12-05): off the pallet (the same 📤 as 🔍 Box check — why kept, Admin sees it in History),
   // then the same label again starts it fresh
   window.invPkOff = function(m, o) {

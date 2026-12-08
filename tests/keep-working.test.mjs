@@ -17215,13 +17215,16 @@ console.log('\n📦 Scan for Whole Box / 🏷 Pick for Relabeling / ♻ Pack for
   check('…the wrong box (31-1-1=5X) → ❌ WRONG BOX, nothing taken off; the right box → ✅ that spot\'s Stock Out sent (both cases, the same as ✓ on the Pull List: "[WHOLE BOX: box … Amazon Box 3-1, 3-2]") → "bring them to the pallet"',
     /WRONG BOX — this is 31-1-1=5X/.test(s2.res) && sub2 === 0 && submitted.join() === '0' && pull[0].scanVerified && /\[WHOLE BOX: box 861555000010 = 61-5-5=10, Amazon Box 3-1, 3-2\]/.test(pull[0].scanNote)
       && /RIGHT BOX — grab the 2 cases/.test(s3.res) && /3️⃣ At the pallet/.test(s3.step), { s2: s2.res.slice(0, 300), s3 });
-  const p1 = await S('whole', W1), p2 = await S('whole', '899'), p3 = await S('whole', '861555000010'), p4 = await S('whole', W2), p5 = await S('whole', '861555000010');
-  const p6 = await S('whole', 'PALLET 5'), again = await S('whole', W1);
+  // Owner (2026-12-08): "we scan one box and then one pallet and ALL the boxes go to that pallet — 7 boxes can't fit, they must go on another pallet and
+  // it won't let us" → one box at a time: label → its box → the PALLET, for every box (was: every matched box waited, the next pallet scan took them all).
+  const p1 = await S('whole', W1), p2 = await S('whole', '899'), p3 = await S('whole', '861555000010'), p4 = await S('whole', W2);
+  const p5 = await S('whole', 'PALLET 5'), p6a = await S('whole', W2), p6b = await S('whole', '861555000010'), p6 = await S('whole', 'PALLET 6'), again = await S('whole', W1);
   const onP = sq.prepare("SELECT sscc, kind, pallet, note, by_user FROM awd_box_scan WHERE sscc IN (?,?) ORDER BY id").all(W1, W2);
-  check('…at the pallet: label 3-1 → "scan the BOX this label goes on"; a wrong box → ❌; its box → ✅ ready; 3-2 + its box → 2 ready → PALLET 5 → both kept on PALLET 5 (🔍 Box check → PALLET, "📦 WHOLE BOX ✓"); label 3-1 again → ⛔ already on PALLET 5 — nobody can do it again',
-    /At the pallet — scan the BOX/.test(p1.res) && /WRONG BOX/.test(p2.res) && /RIGHT BOX — Box 3-1/.test(p3.res) && /2 box\(es\) ready/.test(p5.res) && /✅ 2 boxes on PALLET 5: Box 3-1, Box 3-2/.test(p6.res)
-      && onP.length === 2 && onP.every(r => r.kind === 'pallet' && r.pallet === 5 && /📦 WHOLE BOX ✓ box 861555000010/.test(r.note) && r.by_user === 'TS') && /already on PALLET 5/.test(again.res) && submitted.length === 1,
-    { p1: p1.res.slice(0, 200), p6: p6.res.slice(0, 300), again: again.res.slice(0, 300), onP });
+  check('…at the pallet ONE BOX AT A TIME: label 3-1 → "scan the BOX this label goes on"; a wrong box → ❌; its box → ✅ "scan that PALLET"; label 3-2 before the pallet → "Box 3-1 is waiting for its PALLET" (nothing taken); PALLET 5 → only Box 3-1; then 3-2 → its box → PALLET 6 → Box 3-2 on pallet 6 (another pallet is fine); label 3-1 again → ⛔ already on PALLET 5',
+    /At the pallet — scan the BOX/.test(p1.res) && /WRONG BOX/.test(p2.res) && /RIGHT BOX — Box 3-1/.test(p3.res) && /scan that PALLET label/.test(p3.res) && /Box 3-1 is waiting for its PALLET/.test(p4.res)
+      && /✅ 1 box on PALLET 5: Box 3-1</.test(p5.res) && /At the pallet — scan the BOX/.test(p6a.res) && /RIGHT BOX — Box 3-2/.test(p6b.res) && /✅ 1 box on PALLET 6: Box 3-2</.test(p6.res)
+      && onP.length === 2 && onP[0].sscc === W1 && onP[0].pallet === 5 && onP[1].sscc === W2 && onP[1].pallet === 6 && onP.every(r => r.kind === 'pallet' && /📦 WHOLE BOX ✓ box 861555000010/.test(r.note) && r.by_user === 'TS') && /already on PALLET 5/.test(again.res) && submitted.length === 1,
+    { p4: p4.res.slice(0, 300), p5: p5.res.slice(0, 300), p6: p6.res.slice(0, 300), again: again.res.slice(0, 300), onP });
   const r1 = await S('whole', R1), x1 = await S('whole', X1), w3 = await S('whole', W3);
   check('…a 🏷 NEED LABELING label here → "use 🏷 Pick for Relabeling" (→ button); a ✂ RECOUNT one → "use 🔢 Scan for Recount"; Box 3-3 (spot C2=1-1-1) → grab 1 case at C2=1-1-1 for its 1 label',
     /use 🏷 Pick for Relabeling/.test(r1.res) && /invBcoSub\('pickrl'\)/.test(r1.res) && /use 🔢 Scan for Recount/.test(x1.res) && /📍 C2=1-1-1<div style="font-size:24px">grab 1 case of 61-5-5=10/.test(w3.res) && /for 1 Amazon label of this spot: Box 3-3</.test(w3.res),
