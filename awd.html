@@ -2972,7 +2972,10 @@ const AWD_KINDS = { full: { rank: 1, icon: '✅', title: '1️⃣ ✅ FULL CASE 
   recount: { rank: 3, icon: '✂', title: '3️⃣ ✂ RECOUNT the quantities — the right part #, not one whole case', color: '#CA8A04' },
   none: { rank: 9, icon: '⚠', title: '⚠ Not on our shelves', color: '#DC2626' } };
 // the group's line printed on each label (owner 2026-12-04)
-const AWD_KIND_LINE = { full: '✅ FULL CASE', label: '🏷 NEED LABELING', recount: '✂ RECOUNT', none: '⚠ NOT ON OUR SHELVES' };
+// 🏷 Owner (2026-12-08, label photo "Box 2-1 · C1=1-1-26 · 1/1 need label" on a whole case): "if that label is for a whole case, write only WHOLE
+// CASE; if relabeling, write RELABELING — so the picker knows which one is which, and a label found lying around is easy to place". The word
+// comes FIRST on the box line; the builder's "N/M need label" (a count for the whole SKU, not this box) is not printed any more.
+const AWD_KIND_LINE = { full: '✅ WHOLE CASE', label: '🏷 RELABELING', recount: '✂ RECOUNT', none: '⚠ NOT ON OUR SHELVES' };
 function awdKindArea(m) { if (/not on our shelves/i.test(m.loc || '')) return '⚠ not on our shelves';
   const K = AWD_KINDS[m.kind]; return (K ? K.icon + ' ' : '') + (String(m.loc || '?').split('=')[0] || '?'); }
 function awdKindOfArea(a) { a = String(a || ''); if (a === 'PREVIOUS PACKED') return 'prev'; return Object.keys(AWD_KINDS).find(k => a.indexOf(AWD_KINDS[k].icon + ' ') === 0) || ''; }
@@ -3353,14 +3356,15 @@ async function awdLabelsDo(file) {
     const metaAt = (p, i) => metas.find(m => m.p === p && m.i === i);
     const extra = !ge('awd-lbl-bc') || ge('awd-lbl-bc').checked; // ☑ Add the scan barcode + photo
     // The lines of a label: where (or PREVIOUS PACKED) · the label line (name) · bags × pcs = pieces · the grab plan on the SKU's 1st label.
-    const info = m => { const tpl = awdTplInfo(m.sku), pi = awdPrevInfo(m.sku, m.units, amz), need = (S.tplPrefix || {})[m.sku.toUpperCase()] || '';
-      const head = m.prevKey ? '✅ PREVIOUS PACKED · Box ' + m.seq + ' (on the pallet)' : 'Box ' + m.seq + ' · ' + (m.loc || '') + (need ? ' · ' + need : '');
+    const info = m => { const tpl = awdTplInfo(m.sku), pi = awdPrevInfo(m.sku, m.units, amz);
       // 🏷 the outside box UPC, written (not one more barcode — scanning the box's own barcode in 🔍 Box check matches too)
       const ou = boxUpc[partOf(m.sku)], outUpc = 'Outside box UPC: ' + (ou || '— not on file');
       // 🗂 Owner (2026-12-04, photo of the printed labels on the table): "put Full Case / Need Labeling / Recount / not on our shelves in the label,
       // so when they come over they know which one is which and where to grab" — the label's group, at the end of the Box line.
       const grpL = m.prevKey || typeof AWD_KIND_LINE === 'undefined' ? '' : (AWD_KIND_LINE[/not on our shelves/i.test(m.loc || '') ? 'none' : m.kind] || '');
-      return { tpl, outUpc, lines: [head + (grpL && !/not on our shelves/i.test(head) ? ' · ' + grpL : ''), m.amzLbl && !m.prevKey ? '🅰 AMAZON BARCODE (FNSKU) ON EVERY BAG — not a full case' : '', tpl.label || pi.name || m.sku, pi.qty].concat(m.plan ? awdPlanLines(m.plan) : []).filter(Boolean) }; };
+      const head = m.prevKey ? '✅ PREVIOUS PACKED · Box ' + m.seq + ' (on the pallet)'
+        : (grpL && !/not on our shelves/i.test(m.loc || '') ? grpL + ' · ' : '') + 'Box ' + m.seq + ' · ' + (m.loc || '');
+      return { tpl, outUpc, lines: [head, m.amzLbl && !m.prevKey ? '🅰 AMAZON BARCODE (FNSKU) ON EVERY BAG — not a full case' : '', tpl.label || pi.name || m.sku, pi.qty].concat(m.plan ? awdPlanLines(m.plan) : []).filter(Boolean) }; };
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p), vp1 = page.getViewport({ scale: 1 }), scale = 2.5, vp = page.getViewport({ scale });
       const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
