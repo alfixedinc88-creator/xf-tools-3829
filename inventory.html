@@ -2693,7 +2693,21 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       L.group = grp.map(function(b) { return { sscc: b.sscc, seq: b.seq }; });
       return invPkAuto(m, L).then(function(items) {
         if (!items.length) { var who = invPkWhoHas(L);
-          throw { msg: '❌ No spot to grab for Box ' + L.seq + ' (' + L.part + ')' + (who.length ? ' — it is on ' + who.join(', ') + '\'s phone: they grab it' : ' — already grabbed, or not in 📦 AWD shipments ready now (↻ Refresh there)'), L: L }; }
+          // 📦 Owner (2026-12-08, photo: "❌ No spot to grab for Box 1-1 (23-4-2=25) — already grabbed, or not in AWD shipments ready now — why?"):
+          // its cases were grabbed already (the Stock Out is done — e.g. on the Pull List or another phone), so there is no spot left to grab — but the
+          // box still has to go on a pallet. Every case of this part # for this shipment grabbed → straight to "scan its BOX → the PALLET".
+          var A0 = window.AWDS || {}, tg = invPkTag(L.shipment), rp = null;
+          Object.keys(A0.parts || {}).forEach(function(P) { if (invPkU(P) === invPkU(L.part)) rp = A0.parts[P]; });
+          var nd = 0, gb = 0; if (rp) Object.keys(rp.need || {}).forEach(function(n) { if (invPkTag(n) === tg) { nd += rp.need[n] || 0; gb += (rp.grabbed || {})[n] || 0; } });
+          if (m === 'whole' && !who.length && nd > 0 && gb >= nd - 0.001) {
+            S.cur = { sscc: ss, seq: L.seq, L: L, items: [{ x: { partNum: L.part }, i: -1 }], step: 'box', phase: 'pallet' };
+            invPkLog(m, 'label at pallet', L, { detail: 'grabbed already (' + gb + ' of ' + nd + ' cases for ' + L.shipment + ')' });
+            invPkStep(m, '2️⃣ Scan the BOX this label goes on (' + L.part + ')');
+            invPkShow(m, invPkHead(L) + invPkBig('#1D4ED8', '✅ Grabbed already (Stock Out done) — scan its BOX, then the PALLET<div style="font-size:13px;font-weight:600">' + gb + ' of ' + nd + ' case(s) of ' + ckE(L.part) + ' for this shipment were grabbed before</div>')); return; }
+          // its spot is on another tab's list (🏷 / 🔢), not ✅ FULL CASE → say where
+          var oth = (A0.takes || []).filter(function(t) { return invPkU(t.target) === invPkU(L.part) && (t.ships || []).indexOf(tg) >= 0 && invAwdKind(t) !== C.kind; })[0], otab = oth ? PK_TAB[invAwdKind(oth)] : '';
+          if (otab && otab !== m) throw { msg: '❌ No ✅ FULL CASE spot for Box ' + L.seq + ' (' + L.part + ') — the system grabs it at ' + ((oth.loc || {}).location || '?') + ' as ' + PK_TABN[otab] + ': use that tab', L: L, tab: otab };
+          throw { msg: '❌ No spot to grab for Box ' + L.seq + ' (' + L.part + ')' + (who.length ? ' — it is on ' + who.join(', ') + '\'s phone: they grab it' : nd > 0 ? ' — ' + gb + ' of ' + nd + ' case(s) grabbed for this shipment and no spot with more on our shelves (↻ Refresh 📦 AWD shipments ready; still none → tell the office)' : ' — already grabbed, or not in 📦 AWD shipments ready now (↻ Refresh there)'), L: L }; }
         var open = items.filter(function(o) { return !o.x.submitted; }), atHere = open.filter(function(o) { return invPkAt(o, L); });
         var here = items.filter(function(o) { return invPkAt(o, L); }), doneHere = here.length ? !atHere.length : !open.length; // the label's own spot grabbed already (another spot of the same part # does not count)
         if (doneHere && m === 'whole') { // grabbed already → this label is at the pallet: its box next
