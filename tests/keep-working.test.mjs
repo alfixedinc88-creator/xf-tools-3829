@@ -17225,6 +17225,16 @@ console.log('\n📦 Scan for Whole Box / 🏷 Pick for Relabeling / ♻ Pack for
       && /✅ 1 box on PALLET 5: Box 3-1</.test(p5.res) && /At the pallet — scan the BOX/.test(p6a.res) && /RIGHT BOX — Box 3-2/.test(p6b.res) && /✅ 1 box on PALLET 6: Box 3-2</.test(p6.res)
       && onP.length === 2 && onP[0].sscc === W1 && onP[0].pallet === 5 && onP[1].sscc === W2 && onP[1].pallet === 6 && onP.every(r => r.kind === 'pallet' && /📦 WHOLE BOX ✓ box 861555000010/.test(r.note) && r.by_user === 'TS') && /already on PALLET 5/.test(again.res) && submitted.length === 1,
     { p4: p4.res.slice(0, 300), p5: p5.res.slice(0, 300), p6: p6.res.slice(0, 300), again: again.res.slice(0, 300), onP });
+  // Owner (2026-12-08, photo: "❌ No spot to grab for Box 1-1 (23-4-2=25) — already grabbed …" — why?): every case of that part # for this shipment was
+  // grabbed before (Pull List / another phone) → no spot left, but the box still goes on a pallet → straight to "scan its BOX → the PALLET"
+  const G1 = '301952611628589006'; ins.run(G1, 'STAR-WB', '64-5-5=10-', '64-5-5=10', '1-1', 10, 'C4=1-1-1', 0, '', '2026-12-05T10:00:00Z', 'TS', 'full');
+  codes['864555000010'] = { part: '64-5-5=10' }; W.AWDS = { parts: { '64-5-5=10': { need: { 'STAR-WB': 1 }, grabbed: { 'STAR-WB': 1 } } }, takes: [] };
+  const g1 = await S('whole', G1), g2 = await S('whole', '861555000010'), g1b = await S('whole', G1), g3 = await S('whole', '864555000010'), g4 = await S('whole', 'PALLET 7');
+  const gP = sq.prepare("SELECT kind, pallet FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1").get(G1); delete W.AWDS;
+  await tick(); const gLog = sq.prepare("SELECT step FROM awd_pick_log WHERE sscc = ? ORDER BY id").all(G1).map(r => r.step).join(); sq.prepare("DELETE FROM awd_pick_log WHERE sscc = ?").run(G1); // its own steps (checked here) — not counted in the step-log check below
+  check('…a ✅ FULL CASE label whose cases were ALL grabbed before (1 of 1 for STAR-WB) → "✅ Grabbed already (Stock Out done) — scan its BOX, then the PALLET" (not "No spot to grab"); a wrong box → ❌; its box (64-5-5=10) → PALLET 7; nothing taken off again',
+    /Grabbed already \(Stock Out done\) — scan its BOX, then the PALLET/.test(g1.res) && /1 of 1 case\(s\) of 64-5-5=10/.test(g1.res) && /WRONG BOX — this is 61-5-5=10/.test(g2.res)
+      && /RIGHT BOX — Box 1-1/.test(g3.res) && /✅ 1 box on PALLET 7: Box 1-1</.test(g4.res) && gP && gP.kind === 'pallet' && gP.pallet === 7 && submitted.length === 1 && /label at pallet[^]*box at pallet[^]*pallet/.test(gLog), { gLog, g1: g1.res.slice(0, 400), g3: g3.res.slice(0, 200), g4: g4.res.slice(0, 200), gP });
   const r1 = await S('whole', R1), x1 = await S('whole', X1), w3 = await S('whole', W3);
   check('…a 🏷 NEED LABELING label here → "use 🏷 Pick for Relabeling" (→ button); a ✂ RECOUNT one → "use 🔢 Scan for Recount"; Box 3-3 (spot C2=1-1-1) → grab 1 case at C2=1-1-1 for its 1 label',
     /use 🏷 Pick for Relabeling/.test(r1.res) && /invBcoSub\('pickrl'\)/.test(r1.res) && /use 🔢 Scan for Recount/.test(x1.res) && /📍 C2=1-1-1<div style="font-size:24px">grab 1 case of 61-5-5=10/.test(w3.res) && /for 1 Amazon label of this spot: Box 3-3</.test(w3.res),
