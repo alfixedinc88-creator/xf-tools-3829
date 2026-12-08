@@ -7979,6 +7979,11 @@ async function inventoryStockOverview(env, url) {
   // and from then on it only shows under JQ") — wins over whatever SKU Mgr / Reorder rows say, now and later.
   const vOver = await stockVendorOverrides(env);
   Object.values(rows).forEach(o => { if (vOver[o.parent]) { o.vendor = vOver[o.parent]; o.vendorSet = true; } });
+  // ✏️ Owner (2026-12-08: "most of it I changed to YAO — why, when I do the JQ vendor, is it still there?"): a vendor saved in Reorder (✏️ Set vendor /
+  // the 🏷 part # card / the NO-vendor window) is the ONLY vendor Reorder orders that part # from — Stock Levels (and the "sold out, NOT in this
+  // file" list on the vendor download) now use it too: the part # first, else its whole part (no pack size). A vendor picked on Stock Levels still wins.
+  const fixV = {}; (await all("SELECT part, vendor FROM reorder_fix WHERE TRIM(COALESCE(vendor,'')) != ''")).forEach(r => { const v = reorderVendorName(String(r.vendor).trim()); if (v) fixV[U(r.part)] = v; });
+  Object.values(rows).forEach(o => { if (o.vendorSet) return; const v = fixV[U(o.part)] || fixV[U(o.parent)]; if (v) { o.vendor = v; o.vendorPicked = true; } });
   // 🙈 Owner (2026-12-07): "want also to delete some SKU not used no more" — a part # deleted on Stock Levels stays hidden here while it has no stock and
   // nothing coming (it can still be in Products / the sales reports); once it has cases or is on an order again it shows again by itself.
   const hiddenRows = await all('SELECT part, by_user, at FROM stock_levels_hidden'), hid = new Set(hiddenRows.map(h => U(h.part)));
