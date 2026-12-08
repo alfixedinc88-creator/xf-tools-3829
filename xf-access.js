@@ -1178,6 +1178,28 @@ document.addEventListener('input', function (e) {
       sT = setTimeout(function () { var c = sBuf; sBuf = ''; if (c.length >= 6) deliver(c); }, 300); // a scanner that sends no Enter
     }
   });
+  // ⏎ A scanner that sends NO Enter (or CR+LF, which Chrome doesn't count as Enter) INTO a scan box that has the cursor: the number stayed in
+  // the box and nothing happened (owner 2026-12-08: "one scanner, Picking by scan, it will not pick up"; the same as Container here before).
+  // A scanner types a burst (each key < 80 ms apart, 6+ characters); when it stops for 400 ms with no Enter, press Enter for it. Only real
+  // keys (never our on-screen keyboard), only a scan box (placeholder says scan / 📷), not a box that has its own "scan when typing stops"
+  // (oninput), and only if the number is still in the box (the page didn't take it already). A person typing slowly is never a burst.
+  var fN = 0, fAt = 0, fEl = null, fT = null;
+  window.addEventListener('keydown', function (e) {
+    if (!e.isTrusted) return;
+    var a = document.activeElement;
+    if (!(a && a.tagName === 'INPUT' && scanOk(a) && /📷|scan/i.test(a.placeholder || '') && !a.hasAttribute('oninput'))) { fN = 0; clearTimeout(fT); return; }
+    if (e.key === 'Enter' || e.keyCode === 13) { fN = 0; clearTimeout(fT); return; } // the scanner sent its Enter — nothing to do
+    if (!(e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey)) return;
+    var now = Date.now();
+    if (a !== fEl || now - fAt > 80) fN = 0; // a new burst
+    fEl = a; fN++; fAt = now; clearTimeout(fT);
+    fT = setTimeout(function () {
+      var el = fEl, n = fN; fN = 0;
+      if (n < 6 || document.activeElement !== el || String(el.value || '').trim().length < 6) return;
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+    }, 400);
+  }, true);
   // 🔍 Scanner test: shows exactly what a scanner sends (keys, Enter, text) —
   // a photo of it tells us which setting a new scanner needs.
   function scanTest() {
