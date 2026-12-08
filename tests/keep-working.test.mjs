@@ -18062,5 +18062,23 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
+// Owner (2026-12-08, photo: one scanner on 🧭 Picking by scan only ever gets "1️⃣ Scan the SHIPPING LABEL first"): any scanner code-ID tag in front
+// is ignored, and the message shows exactly what the scanner read (so a wrong setting / wrong barcode is seen at once).
+console.log('\n📟 Picking by scan: a label with a scanner code-ID tag in front still reads; "Scan the SHIPPING LABEL first" shows what was read');
+{
+  const { readFileSync: rfPS } = await import('node:fs');
+  const ph = rfPS(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  const nsrc = ph.slice(ph.indexOf('function _psUspsRouting(t) {'), ph.indexOf('window.psDetectCarrier = function(t) {'));
+  const win = {}; new Function('window', nsrc)(win);
+  const N = win.psNormalizeTracking, usps = '9400150105796014566733';
+  const ok = N(']C1420' + '87710' + usps) === usps && N(']C0' + usps) === usps && N(']E0' + usps) === usps && N(']d2' + '1Z999AA10123456784') === '1Z999AA10123456784' && N(usps) === usps && N('810097207059') === null;
+  const msgs = []; const psrc = ph.slice(ph.indexOf('window.psPksScan = function(v) {'), ph.indexOf('function psPksStart(tr) {'));
+  const doc = { getElementById: () => null };
+  const fn = new Function('document', 'psNormalizeTracking', 'psPksLabelEcho', 'psPksMsg', '_psAlEsc', 'PKS', 'window', psrc + '; return window.psPksScan;')(doc, N, () => false, (h) => msgs.push(h), v => String(v).replace(/</g, '&lt;'), null, {});
+  fn('42087710'); // the label's ZIP barcode, not the tracking #
+  check('…USPS / UPS labels with ]C0 / ]C1 / ]E0 / ]d2 in front still read; a non-label scan with no order open → "Scan the SHIPPING LABEL first" + "📟 This scanner read: 42087710 (8 characters)"',
+    ok && /Scan the SHIPPING LABEL first/.test(msgs[0] || '') && /📟 This scanner read: <b[^>]*>42087710<\/b> \(8 characters\)/.test(msgs[0] || ''), msgs);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

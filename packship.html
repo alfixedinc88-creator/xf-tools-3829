@@ -3371,7 +3371,9 @@ function _psUspsRouting(t) {
 }
 window.psNormalizeTracking = function(raw) {
   // ]C1 = the scanner's "this is a GS1-128 barcode" tag; \x1D (FNC1 / GS) and other control characters some scanners send
-  var t = String(raw || '').trim().toUpperCase().replace(/^\]C1/, '').replace(/[\s\x00-\x1F\x7F]+/g,'');
+  // 📟 Owner (2026-12-08, one scanner on 🧭 Picking by scan: "Scan the SHIPPING LABEL first" for every label): any AIM symbology tag a scanner
+  // can be set to put in front (]C0 ]C1 ]E0 ]d2 ]Q3 ]I0 …), not only ]C1
+  var t = String(raw || '').trim().toUpperCase().replace(/^\][A-Z][0-9A-Z]/, '').replace(/[\s\x00-\x1F\x7F]+/g,'');
 
   // Strip DataMatrix garbage prefixes from UPS Ground Saver 2D barcodes
   // e.g. "AAA1Z..." -> "1Z...", "ZZ420..." -> "420..."
@@ -6901,7 +6903,9 @@ window.psPksScan = function(v) {
     if (!PKS || PKS.done) { psPksBuzz(); psPksMsg('⚠ That was the label\'s square code — scan the LONG barcode under <b>UPS TRACKING #</b> (or USPS TRACKING #)', 'warn'); }
     return;
   }
-  if (!PKS || PKS.done) { psPksMsg('1️⃣ Scan the SHIPPING LABEL first', 'warn'); return; }
+  // 📟 say WHAT was read (owner 2026-12-08: one scanner only ever got "Scan the SHIPPING LABEL first") — a label read wrong by the scanner
+  // (a digit missing, extra characters, the wrong barcode on the label) shows right here instead of looking like nothing happened
+  if (!PKS || PKS.done) { psPksMsg('1️⃣ Scan the SHIPPING LABEL first<div class="ps-pks-read" style="font-size:12px;font-weight:400;margin-top:4px">📟 This scanner read: <b style="font-family:monospace;word-break:break-all">' + _psAlEsc(v.replace(/[\x00-\x1F\x7F]/g, '·').slice(0, 80)) + '</b> (' + v.length + ' characters) — not a UPS / USPS tracking #. Scan the LONG barcode under TRACKING #. Still this? ⌨️ → 🔍 Test the scanner, and check the scanner\'s own settings (docs: Scanners).</div>', 'warn'); return; }
   if (PKS.loading) { PKS.queue.push(v); psPksMsg('⏳ Still reading the order — your scan is kept', 'warn'); return; }
   psPksItem(v);
 };
