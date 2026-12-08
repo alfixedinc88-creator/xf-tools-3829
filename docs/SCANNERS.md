@@ -184,3 +184,14 @@ Camera App Switch don't matter.
   itself: set **Enter** (not "CR+LF", not Tab).
 - Part # labels still not read after that: Barcode tab → **Code 128** ON (our
   part # labels are Code 128; box UPCs are UPC-A).
+
+## Any scanner: 🧭 Picking by scan says "Scan the SHIPPING LABEL first" for every label (owner, 2026-12-08)
+- The scan DID arrive, but it wasn't read as a UPS / USPS tracking #. The message now shows
+  **📟 This scanner read: …** with the exact characters and how many.
+- Compare with the number printed under TRACKING # on the label:
+  - a digit missing / extra characters in front or at the end → the scanner's Prefix / Suffix / "transmit
+    code ID" setting (turn them off; the app already ignores the ]C1 / ]E0 … code-ID tags);
+  - a short number or a ZIP code → it read another barcode on the label (aim at the LONG one under TRACKING #);
+  - only some letters, or the phone keyboard pops up → its send mode is Focus / keyboard-through-IME: set the
+    keyboard mode from the table at the top (EMUKEY / HID / Keyboard Mode).
+- Then ⌨️ → 🔍 Test the scanner to see every key it sends.
