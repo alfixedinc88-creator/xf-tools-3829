@@ -4537,7 +4537,7 @@ async function rvoOosAsk(rows, v) {
   var par = {}; so.rows.forEach(function (r) { var k = rvoParent(r.parent || r.part); if (!/^\d+(-\d+){1,3}(&\d+)?$/.test(k)) return;
     var p = par[k] = par[k] || { parent: k, cases: 0, coming: 0, sold90: 0, vendor: '', disc: true, packs: [] };
     p.cases += (r.stock && r.stock.cases) || 0; p.coming += ((r.onWay && r.onWay.pieces) || 0) + ((r.owed && r.owed.pieces) || 0); p.sold90 += r.sold90Pcs || 0;
-    if (!p.vendor && r.vendor) p.vendor = r.vendor; if (!p.name && r.name) p.name = String(r.name).trim(); p.disc = p.disc && !!r.discontinued; if (r.part !== k) p.packs.push(r.part); });
+    if (!p.vendor && r.vendor) p.vendor = r.vendor; if ((r.vendorSet || r.vendorPicked) && r.vendor && !p.picked) p.picked = r.vendor; if (!p.name && r.name) p.name = String(r.name).trim(); p.disc = p.disc && !!r.discontinued; if (r.part !== k) p.packs.push(r.part); });
   // 📊 Owner (2026-12-07, 36-3-1: "why does it say no sales in 90 days? we do have orders coming in for 36-3-1"): pieces sold as a part # that has
   // no stock row (e.g. 36-3-1=10 when SKU Mgr only has 36-3-1=50) were left out here — Stock Levels already counts them on the parent (otherSales).
   var oth = so.otherSales || {};
@@ -4556,6 +4556,8 @@ async function rvoOosAsk(rows, v) {
     if (rr.some(function (r) { return RVO.off[r.sku]; })) return 'unticked on Reorder';
     var c = rr[0].calc || {}; return 'Reorder says enough for now: has ' + Math.round(c.famHave || 0).toLocaleString() + ' pcs (Amazon ' + Math.round(c.famFba || 0).toLocaleString() + '), needs ' + Math.round(c.famTarget || 0).toLocaleString();
   };
+  // ✏️ a vendor saved in Reorder / picked on Stock Levels wins over SKU Mgr's (owner 2026-12-08: "I changed most of them to YAO — why are they on JQ's?")
+  Object.keys(par).forEach(function (k) { if (par[k].picked) par[k].vendor = par[k].picked; });
   var miss = Object.keys(par).map(function (k) { return par[k]; }).filter(function (p) { return !(p.cases > 0) && !(p.coming > 0) && !p.disc && !inFile[p.parent] && (!v || v === '__none' || !p.vendor || p.vendor === v); })
     .sort(function (a, b) { return b.sold90 - a.sold90 || a.parent.localeCompare(b.parent, undefined, { numeric: true }); });
   if (!miss.length) return true;

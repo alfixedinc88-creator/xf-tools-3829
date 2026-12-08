@@ -6337,6 +6337,14 @@ console.log('\n🚫 Stock Levels: a discontinued part # (Reorder 🚫) is not in
     sr('944-5-11=10').discontinued === true && sr('944-5-12=25').discontinued === true && !sr('944-5-12=10').discontinued && !sr('944-5-13=10').discontinued && so.check.ok,
     ['944-5-11=10', '944-5-12=10', '944-5-12=25', '944-5-13=10'].map(p => [p, sr(p).discontinued]));
   sq.exec("DELETE FROM master_list WHERE part_num LIKE '944-5-1%'; DELETE FROM reorder_discontinued WHERE part IN ('944-5-11','944-5-12=25')");
+  // Owner (2026-12-08): "most of it I changed to the YAO vendor — why, when I do the JQ vendor, is it still there?" — a vendor saved in Reorder (✏️)
+  sq.prepare("INSERT OR REPLACE INTO master_list (part_num, name, vendor, cases, units_per_case) VALUES ('949-4-9=10', 'butt red', 'JQ', 0, 10), ('949-4-9=OLD', 'butt red', 'JQ', 0, 10), ('949-4-10=5', 'butt blue', 'JQ', 0, 5), ('949-4-11=5', 'butt x', 'JQ', 0, 5)").run();
+  sq.prepare("INSERT OR REPLACE INTO reorder_fix (part, vendor, updated_at) VALUES ('949-4-9=10', 'YAO', ?), ('949-4-10', '#3', ?)").run(now, now);
+  const sov = await get('/inventory/stock-overview'), sv = p => (sov.rows || []).find(r => r.part === p) || {};
+  check('Stock Levels uses the vendor saved in Reorder (✏️): 949-4-9=10 → YAO (picked), its =OLD keeps SKU Mgr JQ; 949-4-10 (the whole part set to #3 = YAO) → 949-4-10=5 YAO; 949-4-11 (nothing saved) JQ; totals still add up ✅',
+    ['YAO', '#3'].includes(sv('949-4-9=10').vendor) && sv('949-4-9=10').vendorPicked === true && ['JQ', '#1'].includes(sv('949-4-9=OLD').vendor) && !sv('949-4-9=OLD').vendorPicked
+      && ['YAO', '#3'].includes(sv('949-4-10=5').vendor) && ['JQ', '#1'].includes(sv('949-4-11=5').vendor) && sov.check.ok, ['949-4-9=10', '949-4-9=OLD', '949-4-10=5', '949-4-11=5'].map(p => [p, sv(p).vendor, sv(p).vendorPicked]));
+  sq.exec("DELETE FROM master_list WHERE part_num LIKE '949-4-%'; DELETE FROM reorder_fix WHERE part IN ('949-4-9=10','949-4-10')");
   // page
   const { readFileSync: rfDS } = await import('node:fs');
   const wh = rfDS(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8');
@@ -17991,6 +17999,12 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
     /async function rvoCsv\(\) \{\n  if \(RVO\.csvBusy\) \{[^\n]*return; \}\n[^\n]*\n  RVO\.csvBusy = true;[^\n]*\n  try \{ return await rvoCsvGo\(\); \} finally \{ RVO\.csvBusy = false;/.test(rh) && /id="rvo-csv-btn" onclick="rvoCsv\(\)"/.test(rh)
       && /var old = document\.getElementById\('rvo-oos-ask'\); if \(old && old\.parentNode\) old\.parentNode\.removeChild\(old\);/.test(src)
       && /ov\.querySelector\('#rvo-oos-go'\)\.onclick = /.test(src) && !/document\.getElementById\('rvo-oos-go'\)/.test(src), null);
+  // Owner (2026-12-08): changed to YAO in Reorder → not on JQ's "sold out, NOT in this file" list any more
+  so.otherSales = {}; so.rows.push(R('202-3-1=10', '202-3-1', 0, { vendor: 'YAO', vendorPicked: true }), R('202-3-1=OLD', '202-3-1', 0, { vendor: 'JQ' }), R('202-3-2=10', '202-3-2', 0, { vendor: 'YAO', vendorSet: true }));
+  F([{ sku: '202-2-5=10' }], 'JQ'); for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const jqList = shown || ''; F([{ sku: '202-2-5=10' }], 'YAO'); for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  check('…a part # whose vendor was changed to YAO (✏️ in Reorder, or picked on Stock Levels) is not on JQ\'s list even if an old pack (=OLD) says JQ in SKU Mgr — it is on YAO\'s',
+    !/>202-3-1</.test(jqList) && !/>202-3-2</.test(jqList) && /202-1-7/.test(jqList) && />202-3-1</.test(shown || '') && />202-3-2</.test(shown || ''), null);
   sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
