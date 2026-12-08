@@ -17595,6 +17595,36 @@ console.log('\n📦 Vendor download UPC pop-up: 📦 Whole case of… on each ro
     /class="btn btn-secondary rvo-upcfix-case" data-i="' \+ i \+ '"[^\n]*>📦 Whole case of…<\/button><\/td><\/tr>'/.test(rh), null);
 }
 
+// Owner (2026-12-08, 202-1-7=10 ➕ added by hand, in the UPC pop-up): "how can I change the 202-1-7=10 to a different SKU?"
+{
+  const { readFileSync: rfSW } = await import('node:fs');
+  const rh = rfSW(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  const src = rh.slice(rh.indexOf('async function rvoUpcSwap(part, btn, off) {'), rh.indexOf('// 🏷 the rows where an ASIN / FNSKU was typed'));
+  const row = { sku: '202-1-7=10', packSize: 10, vendor: 'JQ', orderUnits: 50, manual: { units: 50, by: 'TS' }, src: null };
+  const RVO = { rows: [row, { sku: '202-1-7=5XX', packSize: 5 }, { sku: '30-3-4=10' }] }, posts = [], asked = [];
+  const msgTd = { style: {}, innerHTML: '' }, ins = [{ disabled: false }, { disabled: false }], tr = { style: {}, querySelectorAll: () => ins, nextElementSibling: { className: 'rvo-upcfix-msg', style: { display: 'none' }, firstChild: msgTd } };
+  const btn = { textContent: '', disabled: false, closest: () => tr };
+  const wFetch = (u, o) => { posts.push(JSON.parse(o.body)); return Promise.resolve({ json: () => ({ ok: true }) }); };
+  const W = new Function('RVO', 'wFetch', 'W', 'escHtml', 'showToast', 'prompt', 'confirm', 'alert', 'rvoParent', 'rvoQty', src + '; return { rvoUpcSwap, rvoUpcSrcHtml };')(
+    RVO, wFetch, 'https://w', v => String(v), () => {}, (t, d) => { asked.push(t + '|' + d); return '202-1-7=5xx'; }, t => { asked.push(t); return true; }, () => {}, p => String(p).split('=')[0], r => r.orderUnits);
+  const cell = W.rvoUpcSrcHtml(row);
+  await W.rvoUpcSwap('202-1-7=10', btn);
+  check('🔁 a part # ➕ added by hand (202-1-7=10, 50 bags = 500 pcs) → "Ordered for: ➕ Added by hand" + 🔁 Order another part # instead → 202-1-7=5XX × 100 bags (500 pcs, the same pieces) added by hand (same vendor JQ), THEN 202-1-7=10 taken off; its row says Cancel → Calculate → download again, no UPC needed',
+    /➕ Added by hand/.test(cell) && /class="rvo-upcfix-swap[^"]*"[^>]*onclick="rvoUpcSwap\(this\.dataset\.p, this\)">🔁 Order another part # instead/.test(cell)
+      && JSON.stringify(posts) === JSON.stringify([{ part: '202-1-7=5XX', units: 100, vendor: 'JQ', note: 'instead of 202-1-7=10 (500 pcs)' }, { part: '202-1-7=10', remove: true }])
+      && /50 × =10 = 500 pcs  →  100 × =5 = 500 pcs/.test(asked.join('\n')) && row.swapped === '202-1-7=5XX' && btn.textContent === '✓ 202-1-7=5XX instead'
+      && /Cancel<\/b> → 🧾 <b>Calculate/.test(msgTd.innerHTML) && ins.every(x => x.disabled), { posts, asked, msg: msgTd.innerHTML });
+  // Owner (2026-12-08): "I didn't see the 'added by hand', don't know how to delete it" → ✕ right on the pop-up row
+  const row2 = { sku: '202-1-8=10', packSize: 10, vendor: 'JQ', orderUnits: 20, manual: { units: 20 } }; RVO.rows.push(row2); posts.length = 0;
+  const td2 = { style: {}, innerHTML: '' }, tr2 = { style: {}, querySelectorAll: () => [], nextElementSibling: { className: 'rvo-upcfix-msg', style: {}, firstChild: td2 } }, b2 = { textContent: '', closest: () => tr2 };
+  await W.rvoUpcSwap('202-1-8=10', b2, true);
+  check('…✕ Take it off this order (right on the row, also there for a hand-added part #) → /reorder/fix/add remove, "✓ Taken off", says Calculate again',
+    /class="rvo-upcfix-off[^"]*"[^>]*onclick="rvoUpcSwap\(this\.dataset\.p, this, true\)">✕ Take it off this order/.test(cell)
+      && JSON.stringify(posts) === JSON.stringify([{ part: '202-1-8=10', remove: true }]) && b2.textContent === '✓ Taken off' && row2.swapped && /Cancel<\/b> → 🧾 <b>Calculate/.test(td2.innerHTML), { posts, t: b2.textContent });
+  check('…💾 Save all skips the changed row and says to Calculate again (like 📦 Whole case of…)',
+    /if \(r\.amzDone \|\| r\.discontinued \|\| r\.caseOf \|\| r\.swapped\) return;/.test(rh) && /var cs = list\.filter\(function \(r\) \{ return r\.caseOf \|\| r\.swapped; \}\)/.test(rh), null);
+}
+
 // Owner (2026-12-07, Reorder Planner): "after we click on the Calculate, how do we know it is done or not?"
 console.log('\n⏳ Reorder Planner ↻ Calculate: ⏳ Calculating… (can\'t press twice) → ✓ Done (time) · N part #s; ✗ in red if it failed; ⚙ Changed when the boxes change');
 {
