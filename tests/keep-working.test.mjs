@@ -11515,6 +11515,34 @@ console.log('\n🟫 A pallet shows Amazon boxes AND our cases (one Amazon box = 
   sq.exec("DELETE FROM master_list WHERE name = 'pal z'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-PALZ'; DELETE FROM awd_label_map WHERE shipment = 'STAR-PALZ'");
 }
 
+// Owner (2026-12-08): "when we scan one box and then one pallet, ALL the boxes go to that pallet — it puts all the same SKU on the same pallet; we need
+// each label as each one" (7 boxes that did not fit could not go on another pallet). 🔍 Box check opened EVERY box of the SKU, and the ones labeled
+// earlier (✅ waiting for a pallet — e.g. from the Pull List) went on the pallet with the one just checked.
+console.log('\n🟫 Box check: a PALLET scan takes ONLY the box(es) checked just now — never the other boxes of the SKU labeled earlier');
+{
+  sq.prepare(`INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('83-3-3','pal q','83-3-3=10','GARAGE',9,100)`).run();
+  const bx = (ss, seq) => ({ sscc: ss, sku: '83-3-3=10-', part: '83-3-3=10', seq, units: 10, loc: 'GARAGE' });
+  await post('/awd/label-map', { shipment: 'STAR-PALQ', labels: [bx('301952611628550301', '3-1'), bx('301952611628550302', '3-2'), bx('301952611628550303', '3-3')] });
+  await post('/awd/box-pallet', { sscc: '301952611628550301', kind: 'ok', productPart: '83-3-3=10', note: 'Pull List full case — Amazon label on' });
+  await post('/awd/box-pallet', { sscc: '301952611628550302', kind: 'ok', productPart: '83-3-3=10', note: 'Pull List full case — Amazon label on' });
+  const { readFileSync: rfQ } = await import('node:fs');
+  const ihQ = rfQ(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const code = ihQ.slice(ihQ.indexOf('  var BXC = { label: null };'), ihQ.indexOf('  window.invBoxCheckDay = function() {'));
+  const els = {}, gQ = id => els[id] || (els[id] = { innerHTML: '', textContent: '', focus() {} });
+  const wF = (u, o) => call(u, o && o.method ? { method: o.method, headers: H, body: o.body } : { headers: H });
+  const B = new Function('g', 'wFetch', 'W', 'invAmzBcLoad', 'invPost', 'ckE', 'invBoxCheckDay', 'navigator', 'window', 'invFlash', 'xfrFmtT', 'invMe', code + '; return window;')(
+    gQ, wF, '', async () => ({ list: [] }), (u, o) => call(u, { method: 'POST', headers: H, body: o.body }), v => String(v == null ? '' : v), () => {}, {}, {}, () => {}, v => String(v || ''), () => 'TS');
+  const wait = () => new Promise(r => setTimeout(r, 150)), scan = async v => { B.invBoxCheckScan(v); await wait(); await wait(); };
+  const last = ss => sq.prepare("SELECT kind, pallet FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1").get(ss) || {};
+  await scan('301952611628550303'); await scan('83-3-3=10'); const st = gQ('inv-bc-step').textContent, rs = gQ('inv-bc-res').innerHTML;
+  await scan('PALLET-4'); await wait();
+  const a = last('301952611628550301'), b2 = last('301952611628550302'), c = last('301952611628550303');
+  check('label 3-3 → its box → the PALLET step says "for the 1 box" (Box 3-3 only, not 3-1 / 3-2 labeled earlier) → PALLET 4 has ONLY Box 3-3; 3-1 and 3-2 stay ✅ waiting for their own pallet',
+    /for the 1 box with the Amazon label on/.test(st) && /Box 3-3</.test(rs) && !/Box 3-1/.test(rs.slice(rs.indexOf('Scan the PALLET label for'))) && c.kind === 'pallet' && c.pallet === 4 && a.kind === 'ok' && !a.pallet && b2.kind === 'ok' && !b2.pallet,
+    { st, a, b2, c });
+  sq.exec("DELETE FROM master_list WHERE name = 'pal q'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-PALQ'; DELETE FROM awd_label_map WHERE shipment = 'STAR-PALQ'");
+}
+
 // Owner (2026-10-28): "pallet 1 has 14 full cases with 14 Amazon labels — why does the record show only 7?" Found: scanning ANOTHER SKU's label
 // while boxes of this one had the Amazon label on (no pallet yet) silently opened the new SKU — those boxes never got a pallet.
 console.log('\n🟫 Box check: another SKU\'s label first → the PALLET for the labeled boxes is asked first; boxes labeled earlier go on a pallet in one scan');
