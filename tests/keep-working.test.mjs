@@ -18062,6 +18062,20 @@ console.log('\n➕ Reorder: add a part # to the order by hand · before the vend
   sq.exec("DELETE FROM master_list WHERE base_sku = '946-1-7'; DELETE FROM ebay_sales_weekly WHERE sku LIKE '947-%'; DELETE FROM reorder_discontinued WHERE part = '948-1-1=5'");
 }
 
+// Owner (2026-12-08): "why there's one scanner when we doing the Picking by scan it will not picking up?" — a scanner that sends no Enter
+// (or CR+LF) leaves the number in the box. Every scan box (placeholder scan / 📷) now presses Enter for a fast scanner burst with no Enter.
+// (Checked in Chromium as a touch device: no Enter → sent once; with Enter → once, never twice; slow typing → not sent; other boxes → not touched.)
+console.log('\n⏎ A scanner with no Enter still scans into Picking by scan (and every scan box)');
+{
+  const { readFileSync: rfE } = await import('node:fs');
+  const xa = rfE(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8'), ps = rfE(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), doc = rfE(fileURLToPath(new URL('../docs/SCANNERS.md', import.meta.url)), 'utf8');
+  check('xf-access.js: only real keys, only a scan box without its own oninput, a burst of 6+ keys < 80 ms apart, 400 ms quiet, still in the box → Enter; the scanner\'s own Enter cancels it; 🧭 Picking by scan\'s box is a scan box that scans on Enter; written in docs/SCANNERS.md',
+    /if \(!e\.isTrusted\) return;\n    var a = document\.activeElement;\n    if \(!\(a && a\.tagName === 'INPUT' && scanOk\(a\) && \/📷\|scan\/i\.test\(a\.placeholder \|\| ''\) && !a\.hasAttribute\('oninput'\)\)\)/.test(xa)
+      && /if \(e\.key === 'Enter' \|\| e\.keyCode === 13\) \{ fN = 0; clearTimeout\(fT\); return; \}/.test(xa) && /if \(a !== fEl \|\| now - fAt > 80\) fN = 0;/.test(xa)
+      && /if \(n < 6 \|\| document\.activeElement !== el \|\| String\(el\.value \|\| ''\)\.trim\(\)\.length < 6\) return;/.test(xa) && /\}, 400\);\n  \}, true\);/.test(xa)
+      && /<input id="ps-pks-inp" type="text" autocomplete="off" placeholder="scan here…" onkeydown="if\(event\.key==='Enter'\)/.test(ps) && /the number shows in the scan box but nothing happens/.test(doc), null);
+}
+
 // Owner (2026-12-08, photo: one scanner on 🧭 Picking by scan only ever gets "1️⃣ Scan the SHIPPING LABEL first"): any scanner code-ID tag in front
 // is ignored, and the message shows exactly what the scanner read (so a wrong setting / wrong barcode is seen at once).
 console.log('\n📟 Picking by scan: a label with a scanner code-ID tag in front still reads; "Scan the SHIPPING LABEL first" shows what was read');

@@ -101,6 +101,13 @@ Bar Setting → Enable/Disable (all the common ones are on from the factory).
 - Test the scanner itself in **Scan Tool** (it lists every scan): if it shows
   there, the scanner is fine.
 
+## Any scanner: the number shows in the scan box but nothing happens (owner 2026-12-08, 🧭 Picking by scan)
+- Cause: the scanner sends no Enter at the end (end char / terminator / post-scan action = None, or CR+LF).
+- App fix (2026-12-08, xf-access.js): in any scan box (placeholder "scan…" / 📷) a fast scanner burst
+  (6+ characters, keys < 80 ms apart) with no Enter gets the Enter pressed for it 0.4 s after the scanner
+  stops. Typing by hand (slow) never does. Scanners that send Enter are not changed (never twice).
+- Still set the scanner's end character to **Enter** (see the table at the top) — it is faster.
+
 ## Phone keyboard
 Never opens on a touch screen (owner, 2026-10-06: "get away of the keyboard
 forever"), sign-in boxes included. Scans still go in. To type: tap the box,
