@@ -18132,5 +18132,47 @@ console.log('\n📟 Picking by scan: a label with a scanner code-ID tag in front
     ok && /Scan the SHIPPING LABEL first/.test(msgs[0] || '') && /📟 This scanner read: <b[^>]*>42087710<\/b> \(8 characters\)/.test(msgs[0] || ''), msgs);
 }
 
+// Owner (2026-12-09): "our own website has UPS 2nd Day shipping — when a customer buys UPS 2nd Day, make sure we use it too, and check the shipping fee
+// they pay covers our UPS 2nd Day".
+console.log('\n🚀 Auto Label: a website order that paid for UPS 2nd Day → UPS 2nd Day Air (paid vs label said); other orders never auto-buy express');
+{
+  const { readFileSync: rf2D } = await import('node:fs');
+  const ws = rf2D(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  const fn = n => (ws.match(new RegExp('function ' + n + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}')) || [''])[0];
+  const choose = new Function(['autolabelChooseRate', 'autolabelWants2Day', 'autolabelPaidShipping', 'autolabelMoney', 'autolabelChannelMatches', 'veeqoExtractChannel', 'autolabelLowValue', 'autolabelOrderTotal'].map(fn).join('\n') + '; return autolabelChooseRate;')();
+  const Q = (service, price, days) => ({ carrier: /USPS/.test(service) ? 'USPS' : 'UPS', service, price, days, raw: { title: service } });
+  const quotes = [Q('USPS Ground Advantage', 8.1, 3), Q('UPS® Ground', 9.4, 2), Q('UPS 2nd Day Air®', 15.5, 2), Q('UPS 2nd Day Air A.M.®', 21, 2), Q('UPS Next Day Air®', 32, 1)];
+  const cfg = { upsMinSavings: 0.7, upsMaxDays: 2, uspsOnlyChannels: ['walmart'], lowValueRatio: 0 };
+  const shop = (method, paid, extra) => Object.assign({ channel: { name: 'XFitting.com', type_code: 'shopify' }, delivery_method: { name: method }, delivery_cost: paid }, extra || {});
+  const a = choose(shop('UPS® 2nd Day Air', 18), quotes, cfg), b = choose(shop('UPS 2nd Day', 12), quotes, cfg), c = choose(shop('UPS 2nd Day Air', 18), quotes.filter(q => !/2nd/i.test(q.service)), cfg);
+  const d = choose({ channel: { name: 'eBay', type_code: 'ebay' }, delivery_method: { name: 'UPS 2nd Day Air' } }, quotes, cfg), e = choose(shop('Standard Shipping', 0), quotes, cfg);
+  const f = choose(shop('Ground', 0, { allocations: [{ delivery_method: { name: 'UPS Second Day Air' } }] }), quotes, cfg);
+  check('website order "UPS® 2nd Day Air", paid $18 shipping → UPS 2nd Day Air $15.50 (not the A.M. one, not ground), "✅ covered (+$2.50)"; paid $12 → "⚠ SHORT $3.50"; the method on the allocation counts too',
+    a.pick && a.pick.service === 'UPS 2nd Day Air®' && !a.hold && /🚀 Customer paid for UPS 2nd Day \("UPS® 2nd Day Air", shipping \$18\.00\) → UPS 2nd Day Air \$15\.50 · ✅ covered \(\+\$2\.50\)/.test(a.reason) && a.twoDay.paid === 18 && a.twoDay.cost === 15.5
+      && b.pick && b.pick.price === 15.5 && /⚠ SHORT \$3\.50/.test(b.reason) && f.pick && f.pick.service === 'UPS 2nd Day Air®', { a: a.reason, b: b.reason, f: f.reason });
+  check('…no UPS 2nd Day Air rate → held (buy it by hand, not ground); an eBay order that says UPS 2nd Day and a website order on standard shipping → the normal rules (no express bought: USPS / UPS Ground)',
+    !c.pick && c.hold === 'express_only' && /no UPS 2nd Day Air rate from Veeqo: buy UPS 2nd Day Air by hand/.test(c.reason)
+      && d.pick && !/2nd|Next/i.test(d.pick.service) && e.pick && !/2nd|Next/i.test(e.pick.service), { c: c.reason, d: d.pick, e: e.pick });
+  check('…a merged box with a website UPS 2nd Day order is rated by that order (the whole box goes 2nd Day Air)',
+    /const rateOrder = orders\.find\(g => autolabelWants2Day\(g\)\) \|\| orders\.find/.test(ws), null);
+  // the report: paid vs our label, from Veeqo's website orders (here: 3 orders, one shipped ground, one not shipped yet)
+  const realFetch = globalThis.fetch;
+  const vo = [{ id: 1, number: '#3001', created_at: '2026-12-01T10:00:00Z', channel: { name: 'XFitting.com', type_code: 'shopify' }, delivery_method: { name: 'UPS 2nd Day Air' }, delivery_cost: '18.00', total_price: '60', allocations: [{ shipment: { service_name: 'UPS 2nd Day Air®', total_net_charge: '15.50' } }] },
+    { id: 2, number: '#3002', created_at: '2026-12-02T10:00:00Z', channel: { name: 'XFitting.com', type_code: 'shopify' }, delivery_method: { name: 'UPS® 2nd Day Air' }, delivery_cost: '12.00', total_price: '40', allocations: [{ shipment: { service_name: 'UPS® Ground', total_net_charge: '9.40' } }] },
+    { id: 3, number: '#3003', created_at: '2026-12-03T10:00:00Z', channel: { name: 'XFitting.com', type_code: 'shopify' }, delivery_method: { name: 'UPS 2nd Day Air' }, delivery_cost: '14.00', total_price: '30', allocations: [{ shipment: { service_name: 'UPS 2nd Day Air', total_net_charge: '17.25' } }] },
+    { id: 4, number: '#3004', created_at: '2026-12-03T10:00:00Z', channel: { name: 'XFitting.com', type_code: 'shopify' }, delivery_method: { name: 'Standard' }, delivery_cost: '0', allocations: [{ shipment: { service_name: 'USPS Ground Advantage', total_net_charge: '5' } }] },
+    { id: 5, number: '113-1', created_at: '2026-12-03T10:00:00Z', channel: { name: 'Amazon', type_code: 'amazon' }, delivery_method: { name: 'UPS 2nd Day Air' }, allocations: [{ shipment: { service_name: 'UPS Ground', total_net_charge: '8' } }] }];
+  globalThis.fetch = async (u, o) => { u = String(u); if (/api\.veeqo\.com\/orders/.test(u)) return new Response(JSON.stringify(/status=shipped/.test(u) && /page=1\b/.test(u) ? vo : []), { status: 200, headers: { 'Content-Type': 'application/json' } }); return realFetch(u, o); };
+  env.VEEQO_API_KEY = env.VEEQO_API_KEY || 'test-veeqo';
+  let rp = null; try { rp = await get('/veeqo/autolabel/ups2day?days=60'); } finally { globalThis.fetch = realFetch; }
+  const T = (rp && rp.totals) || {}, byN = Object.fromEntries(((rp && rp.rows) || []).map(r => [r.order, r]));
+  check('🚀 report: only website UPS 2nd Day orders (3 — not the standard one, not Amazon); paid $44 vs labels $42.15 → +$1.85; #3003 short $3.25; #3002 shipped with UPS Ground → ✗ (paid for 2nd Day, did not get it)',
+    rp && rp.ok && T.orders === 3 && T.compared === 3 && T.paid === 44 && T.cost === 42.15 && T.diff === 1.85 && T.short === 1 && T.notTwoDay === 1
+      && byN['#3003'].diff === -3.25 && byN['#3002'].twoDay === false && byN['#3001'].twoDay === true && !byN['#3004'] && !byN['113-1'], rp);
+  const ph = rf2D(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), xa = rf2D(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('…the Auto Label page has the 🚀 UPS 2nd Day (website) card (opens on tap, 30 / 60 / 90 days) and a 🧩 Pages & Tabs check mark for it',
+    /id="ps-al-2day"/.test(ph) && /window\.psAlLoad2Day = async function/.test(ph) && /'\/veeqo\/autolabel\/ups2day\?days='/.test(ph) && /key: 'ups2day'[^\n]*sel: '#ps-autolabel-content > \.ps-card:has\(#ps-al-2day\)'/.test(xa), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

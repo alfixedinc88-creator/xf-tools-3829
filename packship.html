@@ -2120,6 +2120,23 @@ body {
         <div id="ps-al-at-list" style="font-size:12px;overflow-x:auto"></div>
       </div>
 
+      <!-- 🚀 UPS 2nd Day (website) — owner 2026-12-09 -->
+      <div class="ps-card" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+          <div style="font-size:13px;font-weight:700;color:var(--text)">🚀 UPS 2nd Day (website) — what the customer paid vs our label</div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <select class="ps-field-input" id="ps-al-2d-days" onchange="psAlLoad2Day()" style="margin:0;padding:5px 8px;font-size:12px;width:auto"><option value="30">30 days</option><option value="60" selected>60 days</option><option value="90">90 days</option></select>
+            <button class="ps-btn-sm" onclick="psAlLoad2Day()">↻ Refresh</button>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.5">
+          Every website order where the customer picked UPS 2nd Day. Auto Label now buys UPS 2nd Day Air for them (never ground). Paid = the shipping the customer paid; Label = what the UPS label cost us. ⚠ = the shipping they paid did not cover it · ✗ = shipped with another service.
+        </div>
+        <details class="ps-al-hist" ontoggle="if(this.open)psAlLoad2Day()"><summary style="font-size:12px;font-weight:700;cursor:pointer;color:var(--accent);padding:4px 0">🚀 UPS 2nd Day orders — tap to open</summary>
+          <div id="ps-al-2day" style="font-size:12px;overflow-x:auto"></div>
+        </details>
+      </div>
+
       <!-- 💸 Low value list -->
       <div class="ps-card" style="margin-bottom:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
@@ -11413,6 +11430,29 @@ window.psAlLoadLog = async function() {
 // ── Re-weigh list ────────────────────────────────────────────────────────
 var _psAlReweigh = [];
 
+// 🚀 Owner (2026-12-09): "check the shipping fee customers pay for UPS 2nd Day — is it good to cover our UPS 2nd Day shipping?"
+window.psAlLoad2Day = async function() {
+  var box = document.getElementById('ps-al-2day'); if (!box) return;
+  var days = (document.getElementById('ps-al-2d-days') || {}).value || '60';
+  box.innerHTML = '<div style="color:var(--text3)">⏳ reading the website orders from Veeqo…</div>';
+  var d = await _psAlFetch('/veeqo/autolabel/ups2day?days=' + encodeURIComponent(days));
+  if (d.ok === false) { box.textContent = '✗ ' + (d.error || 'Failed'); return; }
+  var e = _psAlEsc, rows = d.rows || [], T = d.totals || {}, $ = function(n) { return n == null ? '?' : '$' + Number(n).toFixed(2); };
+  var th = 'style="text-align:left;padding:4px 6px;font-size:11px;color:var(--text3);border-bottom:1px solid var(--border)"';
+  var td = 'style="padding:4px 6px;border-bottom:1px solid var(--border);vertical-align:top"';
+  var head = '<div class="ps-al-2d-tot" style="margin-bottom:8px;padding:8px;border-radius:8px;background:var(--bg3);font-size:13px">'
+    + '<b>' + (T.orders || 0) + '</b> UPS 2nd Day order' + (T.orders === 1 ? '' : 's') + ' in ' + e(d.days) + ' days'
+    + (T.compared ? ' · customers paid <b>' + $(T.paid) + '</b> for shipping · our labels <b>' + $(T.cost) + '</b> → <b style="color:' + (T.diff >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (T.diff >= 0 ? '✅ covered, +' : '⚠ short ') + $(Math.abs(T.diff)) + '</b>'
+      + (T.short ? ' · <b style="color:var(--red)">' + T.short + ' order' + (T.short === 1 ? '' : 's') + ' short</b>' : '') : ' · no label costs to compare yet')
+    + (T.notTwoDay ? ' · <b style="color:var(--red)">✗ ' + T.notTwoDay + ' shipped with another service</b>' : '') + '</div>';
+  box.innerHTML = head + (rows.length ? '<table style="width:100%;border-collapse:collapse"><tr><th ' + th + '>Date</th><th ' + th + '>Order</th><th ' + th + '>Customer picked</th><th ' + th + '>Paid shipping</th><th ' + th + '>Our label</th><th ' + th + '>+ / −</th><th ' + th + '>Shipped with</th></tr>'
+    + rows.map(function(r) {
+      return '<tr><td ' + td + '>' + e(r.at) + '</td><td ' + td + '><span style="font-family:var(--mono)">' + e(r.order) + '</span><div style="color:var(--text3)">' + e(r.customer || '') + '</div></td><td ' + td + '>' + e(r.method) + '</td>'
+        + '<td ' + td + '>' + $(r.paid) + '</td><td ' + td + '>' + $(r.cost) + '</td>'
+        + '<td ' + td + '>' + (r.diff == null ? '<span style="color:var(--text3)">—</span>' : '<b style="color:' + (r.diff >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (r.diff >= 0 ? '+' : '⚠ −') + $(Math.abs(r.diff)) + '</b>') + '</td>'
+        + '<td ' + td + '>' + (!r.shipped ? '<span style="color:var(--text3)">not shipped yet</span>' : r.twoDay ? '✅ ' + e(r.service) : '<b style="color:var(--red)">✗ ' + e(r.service || '?') + '</b>') + '</td></tr>';
+    }).join('') + '</table>' : '<div style="color:var(--text3)">No website orders with UPS 2nd Day in these days.</div>');
+};
 window.psAlLoadLowValue = async function() {
   var box = document.getElementById('ps-al-lowvalue'); if (!box) return;
   var st = (document.getElementById('ps-al-lv-status') || {}).value || 'open';
@@ -12695,5 +12735,5 @@ window.psAlSlipAdd = async function() {
 };
 </script>
 <script src="shelf-map.js?v=20261107a"></script>
-<script src="xf-access.js?v=20261207i"></script>
+<script src="xf-access.js?v=20261209a"></script>
 </html>

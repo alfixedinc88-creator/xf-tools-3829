@@ -32807,6 +32807,17 @@ function autolabelMoney(v) {
   return isFinite(n) ? n : null;
 }
 
+// 🚀 a website (Shopify) order whose shipping method (what the customer picked at checkout) is UPS 2nd Day → that method's name, else ''
+function autolabelWants2Day(order) {
+  if (!order || !autolabelChannelMatches(order, ['shopify'])) return '';
+  const dm = [order.delivery_method && order.delivery_method.name, ...((order.allocations || []).map(a => a && a.delivery_method && a.delivery_method.name))].filter(Boolean).join(' | ');
+  return /\bUPS\b/i.test(dm) && /(2ND|SECOND|TWO|\b2)[\s_-]*DAY/i.test(dm) ? String(dm).split(' | ')[0].slice(0, 80) : '';
+}
+// what the CUSTOMER paid for shipping on the order (not the label cost)
+function autolabelPaidShipping(order) {
+  for (const k of ['delivery_cost', 'total_shipping', 'shipping_cost', 'shipping_price']) { const n = autolabelMoney(order && order[k]); if (n != null) return n; }
+  return null;
+}
 function autolabelOrderTotal(order) {
   for (const k of ['total_price', 'total', 'subtotal_price']) {
     const n = autolabelMoney(order[k]);
@@ -33728,6 +33739,21 @@ function autolabelChooseRate(order, quotes, cfg) {
       .map(x => (x && typeof x === 'object') ? `${x.name || ''} ${x.slug || ''}` : String(x || '')).join(' | ');
     return AUTOLABEL_EXPRESS_RE.test(txt);
   }
+  // 🚀 Owner (2026-12-09): "our own website has UPS 2nd Day shipping — when a customer buys UPS 2nd Day, make sure we use it too, and check the
+  // shipping fee they pay covers our UPS 2nd Day". A WEBSITE (Shopify) order whose shipping method says UPS 2nd Day → UPS 2nd Day Air (the cheapest
+  // 2nd Day Air rate, never the A.M. one) — the one exception to "never auto-buy express". The reason says what the customer paid for shipping vs
+  // the label (✅ covered / ⚠ short), kept in the Auto Label log (🚀 UPS 2nd Day report). No 2nd Day Air rate → held: buy it by hand (never ground).
+  const want2 = typeof autolabelWants2Day === 'function' ? autolabelWants2Day(order) : '';
+  if (want2) {
+    const qt = q => { const r = (q && q.raw) || {}; return [q && q.service, r.title, r.service_name, r.short_service_name, r.name, r.service_type].map(x => (x && typeof x === 'object') ? `${x.name || ''} ${x.slug || ''}` : String(x || '')).join(' | '); };
+    const two = cheapest((quotes || []).filter(q => q.carrier === 'UPS' && /(2ND|SECOND)[\s_-]*DAY/i.test(qt(q)) && !/\bA\.?M\.?\b|_AM\b/i.test(qt(q))));
+    const paid = autolabelPaidShipping(order), $ = n => '$' + Number(n).toFixed(2);
+    const head = `🚀 Customer paid for UPS 2nd Day ("${want2}"${paid != null ? ', shipping ' + $(paid) : ''})`;
+    if (!two) return { pick: null, hold: 'express_only', reason: head + ' — no UPS 2nd Day Air rate from Veeqo: buy UPS 2nd Day Air by hand (not ground)', usps: null, ups: null, twoDay: { paid, cost: null } };
+    const d = paid != null ? paid - two.price : null;
+    return { pick: two, reason: head + ` → UPS 2nd Day Air ${$(two.price)}` + (d == null ? ' · what they paid for shipping is not on the order' : d >= -0.005 ? ` · ✅ covered (+${$(d)})` : ` · ⚠ SHORT ${$(-d)} — the shipping they paid does not cover it`),
+      usps: null, ups: two, twoDay: { paid, cost: two.price } };
+  }
   const expressQuotes = (quotes || []).filter(autolabelIsExpress);
   quotes = (quotes || []).filter(q => !autolabelIsExpress(q));
   if (!quotes.length && expressQuotes.length) {
@@ -34348,7 +34374,8 @@ async function autolabelMergeBuy(env, cfg, plan, by, mergeMap, opts) {
 
   // 2) Rates for that box, same carrier rules (a USPS-only channel in the box keeps it USPS).
   const { quotes } = await autolabelGetQuotes(env, leadAlloc.id);
-  const rateOrder = orders.find(g => autolabelChannelMatches(g, cfg.uspsOnlyChannels)) || lead;
+  // 🚀 one of the merged orders paid for UPS 2nd Day (website) → the box goes UPS 2nd Day Air (owner 2026-12-09)
+  const rateOrder = orders.find(g => autolabelWants2Day(g)) || orders.find(g => autolabelChannelMatches(g, cfg.uspsOnlyChannels)) || lead;
   const choice = autolabelChooseRate(rateOrder, quotes, { ...cfg, lowValueRatio: 0 });
   if (!choice.pick) return fail(`${choice.reason} — nothing bought`);
   const total = orders.reduce((n, g) => n + (autolabelOrderTotal(g) || 0), 0);
@@ -36661,6 +36688,30 @@ async function handleAutolabelRoute(path, method, url, request, env, session) {
   // ── Label costs ──
   // GET ?date=YYYY-MM-DD (default today) -> every label on that day's
   // manifest with its cost, plus totals by carrier.
+  // 🚀 Owner (2026-12-09): "check the shipping fee customers pay for UPS 2nd Day — is it good to cover our UPS 2nd Day shipping?" GET ?days= → every
+  // website (Shopify) order of the last N days whose shipping method was UPS 2nd Day: what the customer paid for shipping vs the label (Veeqo's
+  // shipment cost, else what Auto Label paid), the service we really shipped with (✗ not 2nd Day = the customer paid for it and did not get it).
+  if (path === '/veeqo/autolabel/ups2day' && method === 'GET') {
+    const days = Math.max(1, Math.min(120, parseInt(url.searchParams.get('days') || '60', 10) || 60));
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    let shipped = [], open = [], err = '';
+    try { shipped = await autolabelFetchVeeqoPages(env, `&status=shipped&created_at_min=${encodeURIComponent(since)}`, 15); } catch (e) { err = e.message; }
+    try { open = await autolabelFetchVeeqoPages(env, `&status=awaiting_fulfillment&created_at_min=${encodeURIComponent(since)}`, 5); } catch (_) {}
+    const paidBy = {}; // what Auto Label paid, by order id
+    try { (await d1All(env, `SELECT order_id, price, service FROM autolabel_log WHERE action IN ('bought','merged') AND price IS NOT NULL AND date >= ?`, [since.slice(0, 10)])).forEach(r => { paidBy[String(r.order_id)] = r; }); } catch (_) {}
+    const r2 = n => n == null ? null : Math.round(n * 100) / 100;
+    const rows = shipped.concat(open).filter(o => autolabelWants2Day(o)).map(o => {
+      const al = (o.allocations || [])[0] || {}, sh = al.shipment || null, c = labelCostFromShipment(sh), mine = paidBy[String(o.id)];
+      const svc = String((sh && (sh.service_name || (sh.service && (sh.service.name || sh.service.title)) || sh.short_service_name)) || (mine && mine.service) || '').slice(0, 60);
+      const cost = c ? c.cost : mine ? mine.price : null, paid = autolabelPaidShipping(o);
+      return { order: o.number || '', at: String(o.created_at || '').slice(0, 10), method: autolabelWants2Day(o), paid: r2(paid), cost: r2(cost), diff: paid != null && cost != null ? r2(paid - cost) : null,
+        service: svc, shipped: !!sh, twoDay: sh ? /(2ND|SECOND)[\s_-]*DAY/i.test(svc) : null, customer: veeqoExtractCustomerName(o), total: autolabelOrderTotal(o) };
+    }).sort((x, y) => String(y.at).localeCompare(String(x.at)));
+    const w = rows.filter(r => r.paid != null && r.cost != null), T = { orders: rows.length, compared: w.length, paid: r2(w.reduce((a, r) => a + r.paid, 0)), cost: r2(w.reduce((a, r) => a + r.cost, 0)),
+      short: w.filter(r => r.diff < -0.005).length, notTwoDay: rows.filter(r => r.shipped && r.twoDay === false).length };
+    T.diff = r2(T.paid - T.cost);
+    return veeqoResp({ ok: !err || rows.length > 0, error: err || undefined, days, totals: T, rows });
+  }
   if (path === '/veeqo/autolabel/costs' && method === 'GET') {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '') ? url.searchParams.get('date') : shipTodayKey();
     const rows = await d1All(env,
