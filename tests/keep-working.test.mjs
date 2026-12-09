@@ -18191,5 +18191,61 @@ console.log('\n🚀 Auto Label: a website order that paid for UPS 2nd Day → UP
     /id="ps-al-2day"/.test(ph) && /window\.psAlLoad2Day = async function/.test(ph) && /'\/veeqo\/autolabel\/ups2day\?days='/.test(ph) && /key: 'ups2day'[^\n]*sel: '#ps-autolabel-content > \.ps-card:has\(#ps-al-2day\)'/.test(xa), null);
 }
 
+// Owner (2026-12-09): "under each tab I want the history, and I can CANCEL it — if they make a mistake I just cancel and everything goes back to normal;
+// and add the pallet info to Scan for Whole Box, Pack for Relabeling, Scan for Recount".
+console.log('\n↩ Scan tabs: every history line can be cancelled (Admin / Owner) — it goes back to how it was; 🟫 pallet info on every scan tab');
+{
+  await post('/inventory/review-mode', { mode: 'auto' });
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('964-5-6','undo t','964-5-6=10','C9=1-1-1',5,100)").run();
+  const mid = sq.prepare("SELECT id FROM master_list WHERE part_num = '964-5-6=10'").get().id, cases = () => sq.prepare('SELECT cases FROM master_list WHERE id = ?').get(mid).cases;
+  // 📦 Scan for Whole Box grabbed 2 cases at C9=1-1-1 for Amazon Box 2-1, 2-2 (its Stock Out, approved) → 3 left
+  const out = await post('/inventory/log', { type: 'OUT', partNum: '964-5-6=10', sku: '964-5-6=10', location: 'C9=1-1-1', cases: 2, initials: 'TS', masterId: mid,
+    notes: '[BIG COMPANY for 964-5-6=10] [PRELABEL FULL CASE] [AWD: STAR-UNDO] [WHOLE BOX: box 8645 = 964-5-6=10, Amazon Box 2-1, 2-2]' });
+  const c0 = cases();
+  await post('/awd/pick-log', { mode: 'whole', step: 'grabbed', sscc: '301952611628551901', shipment: 'STAR-UNDO', seq: '2-1', part: '964-5-6=10', boxPart: '964-5-6=10', cases: 2, detail: '2 × 964-5-6=10 @ C9=1-1-1' });
+  await post('/awd/pick-log', { mode: 'whole', step: 'label', sscc: '301952611628551901', shipment: 'STAR-UNDO', seq: '2-1', part: '964-5-6=10' });
+  await post('/awd/box-pallet', { sscc: '301952611628551901', shipment: 'STAR-UNDO', seq: '2-1', part: '964-5-6=10', kind: 'pallet', pallet: 6, productPart: '964-5-6=10' });
+  await post('/awd/pick-log', { mode: 'whole', step: 'pallet', sscc: '301952611628551901', shipment: 'STAR-UNDO', seq: '2-1', part: '964-5-6=10', pallet: 6 });
+  const H0 = await get('/awd/pick-log?mode=whole&days=1'), row = s => H0.rows.find(r => r.shipment === 'STAR-UNDO' && r.step === s);
+  const uPal = await post('/awd/undo', { kind: 'pick', id: row('pallet').id, why: 'wrong pallet' }), afterPal = sq.prepare("SELECT kind, pallet, note FROM awd_box_scan WHERE sscc = '301952611628551901' ORDER BY id DESC LIMIT 1").get();
+  const uGrab = await post('/awd/undo', { kind: 'pick', id: row('grabbed').id, why: 'grabbed the wrong spot' }), c1 = cases();
+  const oRow = sq.prepare('SELECT cancelled_at, cancelled_by FROM inventory_log WHERE id = ?').get(out.d1Id), rev = sq.prepare("SELECT type, cases, total_before tb, total_after ta FROM inventory_log WHERE notes LIKE '[CANCELLED ENTRY #" + out.d1Id + "]%'").get();
+  const again = await post('/awd/undo', { kind: 'pick', id: row('grabbed').id, why: 'x' }), noop = await post('/awd/undo', { kind: 'pick', id: row('label').id, why: 'x' });
+  const H1 = await get('/awd/pick-log?mode=whole&days=1'), g1 = H1.rows.find(r => r.id === row('grabbed').id), canc = H1.rows.filter(r => r.shipment === 'STAR-UNDO' && r.step === 'cancelled').length;
+  check('📦 ↩ "pallet" → Box 2-1 OFF PALLET 6 (scan it again); ↩ "grabbed" → its Stock Out cancelled the normal way: 2 cases BACK on C9=1-1-1 (3 → 5, a reversing IN line with before → after); kept: who / when / why, the line struck out; twice → refused; "label" changed nothing → nothing to cancel',
+    uPal.ok && afterPal.kind === 'off' && /↩ cancelled \(off PALLET 6\) by .*: wrong pallet/.test(afterPal.note) && uGrab.ok && /2 × 964-5-6=10 @ C9=1-1-1 put back/.test(uGrab.done) && c0 === 3 && c1 === 5
+      && oRow.cancelled_at && /grabbed the wrong spot/.test(oRow.cancelled_by) && rev && rev.type === 'IN' && rev.cases === 2 && rev.ta - rev.tb === 2
+      && again.ok === false && noop.ok === false && /changed nothing/.test(noop.error) && g1.undoneAt && g1.undoneBy && canc === 2, { uPal, afterPal, uGrab, c0, c1, oRow, rev, again, noop });
+  // 🔍 Box check: ↩ the box's newest step only
+  await post('/awd/box-pallet', { sscc: '301952611628551902', shipment: 'STAR-UNDO', seq: '2-2', part: '964-5-6=10', kind: 'ok', productPart: '964-5-6=10' });
+  await post('/awd/box-pallet', { sscc: '301952611628551902', shipment: 'STAR-UNDO', seq: '2-2', part: '964-5-6=10', kind: 'pallet', pallet: 8, productPart: '964-5-6=10' });
+  const L = await get('/awd/box-pallet?log=1&days=1'), lr = L.rows.filter(r => r.sscc === '301952611628551902'), newest = lr.find(r => r.latest), older = lr.find(r => !r.latest);
+  const olderU = await post('/awd/undo', { kind: 'box', id: older.id, why: 'x' }), newU = await post('/awd/undo', { kind: 'box', id: newest.id, why: 'not on 8' });
+  const b2 = sq.prepare("SELECT kind FROM awd_box_scan WHERE sscc = '301952611628551902' ORDER BY id DESC LIMIT 1").get().kind;
+  check('🔍 Box check history (newest first, the box\'s newest step marked): ↩ an older step → refused ("a newer step — cancel that one first"); ↩ its newest (on PALLET 8) → back to "scan it again"',
+    L.ok && lr.length === 2 && newest.kind === 'pallet' && older.kind === 'ok' && olderU.ok === false && /newer step/.test(olderU.error) && newU.ok && /off PALLET 8/.test(newU.done) && b2 === 'off', { lr, olderU, newU, b2 });
+  // 🔢 recount → freed (do it again) + off its pallet; ♻ relabel → those labels cancelled
+  await call('/awd/recount?history=1', { headers: H });
+  sq.prepare("INSERT OR REPLACE INTO awd_recount (sscc, shipment, seq, part, units, status, by_user, started_at, done_at, pallet, bags) VALUES ('301952611628551903','STAR-UNDO','3-1','964-5-6=10',10,'done','TS',?,?,7,10)").run(new Date().toISOString(), new Date().toISOString());
+  await post('/awd/box-pallet', { sscc: '301952611628551903', shipment: 'STAR-UNDO', seq: '3-1', part: '964-5-6=10', kind: 'pallet', pallet: 7, productPart: '964-5-6=10' });
+  const uR = await post('/awd/undo', { kind: 'recount', sscc: '301952611628551903', why: 'counted wrong' });
+  const rcGone = !sq.prepare("SELECT 1 FROM awd_recount WHERE sscc = '301952611628551903'").get(), b3 = sq.prepare("SELECT kind FROM awd_box_scan WHERE sscc = '301952611628551903' ORDER BY id DESC LIMIT 1").get().kind;
+  await call('/awd/relabel?history=1', { headers: H });
+  sq.prepare("INSERT INTO awd_relabel (sscc, shipment, seq, part, qty, status, by_user, at) VALUES ('301952611628551904','STAR-UNDO','4-1','964-5-6=10',10,'printed','TS',?)").run(new Date().toISOString());
+  const rlId = sq.prepare("SELECT id FROM awd_relabel WHERE sscc = '301952611628551904'").get().id, uL = await post('/awd/undo', { kind: 'relabel', id: rlId, why: 'wrong labels' }), rlSt = sq.prepare('SELECT status, note FROM awd_relabel WHERE id = ?').get(rlId);
+  check('🔢 ↩ a recount → freed (can be done again) and the box OFF PALLET 7; ♻ ↩ printed labels → cancelled ("↩ wrong labels" kept)',
+    uR.ok && rcGone && b3 === 'off' && /off PALLET 7/.test(uR.done) && uL.ok && rlSt.status === 'cancelled' && /↩ wrong labels/.test(rlSt.note), { uR, b3, uL, rlSt });
+  const { readFileSync: rfU } = await import('node:fs');
+  const ih = rfU(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), wk = rfU(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  check('…only Admin / Owner can cancel (the server says no to anyone else; the ↩ buttons show only for them); every scan tab has its history with ↩ (📦 🏷 🔢 ♻ and now 🔍 Box check)',
+    /if \(!\(roles\.includes\('admin'\) \|\| roles\.includes\('owner'\)\)\) return J\(\{ ok: false, error: 'Only Admin \/ Owner can cancel a step' \}, 403\)/.test(wk)
+      && /var rows = H\.rows \|\| \[\], adm = typeof invAwdIsAdmin === 'function' && invAwdIsAdmin\(\);/.test(ih) && /var can = \(typeof invAwdIsAdmin === 'function' && invAwdIsAdmin\(\)\) && \(kind === 'recount'/.test(ih) && /id="inv-bc-hist"[^>]*ontoggle="if\(this\.open\)invBcHist\(\)"/.test(ih)
+      && (ih.match(/class="inv-undo"/g) || []).length === 3, null);
+  check('🟫 the pallet info (Box check\'s 🟫 Pallets box — one copy) moves into 📦 Scan for Whole Box / 🏷 Pick / ♻ Pack for Relabeling / 🔢 Scan for Recount when that tab is opened, and refreshes',
+    /var MORE = \{ box: 'inv-boxcheck-card', whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card', relabel: 'inv-relabel-card', recount: 'inv-recount-card' \};/.test(ih) && /card\.insertBefore\(mo, hh \|\| null\)/.test(ih), null);
+  await post('/inventory/review-mode', { mode: 'manual' });
+  sq.exec("DELETE FROM master_list WHERE part_num = '964-5-6=10'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-UNDO'; DELETE FROM awd_pick_log WHERE shipment = 'STAR-UNDO'; DELETE FROM awd_relabel WHERE shipment = 'STAR-UNDO'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
