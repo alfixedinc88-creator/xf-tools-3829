@@ -301,6 +301,7 @@ document.addEventListener('input', function (e) {
         { key: 'byday', label: '📜 Labels by day', sel: '#ps-autolabel-content > .ps-card:has(#ps-al-day)' },
         { key: 'ebaytrack', label: '📮 eBay tracking', sel: '#ps-autolabel-content > .ps-card:has(#ps-al-et-list)' },
         { key: 'lowvalue', label: '💸 Low value list', sel: '#ps-autolabel-content > .ps-card:has(#ps-al-lowvalue)' },
+        { key: 'ups2day', label: '🚀 UPS 2nd Day (website) — paid vs our label', sel: '#ps-autolabel-content > .ps-card:has(#ps-al-2day)' },
         { key: 'reweigh', label: '⚖️ Re-weigh list', sel: '#ps-autolabel-content > .ps-card:has(#ps-al-reweigh)' },
         { key: 'history', label: '🕘 Labels bought & cancellations', sel: '#ps-autolabel-content > .ps-card:has(#ps-al-log)' } ] },
       { key: 'valerts', label: '🚨 Alerts', sel: '#ps-tab-valerts', needs: 'Mgmt', parts: [
