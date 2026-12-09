@@ -1641,13 +1641,13 @@ async function awdLabelInfo(url, env) {
   const tag = AWD_TAG_NAME(sh), since = new Date(Date.now() - 30 * 86400000).toISOString();
   await invLogEnsureColumns(env);
   const grabs = [];
-  ((await env.DB.prepare(`SELECT id, timestamp, grabbed_at, added_at, initials, part_num, location, cases, notes, status, spot_before, spot_after FROM inventory_log
+  ((await env.DB.prepare(`SELECT id, timestamp, grabbed_at, added_at, initials, part_num, location, cases, notes, status, spot_before, spot_after, cancelled_at FROM inventory_log
       WHERE type = 'OUT' AND notes LIKE ? AND timestamp >= ? ORDER BY timestamp`).bind('%[AWD:%' + tag + '%', since).all().catch(() => ({ results: [] }))).results || []).forEach(r => {
     const n = r.notes || '', m = /\[AWD:([^\]]*)\]/.exec(n), f = /\[BIG COMPANY for ([^\]=\s]+(?:=[^\]\s]*)?)/.exec(n);
     if (!m || m[1].split('|').map(AWD_TAG_NAME).indexOf(tag) < 0) return;
     if (K(f ? f[1] : r.part_num) !== part) return;
     const how = /\[🏷 EXTRA labels[^\]]*\]/.test(n) ? '🏷 extra labels' : /\[🏷 Amazon label[^\]]*\]/.test(n) ? '🏷 label scanned' : '📦 AWD list';
-    grabs.push({ id: r.id, at: r.grabbed_at || r.timestamp, by: r.initials || '', part: U(r.part_num), loc: r.location || '', cases: +r.cases || 0, status: r.status || '',
+    grabs.push({ id: r.id, at: r.grabbed_at || r.timestamp, by: r.initials || '', part: U(r.part_num), loc: r.location || '', cases: +r.cases || 0, status: r.cancelled_at ? 'Cancelled' : r.status || '',
       none: /\[NONE FOUND ON SHELF\]/.test(n), how, spotBefore: r.spot_before, spotAfter: r.spot_after,
       note: ((/\[(🏷 [^\]]*)\]/.exec(n) || [])[1] || '').slice(0, 160) });
   });
@@ -1764,6 +1764,7 @@ async function awdItemLookup(url, env) {
 }
 async function awdShipOpen(env, url) {
   const days = 14, since = new Date(Date.now() - days * 86400000).toISOString(), U = x => String(x || '').trim().toUpperCase();
+  await invLogEnsureColumns(env); // cancelled_at (↩ a cancelled Stock Out is not grabbed)
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_label_map (sscc TEXT PRIMARY KEY, shipment TEXT, sku TEXT, part TEXT, seq TEXT, units REAL, loc TEXT,
     prev INTEGER DEFAULT 0, fnsku TEXT, upc TEXT, name TEXT, at TEXT, by_user TEXT)`).run();
   await env.DB.prepare('ALTER TABLE awd_label_map ADD COLUMN kind TEXT').run().catch(() => {}); // ✅ full / 🏷 label / ✂ recount — the AWD Planner's group of the label (owner 2026-11-18)
@@ -1780,7 +1781,7 @@ async function awdShipOpen(env, url) {
   // in the packing room, to recount — anything but ❌ not a match) is packed = its item is off the shelf already.
   const packedSs = {};
   try { ((await env.DB.prepare('SELECT sscc, kind FROM awd_box_scan WHERE shipment IN (SELECT shipment FROM awd_label_map GROUP BY shipment HAVING MAX(at) >= ?) ORDER BY id').bind(since).all()).results || [])
-    .forEach(r => { packedSs[r.sscc] = r.kind !== 'mismatch'; }); } catch (_) {}
+    .forEach(r => { packedSs[r.sscc] = r.kind !== 'mismatch' && r.kind !== 'off'; }); } catch (_) {} // 📤 / ↩ off = "scan it again": not packed (owner 2026-12-09: a cancel puts it back to normal)
   ((await env.DB.prepare('SELECT sscc, shipment, sku, part, units, prev, name, at, by_user, loc, kind FROM awd_label_map WHERE shipment IN (SELECT shipment FROM awd_label_map GROUP BY shipment HAVING MAX(at) >= ?) ORDER BY sku, seq').bind(since).all()).results || []).forEach(r => {
     const o = labs[r.shipment] = labs[r.shipment] || { shipment: r.shipment, source: 'labels', at: '', by: r.by_user, boxes: 0, lines: [] };
     if (String(r.at || '') > o.at) { o.at = r.at; o.by = r.by_user; }
@@ -1813,7 +1814,8 @@ async function awdShipOpen(env, url) {
   const grabbed = [], fixTo = {}; // 🔤 shipment tag | cut part # → the part # its labels were put right to (awd_label_fix_log)
   ((await env.DB.prepare("SELECT shipment, old_part, new_part FROM awd_label_fix_log WHERE COALESCE(new_part, '') != '' AND COALESCE(old_part, '') != ''").all().catch(() => ({ results: [] }))).results || [])
     .forEach(x => { fixTo[AWD_TAG_NAME(x.shipment) + '|' + U(x.old_part)] = U(x.new_part); });
-  ((await env.DB.prepare(`SELECT part_num, cases, notes, status FROM inventory_log WHERE type = 'OUT' AND notes LIKE '%[AWD:%' AND COALESCE(status, '') != 'Rejected' AND timestamp >= ?`).bind(since).all().catch(() => ({ results: [] }))).results || []).forEach(r => {
+  // ↩ a Stock Out cancelled in History / by ↩ Cancel (owner 2026-12-09: "cancel and everything goes back to normal") is not grabbed — its spot can be grabbed again
+  ((await env.DB.prepare(`SELECT part_num, cases, notes, status FROM inventory_log WHERE type = 'OUT' AND notes LIKE '%[AWD:%' AND COALESCE(status, '') != 'Rejected' AND cancelled_at IS NULL AND timestamp >= ?`).bind(since).all().catch(() => ({ results: [] }))).results || []).forEach(r => {
     const m = /\[AWD:([^\]]*)\]/.exec(r.notes || ''), f = /\[BIG COMPANY for ([^\]=\s]+(?:=[^\]\s]*)?)/.exec(r.notes || '');
     if (!m || /\[NONE FOUND ON SHELF\]/.test(r.notes || '')) return;
     const ships = m[1].split('|').map(AWD_TAG_NAME).filter(Boolean); let fp = f ? U(f[1]) : U(r.part_num);
@@ -1908,6 +1910,11 @@ async function awdBoxPallet(request, url, env, session) {
         kind: r ? r.kind : '', pallet: r ? r.pallet : null, by: r ? r.by_user : '', at: r ? r.at : '', note: r ? r.note : '' }; }) };
       if (openBox) Object.assign(out, { box: openBox }, await awdPartCodes(env, [...new Set(L.map(b => String(b.part || '').toUpperCase()).filter(Boolean))]));
       if (openBox) out.amz = (await awdAmzBagNeedFn(env))(openBox) || { need: false };
+      // ↩ Owner (2026-12-09: "cancel and everything goes back to normal"): this shipment's grabs cancelled (History ↩ / ↩ Cancel) — a phone that still
+      // shows them "✅ grabbed" puts them back to grab (matched by the grab's own time + part # + spot)
+      if (openBox) { await invLogEnsureColumns(env);
+        out.undoneGrabs = await d1All(env, `SELECT part_num AS part, location AS loc, grabbed_at AS grabbedAt, cancelled_at AS at FROM inventory_log WHERE type = 'OUT' AND notes LIKE ?
+          AND cancelled_at IS NOT NULL AND COALESCE(grabbed_at, '') != '' AND timestamp >= ?`, ['%[AWD:%' + String(sh).replace(/[\[\]|]/g, '').trim().slice(0, 60) + '%', new Date(Date.now() - 14 * 864e5).toISOString()]).catch(() => []); }
       return J(out);
     }
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_label_map (sscc TEXT PRIMARY KEY, shipment TEXT, sku TEXT, part TEXT, seq TEXT, units REAL, loc TEXT,
@@ -2168,6 +2175,7 @@ async function awdClaim(request, env, session) {
 // last 90 days: each 📤 send (who / when / lines), the Amazon box labels (boxes, PREVIOUS PACKED), ✅ Done / ↩ put back (who / when) and
 // every Stock Out grabbed for it ([AWD: name]: part #, spot, cases, who, when, status) — read only.
 async function awdShipHistoryAll(env) {
+  await invLogEnsureColumns(env);
   const since = new Date(Date.now() - 90 * 86400000).toISOString(), U = x => String(x || '').trim().toUpperCase(), all = async (sql, ...b) => { try { return (await env.DB.prepare(sql).bind(...b).all()).results || []; } catch (_) { return []; } };
   const by = {}, get = n => by[n] = by[n] || { shipment: n, sends: [], labels: null, doneLog: [], grabbed: [], last: '' };
   (await all('SELECT * FROM awd_ship_send WHERE at >= ? ORDER BY id', since)).forEach(r => { let lines = []; try { lines = JSON.parse(r.lines || '[]'); } catch (_) {}
@@ -2177,7 +2185,7 @@ async function awdShipHistoryAll(env) {
     L.boxes++; if (r.prev) L.prev++; else { const P = U(r.part || r.sku); L.parts[P] = (L.parts[P] || 0) + (parseFloat(r.units) || 0); }
     if (String(r.at) > L.at) { L.at = r.at; L.by = r.by_user; } if (String(r.at) > o.last) o.last = r.at; });
   (await all('SELECT shipment, action, at, by_user FROM awd_ship_done ORDER BY id')).forEach(r => { if (by[r.shipment]) by[r.shipment].doneLog.push({ action: r.action, at: r.at, by: r.by_user }); });
-  (await all(`SELECT part_num, location, cases, initials, timestamp, status, notes, added_at, grabbed_at FROM inventory_log WHERE type = 'OUT' AND notes LIKE '%[AWD:%' AND timestamp >= ? ORDER BY timestamp`, since)).forEach(r => {
+  (await all(`SELECT part_num, location, cases, initials, timestamp, status, notes, added_at, grabbed_at FROM inventory_log WHERE type = 'OUT' AND notes LIKE '%[AWD:%' AND cancelled_at IS NULL AND timestamp >= ? ORDER BY timestamp`, since)).forEach(r => {
     const m = /\[AWD:([^\]]*)\]/.exec(r.notes || ''), f = /\[BIG COMPANY for ([^\]=\s]+(?:=[^\]\s]*)?)/.exec(r.notes || ''); if (!m) return;
     const none = /\[NONE FOUND ON SHELF\]/.test(r.notes || '');
     m[1].split('|').map(AWD_TAG_NAME).filter(Boolean).forEach(n => { const o = Object.values(by).find(x => AWD_TAG_NAME(x.shipment) === n); if (o) o.grabbed.push({ part: U(r.part_num), forPart: f ? U(f[1]) : U(r.part_num),
@@ -23547,12 +23555,22 @@ async function awdUndo(request, env, session) {
         }
       }
       done = 'Stock Out cancelled: ' + msgs.join(', ');
-    } else if (r.step === 'pallet' || r.step === 'to packing room') {
+    } else if (r.step === 'to packing room') {
+      // 🏷 one step puts EVERY label of that spot on top of the one box (Box 4-1, 4-2 …) → all of them come back, not only the first (owner 2026-12-09)
+      const t0 = Date.parse(r.at || now) || Date.now(), lo = new Date(t0 - 10 * 60000).toISOString(), hi = new Date(t0 + 10 * 60000).toISOString();
+      const from = (/on top of (.+)$/.exec(r.detail || '') || [])[1] || '';
+      const cand = (await d1All(env, `SELECT DISTINCT sscc FROM awd_box_scan WHERE kind = 'rebag' AND shipment = ? AND UPPER(COALESCE(part,'')) = UPPER(?) AND note LIKE ? AND at >= ? AND at <= ?`,
+        [r.shipment || '', r.part || '', '%PICK FOR RELABELING%' + (from ? ' from ' + from + '%' : ''), lo, hi]).catch(() => [])).map(x => x.sscc);
+      if (cand.indexOf(r.sscc) < 0) cand.unshift(r.sscc);
+      const back = [];
+      for (const ss of cand) { const now0 = await lastScan(ss); if (now0 && now0.kind === 'rebag') { await boxBack(now0, '(out of the packing room)'); back.push('Box ' + (now0.seq || '?')); } }
+      if (!back.length) return J({ ok: false, error: 'Box ' + (r.seq || '') + ' is not in the packing room any more — nothing to cancel' }, 409);
+      done = back.join(', ') + ' back to not picked';
+    } else if (r.step === 'pallet') {
       const now0 = await lastScan(r.sscc);
-      if (!now0 || (r.step === 'pallet' ? !(now0.kind === 'pallet' && now0.pallet === r.pallet) : now0.kind !== 'rebag'))
-        return J({ ok: false, error: 'Box ' + (r.seq || '') + ' is not ' + (r.step === 'pallet' ? 'on PALLET ' + r.pallet : 'in the packing room') + ' any more — nothing to cancel' }, 409);
-      await boxBack(now0, r.step === 'pallet' ? '(off PALLET ' + r.pallet + ')' : '(out of the packing room)');
-      done = r.step === 'pallet' ? 'Box ' + r.seq + ' off PALLET ' + r.pallet : 'Box ' + r.seq + ' back to not picked';
+      if (!now0 || !(now0.kind === 'pallet' && now0.pallet === r.pallet)) return J({ ok: false, error: 'Box ' + (r.seq || '') + ' is not on PALLET ' + r.pallet + ' any more — nothing to cancel' }, 409);
+      await boxBack(now0, '(off PALLET ' + r.pallet + ')');
+      done = 'Box ' + r.seq + ' off PALLET ' + r.pallet;
     } else return J({ ok: false, error: 'Nothing to cancel for "' + r.step + '" (it changed nothing)' }, 400);
     await env.DB.prepare('UPDATE awd_pick_log SET undone_at = ?, undone_by = ? WHERE id = ?').bind(now, who, r.id).run();
     await env.DB.prepare('INSERT INTO awd_pick_log (at, by_user, mode, step, sscc, shipment, seq, part, loc, code, box_part, cases, pallet, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -23574,8 +23592,13 @@ async function awdUndo(request, env, session) {
     if (!row) return J({ ok: false, error: 'That recount is not there (cancelled already?)' }, 404);
     const now0 = await lastScan(ss);
     if (now0 && now0.kind === 'pallet') await boxBack(now0, '(recount, off PALLET ' + now0.pallet + ')');
+    // 🕘 the done recount stays in 🔢 History, crossed out with who cancelled it and why (kept in the log with what it was — never a silent change)
+    await env.DB.prepare('ALTER TABLE awd_recount_log ADD COLUMN snap TEXT').run().catch(() => {});
+    const snap = row.status === 'done' ? JSON.stringify({ sscc: row.sscc, shipment: row.shipment, seq: row.seq, part: row.part, units: row.units, by: row.by_user, startedAt: row.started_at, doneAt: row.done_at,
+      casePart: row.case_part, caseLoc: row.case_loc, bags: row.bags, pallet: row.pallet, sealedHow: row.sealed_how || '' }) : null;
     await env.DB.prepare('DELETE FROM awd_recount WHERE sscc = ?').bind(ss).run();
-    await env.DB.prepare('INSERT INTO awd_recount_log (at, by_user, sscc, shipment, seq, step, detail) VALUES (?,?,?,?,?,?,?)').bind(now, who, ss, row.shipment || '', row.seq || '', 'cancelled', ('↩ by ' + who + ': ' + why).slice(0, 300)).run().catch(() => {});
+    await env.DB.prepare('INSERT INTO awd_recount_log (at, by_user, sscc, shipment, seq, step, detail, snap) VALUES (?,?,?,?,?,?,?,?)').bind(now, who, ss, row.shipment || '', row.seq || '', 'cancelled', ('↩ by ' + who + ': ' + why).slice(0, 300), snap).run()
+      .catch(() => env.DB.prepare('INSERT INTO awd_recount_log (at, by_user, sscc, shipment, seq, step, detail) VALUES (?,?,?,?,?,?,?)').bind(now, who, ss, row.shipment || '', row.seq || '', 'cancelled', ('↩ by ' + who + ': ' + why).slice(0, 300)).run().catch(() => {}));
     return J({ ok: true, done: 'Recount of Box ' + (row.seq || '') + ' cancelled — it can be done again' + (now0 && now0.kind === 'pallet' ? '; off PALLET ' + now0.pallet : '') });
   }
   if (kind === 'relabel') {
@@ -23604,8 +23627,14 @@ async function awdRecount(request, url, env, session) {
   const lastScan = async ss => env.DB.prepare('SELECT kind, pallet, by_user, at FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
   if (request.method === 'GET' && url.searchParams.get('history')) { // 🕘 who / when / what / how long (owner 2026-12-05)
     const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), since = new Date(Date.now() - days * 86400000).toISOString();
-    return J({ ok: true, days, rows: await d1All(env, `SELECT sscc, shipment, seq, part, units, status, by_user AS by, started_at AS startedAt, done_at AS doneAt, case_part AS casePart,
-      case_loc AS caseLoc, bags, pallet, sealed_how AS sealedHow FROM awd_recount WHERE status = 'done' AND done_at >= ? ORDER BY done_at DESC LIMIT 400`, [since]).catch(() => []) });
+    const rows = await d1All(env, `SELECT sscc, shipment, seq, part, units, status, by_user AS by, started_at AS startedAt, done_at AS doneAt, case_part AS casePart,
+      case_loc AS caseLoc, bags, pallet, sealed_how AS sealedHow FROM awd_recount WHERE status = 'done' AND done_at >= ? ORDER BY done_at DESC LIMIT 400`, [since]).catch(() => []);
+    // ↩ cancelled recounts (owner 2026-12-09) stay in the list, crossed out: who cancelled, when, why
+    await env.DB.prepare('ALTER TABLE awd_recount_log ADD COLUMN snap TEXT').run().catch(() => {});
+    (await d1All(env, "SELECT at, by_user, detail, snap FROM awd_recount_log WHERE step = 'cancelled' AND snap IS NOT NULL AND at >= ? ORDER BY id DESC LIMIT 200", [since]).catch(() => [])).forEach(c => {
+      try { const o = JSON.parse(c.snap); rows.push(Object.assign(o, { cancelledAt: c.at, cancelledBy: c.by_user, cancelWhy: c.detail || '' })); } catch (_) {} });
+    rows.sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
+    return J({ ok: true, days, rows });
   }
   if (request.method === 'GET') {
     const ss = awdBoxKey(t(url.searchParams.get('sscc'), 30));
