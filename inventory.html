@@ -2568,7 +2568,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       var H = R[0], T = R[1] && R[1][kind]; if (!H || !H.ok) { out.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; return; }
       var tm = function(v) { return v ? ckE(xfrFmtT(v)) : ''; }, md = ['🥇', '🥈', '🥉'], rows = H.rows || [];
       var top = (T && T.top) || [], today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), cnt = {};
-      rows.forEach(function(x) { var at = kind === 'recount' ? x.doneAt : x.at; if (at && new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) === today) cnt[x.by || '?'] = (cnt[x.by || '?'] || 0) + 1; });
+      rows.forEach(function(x) { var at = kind === 'recount' ? x.doneAt : x.at; if (x.cancelledAt || x.status === 'cancelled') return; if (at && new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) === today) cnt[x.by || '?'] = (cnt[x.by || '?'] || 0) + 1; });
       var h = '<div class="inv-awdhist-top" style="padding:7px 9px;border-radius:9px;background:#fef9c3;margin-bottom:6px"><b>🏆 Top 3 — most Amazon boxes in 60 minutes</b>'
         + (top.length ? top.map(function(x, i) { return '<div style="font-size:13px">' + md[i] + ' <b>' + ckE(x.who) + '</b> · <b>' + x.n + '</b> box' + (x.n === 1 ? '' : 'es') + ' <span style="color:var(--text3)">(' + tm(x.start) + ')</span></div>'; }).join('')
           : '<div style="color:var(--text3)">No record yet</div>') + '</div>'
@@ -2581,7 +2581,9 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
             + (x.status === 'printed' ? '🖨 printed by ' + ckE(x.doneBy || '?') + ' ' + tm(x.doneAt) : x.status === 'cancelled' ? '✕ cancelled by ' + ckE(x.doneBy || '?') : '⏳ waiting to print');
         var st = kind === 'recount' ? x.startedAt : x.startedAt, en = kind === 'recount' ? x.doneAt : x.at;
         // ↩ Admin / Owner (owner 2026-12-09): recount → freed (do it again) + off its pallet; relabel → those labels cancelled
-        var can = (typeof invAwdIsAdmin === 'function' && invAwdIsAdmin()) && (kind === 'recount' ? !!x.sscc : x.id && x.status !== 'cancelled');
+        var can = (typeof invAwdIsAdmin === 'function' && invAwdIsAdmin()) && (kind === 'recount' ? !!x.sscc && !x.cancelledAt : x.id && x.status !== 'cancelled');
+        if (x.cancelledAt) what = '<span style="text-decoration:line-through;opacity:.6">' + what + '</span> <span style="color:var(--red);font-weight:700">↩ cancelled by ' + ckE(x.cancelledBy || '?') + ' ' + tm(x.cancelledAt) + '</span>'
+          + (x.cancelWhy ? '<div style="color:var(--text3)">' + ckE(x.cancelWhy) + '</div>' : '');
         var ub = can ? ' <button type="button" class="inv-undo" onclick="invAwdUndo(\'' + kind + '\',' + (kind === 'recount' ? '\'' + ckE(x.sscc) + '\'' : (+x.id)) + ',this.dataset.l,this,function(){invAwdWorkHist(\'' + kind + '\')})" data-l="' + ckE((kind === 'recount' ? 'the recount of Box ' : 'the labels of Box ') + (x.seq || '') + ' ' + (x.part || '') + (kind === 'recount' ? ' (freed to do again, off PALLET ' + (x.pallet || '?') + ')' : '')).replace(/"/g, '&quot;') + '" style="padding:2px 8px;border-radius:7px;border:1.5px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;font-size:11px;cursor:pointer">↩ Cancel</button>' : '';
         return '<div class="inv-awdhist-row" style="padding:4px 0;border-top:1px dashed var(--border)"><b>' + ckE(x.by || '?') + '</b> · ' + tm(en) + ' · ⏱ ' + (st ? invAwdDur(st, en) : '—') + ub + '<div>' + what + '</div></div>';
       }).join('');
@@ -2686,6 +2688,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       var B = d.box; if (!B) throw { msg: '⚠ Not one of our Amazon box labels — upload the labels in the AWD Planner first' };
       Object.keys(d.codes || {}).forEach(function(z) { BXC.codes[z] = { part: d.codes[z], name: B.name || '' }; });
       Object.keys(d.each || {}).forEach(function(P) { BXC.each[P] = d.each[P]; });
+      invPkUndone(d.undoneGrabs);
       var me = (d.boxes || []).filter(function(b) { return b.sscc === ss; })[0] || {};
       var L = { sscc: ss, shipment: B.shipment || '', seq: B.seq || '', part: invPkU(B.part || B.sku), name: B.name || '', loc: B.loc || me.loc || '', units: B.units, lkind: B.kind || me.lkind || '' };
       if (B.prev) throw { msg: '✅ Box ' + L.seq + ' is PREVIOUS PACKED — nothing to grab (scan it onto its pallet in 🔍 Box check)', L: L };
@@ -2730,7 +2733,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         invPkLog(m, 'label', L, { detail: 'grab ' + use.map(function(o) { return o.x.cases + ' × ' + o.x.partNum + ' @ ' + o.x.location; }).join(' + ') + ' for ' + L.group.length + ' label(s)' });
         invPkStep(m, '2️⃣ Go to the spot — scan the BOX there');
         var n = L.group.length;
-        invPkShow(m, invPkHead(L) + use.map(function(o) { return invPkBig(m === 'whole' ? '#15803D' : '#B45309', '📍 ' + ckE(o.x.location) + '<div style="font-size:24px">grab ' + ckE(o.x.cases) + ' ' + C.unit + (parseFloat(o.x.cases) === 1 ? '' : 's') + ' of ' + ckE(o.x.partNum) + '</div>'
+        invPkShow(m, invPkHead(L) + use.map(function(o) { return invPkBig(m === 'whole' ? '#15803D' : '#B45309', '📍 ' + ckE(o.x.location) + '<div style="font-size:24px">grab ' + ckE(o.x.cases) + ' ' + C.unit + (parseFloat(o.x.cases) === 1 ? '' : C.unit === 'box' ? 'es' : 's') + ' of ' + ckE(o.x.partNum) + '</div>'
             + '<div style="font-size:13px;font-weight:600">' + (m === 'whole' ? 'whole cases — just the Amazon label on' : ckE(o.x.how || 'another bag of the same item — relabel it in the packing room')) + '</div>'); }).join('')
           + '<div class="inv-pk-labs" style="margin-top:6px;font-size:13px;font-weight:700">for ' + n + ' Amazon label' + (n === 1 ? '' : 's') + ' of this spot: ' + L.group.map(function(b) { return 'Box ' + ckE(b.seq); }).join(', ') + '</div>'
           + (!atHere.length && invPkSpots(L.loc).length ? '<div style="margin-top:4px;color:#b45309;font-weight:700">⚠ The label says ' + ckE(L.loc) + ' — nothing to grab there now; the system says the spot above</div>' : '')
@@ -2747,6 +2750,17 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
           + '<button type="button" class="inv-pk-off" onclick="invPkOff(\'' + m + '\',' + JSON.stringify(e.off).replace(/"/g, '&quot;') + ')" style="margin-top:6px;width:100%;padding:11px;border-radius:9px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:900;cursor:pointer">📤 Not right / moving it to another pallet — take it OFF PALLET ' + ckE(e.off.pallet) + ' (then its box → the new PALLET)</button></div>' : '')
         + (e && e.tab ? '<button type="button" class="inv-pk-go" onclick="invBcoSub(\'' + e.tab + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font-weight:900;cursor:pointer">→ ' + PK_TABN[e.tab] + '</button>' : ''));
     }).then(function() { invPkRender(m); });
+  }
+  // ↩ Owner (2026-12-09): a grab the office cancelled (its Stock Out ↩ — the cases went back on the shelf) → this phone's "✅ grabbed" spot goes back to
+  // "not grabbed yet" (the same grab: its time + part # + spot), and 📦 AWD shipments ready is worked out again — so it can be grabbed again
+  function invPkUndone(ug) {
+    if (!ug || !ug.length) return; var n = 0, newest = '';
+    ug.forEach(function(u) { if (String(u.at || '') > newest) newest = String(u.at || ''); });
+    invPullList.forEach(function(x) { if (!x.submitted || x.dest !== 'company' || !x.grabbedAt) return;
+      if (!ug.some(function(u) { return u.grabbedAt === x.grabbedAt && invPkU(u.part) === invPkU(x.partNum) && String(u.loc || '').trim().toUpperCase() === String(x.location || '').trim().toUpperCase(); })) return;
+      x.submitted = false; x.grabbed = false; x.scanVerified = false; x.scanNote = ''; x.grabbedAt = null; x.queuedId = null; x.submitError = null; n++; });
+    if (n) { invSavePullList(); invFlash('↩ ' + n + ' grab' + (n === 1 ? ' was' : 's were') + ' cancelled by the office — that spot is back to grab', 'warn'); }
+    var A = window.AWDS; if (A && A.at && newest > A.at && typeof window.invAwdShipLoad === 'function') try { window.invAwdShipLoad(true); } catch (e) {}
   }
   // ✗ None found at the spot shown: the same None Found as the Pull List (nothing taken off, the spot goes on 🔍 Audit, Stock Out uses it last) →
   // the best other spot of the same part # (the same Big Company rules) is put on this phone, then the same Amazon label shows it.

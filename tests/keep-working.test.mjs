@@ -18247,5 +18247,56 @@ console.log('\n↩ Scan tabs: every history line can be cancelled (Admin / Owner
   sq.exec("DELETE FROM master_list WHERE part_num = '964-5-6=10'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-UNDO'; DELETE FROM awd_pick_log WHERE shipment = 'STAR-UNDO'; DELETE FROM awd_relabel WHERE shipment = 'STAR-UNDO'");
 }
 
+// Owner (2026-12-09): "check Scan for Whole Box, each step, check and fix — and all the other tabs too" (walked through on the real page):
+// after ↩ Cancel the label still said "✅ Grabbed already (Stock Out done) — 2 of 2 grabbed" (a cancelled Stock Out and a box taken OFF were
+// still counted), ↩ "to packing room" brought back only the first of its labels, a phone still showed the cancelled grab "✅ grabbed", a
+// cancelled recount vanished from 🔢 History, and "grab 2 boxs".
+console.log('\n↩ After a cancel everything is back to normal: the spot can be grabbed again, every label comes back, the recount stays in History');
+{
+  await post('/inventory/review-mode', { mode: 'auto' });
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('965-5-6','back t','965-5-6=10','C9=2-2-2',5,100)").run();
+  const mid = sq.prepare("SELECT id FROM master_list WHERE part_num = '965-5-6=10'").get().id, cases = () => sq.prepare('SELECT cases FROM master_list WHERE id = ?').get(mid).cases;
+  const S1 = '301952611628552001', S2 = '301952611628552002', gAt = new Date(Date.now() - 60000).toISOString();
+  const lb = (ss, seq) => ({ sscc: ss, sku: '965-5-6=10XX-', part: '965-5-6=10XX', seq, units: 10, loc: 'C9=2-2-2' });
+  await post('/awd/label-map', { shipment: 'STAR-BACK', labels: [lb(S1, '1-1'), lb(S2, '1-2')] });
+  // 🏷 Pick for Relabeling: 2 cases grabbed at C9=2-2-2 for Box 1-1 + 1-2 (Stock Out approved), both labels on top → packing room
+  const out = await post('/inventory/log', { type: 'OUT', partNum: '965-5-6=10', sku: '965-5-6=10', location: 'C9=2-2-2', cases: 2, initials: 'TS', masterId: mid, grabbedAt: gAt,
+    notes: '[BIG COMPANY for 965-5-6=10XX] [PRELABEL EXTRA STEP] [AWD: STAR-BACK] [PICK FOR RELABELING: box 8655 = 965-5-6=10, Amazon Box 1-1, 1-2]' });
+  for (const [ss, seq] of [[S1, '1-1'], [S2, '1-2']]) await post('/awd/box-pallet', { sscc: ss, shipment: 'STAR-BACK', seq, part: '965-5-6=10XX', kind: 'rebag', productPart: '965-5-6=10',
+    note: '🏷 PICK FOR RELABELING — from 965-5-6=10 @ C9=2-2-2, label on top → packing room' });
+  await post('/awd/pick-log', { mode: 'pickrl', step: 'grabbed', sscc: S1, shipment: 'STAR-BACK', seq: '1-1', part: '965-5-6=10XX', boxPart: '965-5-6=10', cases: 2, detail: '2 × 965-5-6=10 @ C9=2-2-2' });
+  await post('/awd/pick-log', { mode: 'pickrl', step: 'to packing room', sscc: S1, shipment: 'STAR-BACK', seq: '1-1', part: '965-5-6=10XX', detail: '2 label(s) on top of 965-5-6=10 @ C9=2-2-2' });
+  const gr = o => (o.grabbed || []).filter(g => (g.ships || []).includes('STAR-BACK')).reduce((a, g) => a + g.cases, 0);
+  const pk = o => (((o.shipments || []).find(x => x.shipment === 'STAR-BACK') || {}).lines || []).filter(l => l.packed).length;
+  const s0 = await get('/awd/ship-send?open=1'), c0 = cases();
+  const H0 = await get('/awd/pick-log?mode=pickrl&days=1'), row = st => H0.rows.find(r => r.shipment === 'STAR-BACK' && r.step === st);
+  const uPk = await post('/awd/undo', { kind: 'pick', id: row('to packing room').id, why: 'wrong item' });
+  const lastK = ss => sq.prepare('SELECT kind FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').get(ss).kind;
+  const uGr = await post('/awd/undo', { kind: 'pick', id: row('grabbed').id, why: 'wrong item' });
+  const s1 = await get('/awd/ship-send?open=1'), op = await get('/awd/box-pallet?open=' + S1), c1 = cases();
+  check('↩ "to packing room" → BOTH labels of that box back (Box 1-1, Box 1-2), not only the first; ↩ "grabbed" → 2 cases back (3 → 5); 📦 AWD shipments ready no longer counts the cancelled Stock Out as grabbed (2 → 0) nor the boxes taken off as packed (2 → 0) — the spot can be grabbed again',
+    gr(s0) === 2 && pk(s0) === 2 && c0 === 3 && uPk.ok && /Box 1-1, Box 1-2 back to not picked/.test(uPk.done) && lastK(S1) === 'off' && lastK(S2) === 'off'
+      && uGr.ok && c1 === 5 && gr(s1) === 0 && pk(s1) === 0, { s0: [gr(s0), pk(s0)], s1: [gr(s1), pk(s1)], uPk, uGr, c0, c1 });
+  // the phone that grabbed it still shows "✅ grabbed" → the label's answer says the grab was cancelled → that spot is back to grab, 📦 AWD shipments ready worked out again
+  const { readFileSync: rfB } = await import('node:fs');
+  const ih = rfB(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const fsrc = ih.slice(ih.indexOf('  function invPkUndone(ug) {'), ih.indexOf('  // ✗ None found at the spot shown'));
+  const pl = [{ dest: 'company', submitted: true, grabbed: true, grabbedAt: gAt, partNum: '965-5-6=10', location: 'C9=2-2-2', scanVerified: true, scanNote: '[PICK FOR RELABELING: …]' },
+    { dest: 'company', submitted: true, grabbed: true, grabbedAt: '2026-12-01T10:00:00.000Z', partNum: '965-5-6=10', location: 'C9=2-2-2' }];
+  let saved = 0, reload = 0; const fl = [], win = { AWDS: { at: '2026-01-01T00:00:00.000Z' }, invAwdShipLoad: () => { reload++; } };
+  new Function('window', 'invPullList', 'invSavePullList', 'invFlash', 'invPkU', fsrc + '\nreturn invPkUndone;')(win, pl, () => { saved++; }, m => fl.push(m), p => String(p || '').toUpperCase())(op.undoneGrabs);
+  check('…the label\'s answer lists the cancelled grab (its time + part # + spot); the phone that still showed it "✅ grabbed" puts that spot back to grab ("cancelled by the office"), not another grab; 📦 AWD shipments ready is worked out again',
+    (op.undoneGrabs || []).some(u => u.grabbedAt === gAt && u.loc === 'C9=2-2-2') && pl[0].submitted === false && pl[0].grabbed === false && !pl[0].grabbedAt && !pl[0].scanVerified
+      && pl[1].submitted === true && saved === 1 && reload === 1 && /cancelled by the office/.test(fl[0]) && /invPkUndone\(d\.undoneGrabs\);/.test(ih), { u: op.undoneGrabs, pl, fl });
+  // 🔢 a cancelled recount stays in History, crossed out (who / when / why); "grab 2 boxes" (not "boxs")
+  sq.prepare("INSERT OR REPLACE INTO awd_recount (sscc, shipment, seq, part, units, status, by_user, started_at, done_at, pallet, bags) VALUES ('301952611628552003','STAR-BACK','2-1','965-5-6=10',20,'done','TS',?,?,5,20)").run(gAt, gAt);
+  const uR = await post('/awd/undo', { kind: 'recount', sscc: '301952611628552003', why: 'counted wrong' }), RH = await get('/awd/recount?history=1'), rh = (RH.rows || []).find(x => x.sscc === '301952611628552003') || {};
+  check('…🔢 a cancelled recount stays in 🕘 History, crossed out: "↩ cancelled by …" + why (not gone); not counted in Today; "grab 2 boxes" (not "boxs")',
+    uR.ok && rh.cancelledAt && rh.cancelledBy && /counted wrong/.test(rh.cancelWhy) && rh.seq === '2-1' && rh.bags === 20 && /if \(x\.cancelledAt \|\| x\.status === 'cancelled'\) return;/.test(ih)
+      && /↩ cancelled by ' \+ ckE\(x\.cancelledBy/.test(ih) && /C\.unit === 'box' \? 'es' : 's'/.test(ih), rh);
+  await post('/inventory/review-mode', { mode: 'manual' });
+  sq.exec("DELETE FROM master_list WHERE part_num = '965-5-6=10'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-BACK'; DELETE FROM awd_pick_log WHERE shipment = 'STAR-BACK'; DELETE FROM awd_label_map WHERE shipment = 'STAR-BACK'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
