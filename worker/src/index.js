@@ -9906,7 +9906,8 @@ async function invNoneFoundList(env, opts = {}) {
     const c = counts.find(x => U(x.location) === L && String(x.ts) > String(r.timestamp));
     const had = /Had ([\d.]+) — none found/.exec(n), want = /\[WANTED ([\d.]+)\]/.exec(n);
     const o = { id: r.id, at: r.timestamp, by: r.initials || '', part: U(r.part_num), location: r.location, status: r.status || '',
-      had: had ? parseFloat(had[1]) : null, wanted: want ? parseFloat(want[1]) : null, dest: /\[BIG COMPANY/.test(n) ? 'company' : 'shelving', checked: null };
+      had: had ? parseFloat(had[1]) : null, wanted: want ? parseFloat(want[1]) : null, dest: /\[BIG COMPANY/.test(n) ? 'company' : 'shelving', checked: null,
+      foundHere: ((/\[FOUND HERE — NOT IN SKU MGR: ([^\]]*)\]/.exec(n) || [])[1] || '').slice(0, 120) }; // 📍 the picker found it here, not on record (owner 2026-12-09)
     if (c) {
       const now = await d1First(env, 'SELECT SUM(cases) AS c FROM master_list WHERE UPPER(part_num) = ? AND UPPER(location) = ?', [o.part, L]).catch(() => null);
       o.checked = { by: c.by_user || '', at: c.ts, now: now && now.c != null ? Math.round(parseFloat(now.c) * 100) / 100 : 0 };

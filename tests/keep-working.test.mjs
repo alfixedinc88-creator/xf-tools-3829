@@ -18298,5 +18298,62 @@ console.log('\n↩ After a cancel everything is back to normal: the spot can be 
   sq.exec("DELETE FROM master_list WHERE part_num = '965-5-6=10'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-BACK'; DELETE FROM awd_pick_log WHERE shipment = 'STAR-BACK'; DELETE FROM awd_label_map WHERE shipment = 'STAR-BACK'");
 }
 
+// Owner (2026-12-09): "we scan the Amazon label, go to that spot — none there; None found says no other spot, but we DO see it at another spot.
+// Give an option 'another spot has it': go to that spot, scan the SPOT barcode, then the box. If we have it there → just take the quantities off;
+// if not → whatever spot we scanned goes on our Audit 'double check None Found'".
+console.log('\n📍 Scan for Whole Box / Pick for Relabeling: "I see it at ANOTHER spot" → scan the spot, then the box → taken off there, or that spot on 🔍 Audit');
+{
+  try { sq.exec('ALTER TABLE awd_label_map ADD COLUMN kind TEXT'); } catch (e) {}
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('966-5-6','alt t','966-5-6=10','C9=3-3-3',2,100)").run();
+  const A1 = '301952611628553001', A2 = '301952611628553002', now = new Date().toISOString();
+  const insL = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user, kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  insL.run(A1, 'STAR-ALT', '966-5-6=10-', '966-5-6=10', '1-1', 10, 'C9=4-4-4', 0, '', now, 'TS', 'full');
+  insL.run(A2, 'STAR-ALT', '966-5-6=10-', '966-5-6=10', '1-2', 10, 'C9=6-6-6', 0, '', now, 'TS', 'full');
+  const { readFileSync: rfA } = await import('node:fs');
+  const inv = rfA(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const a = inv.indexOf('  // 📦 Scan for Whole Box / 🏷 Pick for Relabeling (owner 2026-12-05)'), z = inv.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {} });
+  const submitted = [], posted = [], nfDone = [], toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H }));
+  const pull = [{ partNum: '966-5-6=10', location: 'C9=4-4-4', cases: '3', dest: 'company', forPart: '966-5-6=10', awdShipment: 'STAR-ALT', awdKind: 'full', name: 'alt t' },
+    { partNum: '966-5-6=10', location: 'C9=6-6-6', cases: '1', dest: 'company', forPart: '966-5-6=10', awdShipment: 'STAR-ALT', awdKind: 'full', name: 'alt t' }];
+  const codes = { '1096656000018': { part: '966-5-6=10' }, '1099999000018': { part: '999-9-9=10' } };
+  const W = { invNoneFoundNow: i => { nfDone.push(pull[i].location); pull[i].noneFound = true; pull[i].wanted = parseFloat(pull[i].cases); pull[i].cases = 0; } }, BXC = { codes: {}, each: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBcPalletNo', 'invBxsPart', 'BXC', 'invAwdKind', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'xfrFmtT', 'navigator', inv.slice(a, z))(
+    W, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); b._requestId = 'alt-' + Math.random(); posted.push([u, b]); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', v => { const m = /^(?:PALLET|PLT)[\s\-#:]*(\d{1,3})$/i.exec(String(v || '').trim()); return m ? parseInt(m[1], 10) : 0; },
+    c => Promise.resolve(codes[c] || null), BXC, t => t.kind, () => {}, () => {}, i => { submitted.push(i); pull[i].submitted = true; }, () => {}, () => {}, () => {}, v => String(v).slice(0, 16), {});
+  const tick = async () => { for (let i = 0; i < 60; i++) await new Promise(r => setTimeout(r, 0)); };
+  const S = async v => { await W.invPkScan('whole', v); await tick(); return { res: el('inv-wb-res').innerHTML, step: el('inv-wb-step').textContent }; };
+  const g1 = await S(A1);
+  W.invPkAltStart('whole', 1); await tick(); const g2 = { res: el('inv-wb-res').innerHTML, step: el('inv-wb-step').textContent };
+  const g3 = await S('1096656000018'), g4 = await S('C9=3-3-3'), g5 = await S('1099999000018'), g6 = await S('1096656000018');
+  W.invPkAltN('whole', 3); await tick(); await tick(); const g7 = el('inv-wb-res').innerHTML;
+  const x = pull[2] || {}, aud = posted.filter(p => /inventory\/log/.test(p[0])).map(p => p[1]);
+  check('📦 label (spot C9=4-4-4, nothing there) → "📍 None here — I see it at ANOTHER spot" → ✗ None Found at C9=4-4-4 (nothing taken off) → "scan the SPOT label" (a box first → "Scan the SPOT label first") → C9=3-3-3 → its box (a wrong one → ❌) → only 2 on record there, need 3 → "how many did you grab here?" (big buttons 1–3) → 3: the Stock Out takes the 2 on record off C9=3-3-3; the 1 more is NOT taken off — C9=3-3-3 goes on 🔍 Audit "found here, not in SKU Mgr"',
+    /class="inv-pk-alt"/.test(g1.res) && nfDone.join() === 'C9=4-4-4' && /Scan the SPOT label where you see it/.test(g2.res) && /Scan the SPOT label first/.test(g3.res) && /Scan the BOX of 966-5-6=10 here/.test(g4.res)
+      && /WRONG BOX — this is 999-9-9=10/.test(g5.res) && /Only 2 on record here — how many cases did you grab here\? \(need 3\)/.test(g6.res) && (g6.res.match(/class="inv-pk-altn"/g) || []).length === 3
+      && x.location === 'C9=3-3-3' && x.cases === '2' && x.submitted && /\[ANOTHER SPOT: none at C9=4-4-4 — the picker found it at C9=3-3-3\]/.test(x.scanNote) && /\[WHOLE BOX: box 1096656000018 = 966-5-6=10/.test(x.scanNote)
+      && aud.length === 1 && aud[0].location === 'C9=3-3-3' && aud[0].cases === 0 && aud[0].noneFound === true && /\[WANTED 1\] \[FOUND HERE — NOT IN SKU MGR: 1 × 966-5-6=10/.test(aud[0].notes)
+      && /2 cases of 966-5-6=10 taken off here/.test(g7) && /Only 2 on record here — the spot is on 🔍 Audit/.test(g7), { g1: g1.res.slice(-500), g6: g6.res.slice(0, 400), g7: g7.slice(0, 500), x, aud });
+  // a spot NOT on record at all (1 needed → no question) → that spot on 🔍 Audit, nothing taken off; the box is used
+  const h1 = await S(A2); W.invPkAltStart('whole', 1); await tick();
+  const h2 = await S('C9=7-7-7'), h3 = await S('1096656000018'); await tick();
+  const aud2 = posted.filter(p => /inventory\/log/.test(p[0])).map(p => p[1])[1] || {};
+  const NF = ((await get('/inventory/none-found?days=30')).list || []).filter(r => r.part === '966-5-6=10'), f7 = NF.find(r => r.location === 'C9=7-7-7') || {}, f3 = NF.find(r => r.location === 'C9=3-3-3') || {};
+  const tot = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE part_num = '966-5-6=10'").get().t;
+  check('…a spot NOT in our records (C9=7-7-7, 1 needed) → "Not in our records at C9=7-7-7 — on 🔍 Audit to double check (nothing taken off)"; 🔍 Audit lists C9=7-7-7 and C9=3-3-3 as "📍 Found HERE but not in SKU Mgr"; SKU Mgr unchanged until approved (2 cases), no new row',
+    /Scan the BOX of 966-5-6=10 here/.test(h2.res) && /Not in our records at C9=7-7-7 — the spot is on 🔍 Audit to double check \(nothing taken off for 1\)/.test(h3.res) && aud2.location === 'C9=7-7-7' && aud2.cases === 0
+      && f7.foundHere && /1 × 966-5-6=10 used for Amazon Box 1-2/.test(f7.foundHere) && f7.wanted === 1 && f3.foundHere && tot === 2 && sq.prepare("SELECT COUNT(*) n FROM master_list WHERE part_num = '966-5-6=10'").get().n === 1
+      && /📍 Found HERE but not in SKU Mgr/.test(inv), { h3: h3.res.slice(0, 400), aud2, NF });
+  // approving the "found here" line takes nothing off and makes no row (the 🔍 Audit count puts the real number there)
+  const pend = ((await get('/inventory/pending')).items || []).filter(i => /FOUND HERE — NOT IN SKU MGR/.test(i.notes || ''));
+  for (const it of pend) await post('/inventory/verify', { rowIndex: it.rowIndex, action: 'Approved', item: it });
+  const tot2 = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE part_num = '966-5-6=10'").get().t, rows2 = sq.prepare("SELECT COUNT(*) n FROM master_list WHERE part_num = '966-5-6=10'").get().n;
+  check('…approving a "found here, not in SKU Mgr" line takes NOTHING off and adds no row (2 cases, 1 row) — the 🔍 Audit count of that spot sets the real number', pend.length === 2 && tot2 === 2 && rows2 === 1, { n: pend.length, tot2, rows2 });
+  sq.exec("DELETE FROM master_list WHERE part_num = '966-5-6=10'; DELETE FROM awd_label_map WHERE shipment = 'STAR-ALT'; DELETE FROM awd_pick_log WHERE shipment = 'STAR-ALT'; DELETE FROM inventory_log WHERE part_num = '966-5-6=10'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
