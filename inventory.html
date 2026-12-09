@@ -815,6 +815,11 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     <button type="button" id="inv-bc-done" class="inv-bc-done" onclick="invBcShipDone()" style="margin-top:6px;margin-right:6px;padding:6px 10px;border-radius:8px;border:1.5px solid var(--green);background:var(--bg);color:var(--green);font-weight:700;cursor:pointer;font-size:12px">✅ This shipment is finished — move it to History (Admin)</button>
     <button type="button" id="inv-bc-plabels" onclick="invPalletLabels()" style="margin-top:6px;padding:6px 10px;border-radius:8px;border:1.5px solid #7c3aed;background:var(--bg);color:#7c3aed;font-weight:700;cursor:pointer;font-size:12px">🖨 Print PALLET labels (PALLET 1, 2, 3… — 4 of each)</button>
     </details>
+    <!-- 🕘 Owner (2026-12-09): "under each tab I want the history and I can cancel it" -->
+    <details id="inv-bc-hist" class="inv-awdhist" style="margin-top:10px;border-top:1px solid var(--border);padding-top:6px" ontoggle="if(this.open)invBcHist()">
+      <summary style="cursor:pointer;font-weight:800;font-size:13px">🕘 History (who, when, what) · ↩ cancel</summary>
+      <div id="inv-bc-hist-out" style="font-size:12px;margin-top:6px">Loading…</div>
+    </details>
   </div>
   <div class="icard" id="inv-stockout-card">
     <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="invToggleStockoutList()">
@@ -2575,7 +2580,10 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
           : 'Box ' + ckE(x.seq) + ' · <b style="font-family:var(--mono)">' + ckE(x.part) + '</b> (box ' + ckE(x.boxPart) + ') · ' + ckE(x.qty) + ' label(s) · '
             + (x.status === 'printed' ? '🖨 printed by ' + ckE(x.doneBy || '?') + ' ' + tm(x.doneAt) : x.status === 'cancelled' ? '✕ cancelled by ' + ckE(x.doneBy || '?') : '⏳ waiting to print');
         var st = kind === 'recount' ? x.startedAt : x.startedAt, en = kind === 'recount' ? x.doneAt : x.at;
-        return '<div class="inv-awdhist-row" style="padding:4px 0;border-top:1px dashed var(--border)"><b>' + ckE(x.by || '?') + '</b> · ' + tm(en) + ' · ⏱ ' + (st ? invAwdDur(st, en) : '—') + '<div>' + what + '</div></div>';
+        // ↩ Admin / Owner (owner 2026-12-09): recount → freed (do it again) + off its pallet; relabel → those labels cancelled
+        var can = (typeof invAwdIsAdmin === 'function' && invAwdIsAdmin()) && (kind === 'recount' ? !!x.sscc : x.id && x.status !== 'cancelled');
+        var ub = can ? ' <button type="button" class="inv-undo" onclick="invAwdUndo(\'' + kind + '\',' + (kind === 'recount' ? '\'' + ckE(x.sscc) + '\'' : (+x.id)) + ',this.dataset.l,this,function(){invAwdWorkHist(\'' + kind + '\')})" data-l="' + ckE((kind === 'recount' ? 'the recount of Box ' : 'the labels of Box ') + (x.seq || '') + ' ' + (x.part || '') + (kind === 'recount' ? ' (freed to do again, off PALLET ' + (x.pallet || '?') + ')' : '')).replace(/"/g, '&quot;') + '" style="padding:2px 8px;border-radius:7px;border:1.5px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;font-size:11px;cursor:pointer">↩ Cancel</button>' : '';
+        return '<div class="inv-awdhist-row" style="padding:4px 0;border-top:1px dashed var(--border)"><b>' + ckE(x.by || '?') + '</b> · ' + tm(en) + ' · ⏱ ' + (st ? invAwdDur(st, en) : '—') + ub + '<div>' + what + '</div></div>';
       }).join('');
       out.innerHTML = h;
     });
@@ -2833,12 +2841,40 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     invPkStep(m, '1️⃣ Scan an AMAZON BOX LABEL (' + PKC[m].grp + ') you are holding'); invPkShow(m, '');
     var i = invPkEl(m, 'inp'); if (i) try { i.focus(); } catch (e) {} invPkRender(m);
   };
+  // ↩ Owner (2026-12-09): "under each tab I want the history and I can cancel it — if they make a mistake I just cancel and everything goes back to
+  // normal". Admin / Owner only (the server checks too); asks why; every cancel is kept (who / when / why), nothing is deleted.
+  window.invAwdUndo = function(kind, key, label, btn, after) {
+    var why = prompt('↩ Cancel ' + (label || 'this step') + '?\n\nIt goes back to how it was before (kept in the record). Why?', 'mistake'); if (why == null) return;
+    if (btn) btn.disabled = true;
+    var body = { kind: kind, why: why }; if (kind === 'recount') body.sscc = key; else body.id = key;
+    wFetch(W + '/awd/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function(r) { return r.json(); }).then(function(d) {
+      if (!d || !d.ok) { if (btn) btn.disabled = false; alert('Not cancelled: ' + ((d && d.error) || 'error')); return; }
+      invFlash('↩ ' + d.done, 'success'); if (typeof window.invBcPallets === 'function') try { window.invBcPallets(); } catch (e) {} if (after) after();
+    }).catch(function() { if (btn) btn.disabled = false; alert('Not cancelled — check the WiFi'); });
+  };
+  // 🕘 🔍 Box check history (owner 2026-12-09): every step, newest first; ↩ on a box's newest step puts it back to "scan it again"
+  window.invBcHist = function() {
+    var out = g('inv-bc-hist-out'); if (!out) return; out.innerHTML = '⏳ Loading…';
+    wFetch(W + '/awd/box-pallet?log=1&days=14').then(function(r) { return r.json(); }).then(function(H) {
+      if (!H || !H.ok) { out.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; return; }
+      var K = { pallet: '🟫 on PALLET', ok: '✅ labeled, waiting for a pallet', split: '✂ set aside to recount', rebag: '🏷 to the packing room', mismatch: '❌ not a match', off: '📤 off / scan again' }, adm = typeof invAwdIsAdmin === 'function' && invAwdIsAdmin(), rows = H.rows || [];
+      out.innerHTML = !rows.length ? '<div style="color:var(--text3)">Nothing in the last ' + (H.days || 14) + ' days.</div>' : rows.map(function(x) {
+        var can = adm && x.latest && x.kind !== 'off';
+        return '<div class="inv-bc-hrow" style="padding:4px 0;border-top:1px dashed var(--border)"><b>' + ckE(x.by || '?') + '</b> · ' + ckE(x.at ? xfrFmtT(x.at) : '') + ' · Box ' + ckE(x.seq || '') + ' <span style="font-family:var(--mono)">' + ckE(x.part || '') + '</span> · <b>' + ckE(K[x.kind] || x.kind) + (x.kind === 'pallet' ? ' ' + ckE(x.pallet) : '') + '</b>'
+          + (can ? ' <button type="button" class="inv-undo" onclick="invAwdUndo(\'box\',' + (+x.id) + ',this.dataset.l,this,invBcHist)" data-l="' + ckE('Box ' + (x.seq || '') + ' ' + (x.part || '') + ' — ' + (K[x.kind] || x.kind) + (x.kind === 'pallet' ? ' ' + x.pallet : '') + ' (back to scan it again)').replace(/"/g, '&quot;') + '" style="padding:2px 8px;border-radius:7px;border:1.5px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;font-size:11px;cursor:pointer">↩ Cancel</button>' : '')
+          + '<div style="color:var(--text3)">' + ckE(x.shipment || '') + (x.note ? ' · ' + ckE(x.note) : '') + '</div></div>'; }).join('');
+    }).catch(function() { out.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; });
+  };
   window.invPkHist = function(m) {
     var out = invPkEl(m, 'hist-out'); if (!out) return; out.innerHTML = '⏳ Loading…';
     wFetch(W + '/awd/pick-log?mode=' + m + '&days=14').then(function(r) { return r.json(); }).then(function(H) {
       if (!H || !H.ok) { out.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; return; }
-      var rows = H.rows || []; out.innerHTML = !rows.length ? '<div style="color:var(--text3)">Nothing in the last ' + (H.days || 14) + ' days.</div>' : rows.map(function(x) {
-        return '<div class="inv-pk-hrow" style="padding:4px 0;border-top:1px dashed var(--border)"><b>' + ckE(x.by || '?') + '</b> · ' + ckE(x.at ? xfrFmtT(x.at) : '') + ' · <b>' + ckE(x.step) + '</b>'
+      var rows = H.rows || [], adm = typeof invAwdIsAdmin === 'function' && invAwdIsAdmin(); out.innerHTML = !rows.length ? '<div style="color:var(--text3)">Nothing in the last ' + (H.days || 14) + ' days.</div>' : rows.map(function(x) {
+        // ↩ Admin / Owner (owner 2026-12-09): cancel the step — grabbed (its Stock Out: the cases go back), on a pallet (off it), to the packing room (not picked)
+        var can = adm && !x.undoneAt && /^(grabbed|pallet|to packing room)$/.test(x.step || ''), lb = 'Box ' + (x.seq || '') + ' ' + (x.part || '') + ' — ' + x.step + (x.step === 'grabbed' ? ' (its Stock Out: ' + (x.detail || '') + ' — the cases go BACK on the shelf)' : x.step === 'pallet' ? ' (off PALLET ' + x.pallet + ')' : '');
+        return '<div class="inv-pk-hrow" style="padding:4px 0;border-top:1px dashed var(--border)' + (x.undoneAt ? ';opacity:.55;text-decoration:line-through' : '') + '"><b>' + ckE(x.by || '?') + '</b> · ' + ckE(x.at ? xfrFmtT(x.at) : '') + ' · <b>' + ckE(x.step) + '</b>'
+          + (x.undoneAt ? ' <span style="text-decoration:none;color:var(--red);font-weight:700">↩ cancelled by ' + ckE(x.undoneBy || '?') + '</span>' : '')
+          + (can ? ' <button type="button" class="inv-undo" onclick="invAwdUndo(\'pick\',' + (+x.id) + ',this.dataset.l,this,function(){invPkHist(\'' + m + '\')})" data-l="' + ckE(lb).replace(/"/g, '&quot;') + '" style="padding:2px 8px;border-radius:7px;border:1.5px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;font-size:11px;cursor:pointer">↩ Cancel</button>' : '')
           + ' · Box ' + ckE(x.seq || '') + ' <span style="font-family:var(--mono)">' + ckE(x.part || '') + '</span>' + (x.pallet ? ' → PALLET ' + ckE(x.pallet) : '') + (x.detail ? '<div style="color:var(--text2)">' + ckE(x.detail) + '</div>' : '')
           + (x.code ? '<div style="color:var(--text3)">scanned ' + ckE(x.code) + (x.boxPart ? ' = ' + ckE(x.boxPart) : '') + '</div>' : '') + '</div>'; }).join('');
     }).catch(function() { out.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; });
@@ -19343,6 +19379,12 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     if (k === 'recount' && typeof window.invRcnLoad === 'function') window.invRcnLoad(); // 🔢 the recount list + who did which label
     // 🟫 Pallets tab removed (owner 2026-12-06): "Box check - pallet already has the pallet info, we don't need the Pallets tab"
     if ((k === 'whole' || k === 'pickrl') && typeof window.invPkLoad === 'function') window.invPkLoad(k === 'whole' ? 'whole' : 'pickrl'); // 📦 / 🏷 my spots
+    // 🟫 Owner (2026-12-09): "add the pallet info to Scan for Whole Box, Pack for Relabeling, Scan for Recount — when they scan, they can check how many
+    // boxes are on each pallet and what is in each, like before": the one 🟫 Pallets box (Box check's) moves into the tab you are on (one copy, no doubles).
+    var MORE = { box: 'inv-boxcheck-card', whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card', relabel: 'inv-relabel-card', recount: 'inv-recount-card' };
+    if (MORE[k]) { var mo = document.querySelector('details.inv-bc-more'), card = document.getElementById(MORE[k]);
+      if (mo && card && mo.parentNode !== card) { var hh = card.querySelector('details.inv-awdhist'); card.insertBefore(mo, hh || null); }
+      if (typeof window.invBcPallets === 'function') try { window.invBcPallets(); } catch (e) {} }
     var f = { label: 'inv-amlscan-inp', item: 'inv-bcitem-inp', box: 'inv-bc-inp', pick: 'inv-search-inp', relabel: 'inv-rl-inp', recount: 'inv-rcn-inp', whole: 'inv-wb-inp', pickrl: 'inv-pr-inp' }[k];
     setTimeout(function() { var x = f && document.getElementById(f); if (x && x.offsetParent) try { x.focus(); } catch (e) {} }, 60);
     try { window.scrollTo(0, 0); } catch (e) {}

@@ -1864,6 +1864,12 @@ async function awdBoxPallet(request, url, env, session) {
   const t = (x, n) => String(x == null ? '' : x).trim().slice(0, n), who = t((session && (session.displayName || session.username)) || '?', 40);
   const latest = async (where, ...b) => { const rows = ((await env.DB.prepare(`SELECT * FROM awd_box_scan WHERE ${where} ORDER BY id`).bind(...b).all()).results || []), by = {};
     rows.forEach(r => { by[r.sscc] = r; }); return { rows, by }; };
+  if (request.method === 'GET' && url.searchParams.get('log')) { // 🕘 Box check history (owner 2026-12-09): every step, newest first; latest = the box's state now (↩ can cancel it)
+    const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), since = new Date(Date.now() - days * 864e5).toISOString();
+    const rows = await d1All(env, 'SELECT id, at, by_user AS by, sscc, shipment, seq, part, product_part AS productPart, kind, pallet, note FROM awd_box_scan WHERE at >= ? ORDER BY id DESC LIMIT 400', [since]).catch(() => []);
+    const seen = new Set(); rows.forEach(r => { r.latest = !seen.has(r.sscc); seen.add(r.sscc); });
+    return J({ ok: true, days, rows });
+  }
   if (request.method === 'GET') {
     const ss = awdBoxKey(t(url.searchParams.get('sscc'), 30));
     if (ss) { const x = await latest('sscc = ?', ss); return J({ ok: true, box: x.by[ss] || null, history: x.rows }); }
@@ -11884,6 +11890,7 @@ const _app = {
     if (url.pathname === '/awd/relabel' && (method === 'GET' || method === 'POST')) return await awdRelabel(request, url, env, session);
     if (url.pathname === '/awd/label-printed' && (method === 'GET' || method === 'POST')) return await awdLabelPrinted(request, url, env, session); // 🖨 which Amazon labels were printed // ♻ Scan for relabeling → the UPC page prints
     if (url.pathname === '/awd/recount' && (method === 'GET' || method === 'POST')) return await awdRecount(request, url, env, session);
+    if (url.pathname === '/awd/undo' && method === 'POST') return await awdUndo(request, env, session); // ↩ Admin / Owner: cancel one step of a scan tab (owner 2026-12-09)
     if (url.pathname === '/awd/pick-log' && (method === 'GET' || method === 'POST')) return await awdPickLog(request, url, env, session); // 📦 / 🏷 every step kept // 🔢 Scan for Recount: every step of one Amazon box, one person
     if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
@@ -23475,7 +23482,8 @@ async function awdPickLog(request, url, env, session) {
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
   if (request.method === 'GET') {
     const ss = awdBoxKey(t(url.searchParams.get('sscc'), 30)), mode = t(url.searchParams.get('mode'), 10), days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14));
-    const cols = 'at, by_user AS by, mode, step, sscc, shipment, seq, part, loc, code, box_part AS boxPart, cases, pallet, detail';
+    await env.DB.prepare('ALTER TABLE awd_pick_log ADD COLUMN undone_at TEXT').run().catch(() => {}); await env.DB.prepare('ALTER TABLE awd_pick_log ADD COLUMN undone_by TEXT').run().catch(() => {});
+    const cols = 'id, at, by_user AS by, mode, step, sscc, shipment, seq, part, loc, code, box_part AS boxPart, cases, pallet, detail, undone_at AS undoneAt, undone_by AS undoneBy';
     if (ss) return J({ ok: true, rows: await d1All(env, `SELECT ${cols} FROM awd_pick_log WHERE sscc = ? ORDER BY id`, [ss]).catch(() => []) });
     const since = new Date(Date.now() - days * 864e5).toISOString();
     return J({ ok: true, days, rows: await d1All(env, `SELECT ${cols} FROM awd_pick_log WHERE at >= ?${mode ? ' AND mode = ?' : ''} ORDER BY id DESC LIMIT 500`, mode ? [since, mode] : [since]).catch(() => []) });
@@ -23492,6 +23500,92 @@ async function awdPickLog(request, url, env, session) {
   const res = { ok: true, by: who, at };
   if (rid) await recordRequestResult(env, rid, res);
   return J(res);
+}
+// ↩ Owner (2026-12-09): "under each tab I want the history, and I can CANCEL it — if they make a mistake I just cancel and everything goes back to normal".
+// Admin / Owner only. Each history line's ↩ undoes exactly what that line did — never deletes a record, every cancel kept (who / when / why):
+//  pick (📦 Scan for Whole Box / 🏷 Pick for Relabeling, by pick-log id): grabbed → that spot's Stock Out is cancelled (Verified → the same ↩ Cancel as
+//    Inventory → History: the cases go back, a reversing line with before → after; Pending → rejected, nothing was taken off yet); pallet → the box OFF
+//    that pallet; to packing room → the box back to "not picked".
+//  box (🔍 Box check, by box-scan id — only the box's newest step): the box back to "scan it again" (off its pallet / packing room / set aside).
+//  recount (🔢, by sscc): the recount is freed (can be done again) and the box OFF its pallet. The case taken for it stays taken (its Stock Out is
+//    cancelled from 📦 / Inventory → History when the case goes back on the shelf).
+//  relabel (♻ Pack for Relabeling, by id): those labels cancelled.
+async function awdUndo(request, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  const roles = (session && session.roles) || [];
+  if (!(roles.includes('admin') || roles.includes('owner'))) return J({ ok: false, error: 'Only Admin / Owner can cancel a step' }, 403);
+  const b = await request.json().catch(() => ({})), t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const who = t(session.displayName || session.username || '?', 40), now = new Date().toISOString(), why = t(b.why, 150) || 'mistake';
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_box_scan (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, sscc TEXT, shipment TEXT, seq TEXT, part TEXT,
+    product_part TEXT, kind TEXT, pallet INTEGER, note TEXT)`).run();
+  const lastScan = ss => env.DB.prepare('SELECT * FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
+  const boxBack = async (r, what) => { // the box → "scan it again" (kind 'off' = not on a pallet, waiting — the same as 📤)
+    await env.DB.prepare('INSERT INTO awd_box_scan (at, by_user, sscc, shipment, seq, part, product_part, kind, pallet, note) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .bind(now, who, r.sscc, r.shipment || '', r.seq || '', r.part || '', r.product_part || '', 'off', null, ('↩ cancelled' + (what ? ' ' + what : '') + ' by ' + who + ': ' + why).slice(0, 200)).run(); };
+  const kind = t(b.kind, 10);
+  if (kind === 'pick') {
+    await env.DB.prepare('ALTER TABLE awd_pick_log ADD COLUMN undone_at TEXT').run().catch(() => {}); await env.DB.prepare('ALTER TABLE awd_pick_log ADD COLUMN undone_by TEXT').run().catch(() => {});
+    const r = await env.DB.prepare('SELECT * FROM awd_pick_log WHERE id = ?').bind(parseInt(b.id, 10) || 0).first().catch(() => null);
+    if (!r) return J({ ok: false, error: 'That step is not in the history' }, 404);
+    if (r.undone_at) return J({ ok: false, error: 'Cancelled already by ' + (r.undone_by || '?') + ' ' + r.undone_at }, 409);
+    let done = '';
+    if (r.step === 'grabbed') {
+      const tag = r.mode === 'pickrl' ? '[PICK FOR RELABELING: box ' : '[WHOLE BOX: box ', since = new Date(Date.parse(r.at || now) - 2 * 864e5).toISOString();
+      const outs = (await d1All(env, `SELECT id, status, cases, part_num, location, notes FROM inventory_log WHERE type = 'OUT' AND cancelled_at IS NULL AND COALESCE(status,'') != 'Rejected'
+        AND timestamp >= ? AND notes LIKE ? AND notes LIKE ? AND notes LIKE ?`, [since, '%' + tag + '%', '%Amazon Box%' + (r.seq || '') + '%', '%[AWD:%' + (r.shipment || '') + '%']).catch(() => []))
+        .filter(o => !r.box_part || String(o.part_num || '').toUpperCase() === String(r.box_part).toUpperCase());
+      if (!outs.length) return J({ ok: false, error: 'No Stock Out found for this grab (cancelled already?) — check Inventory → History' }, 404);
+      const msgs = [];
+      for (const o of outs) {
+        if (o.status === 'Verified') {
+          const res = await (await inventoryCancelEntry(new Request('https://x/inventory/cancel-entry', { method: 'POST', body: JSON.stringify({ id: o.id, cancelledBy: who + ' (↩ ' + why + ')' }) }), env)).json().catch(() => ({}));
+          if (!res.ok) return J({ ok: false, error: 'Stock Out ' + o.cases + ' × ' + o.part_num + ' @ ' + o.location + ' not cancelled: ' + (res.error || '?') }, 409);
+          msgs.push(o.cases + ' × ' + o.part_num + ' @ ' + o.location + ' put back');
+        } else {
+          await env.DB.prepare("UPDATE inventory_log SET status = 'Rejected', verified_by = ?, verified_at = ?, cancelled_at = ?, cancelled_by = ? WHERE id = ?").bind(who, now, now, who + ' (↩ ' + why + ')', o.id).run();
+          msgs.push(o.cases + ' × ' + o.part_num + ' @ ' + o.location + ' (pending — rejected, nothing was taken off)');
+        }
+      }
+      done = 'Stock Out cancelled: ' + msgs.join(', ');
+    } else if (r.step === 'pallet' || r.step === 'to packing room') {
+      const now0 = await lastScan(r.sscc);
+      if (!now0 || (r.step === 'pallet' ? !(now0.kind === 'pallet' && now0.pallet === r.pallet) : now0.kind !== 'rebag'))
+        return J({ ok: false, error: 'Box ' + (r.seq || '') + ' is not ' + (r.step === 'pallet' ? 'on PALLET ' + r.pallet : 'in the packing room') + ' any more — nothing to cancel' }, 409);
+      await boxBack(now0, r.step === 'pallet' ? '(off PALLET ' + r.pallet + ')' : '(out of the packing room)');
+      done = r.step === 'pallet' ? 'Box ' + r.seq + ' off PALLET ' + r.pallet : 'Box ' + r.seq + ' back to not picked';
+    } else return J({ ok: false, error: 'Nothing to cancel for "' + r.step + '" (it changed nothing)' }, 400);
+    await env.DB.prepare('UPDATE awd_pick_log SET undone_at = ?, undone_by = ? WHERE id = ?').bind(now, who, r.id).run();
+    await env.DB.prepare('INSERT INTO awd_pick_log (at, by_user, mode, step, sscc, shipment, seq, part, loc, code, box_part, cases, pallet, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(now, who, r.mode, 'cancelled', r.sscc || '', r.shipment || '', r.seq || '', r.part || '', r.loc || '', '', r.box_part || '', r.cases || null, r.pallet || null, ('↩ ' + r.step + ': ' + done + ' — ' + why).slice(0, 300)).run();
+    return J({ ok: true, done });
+  }
+  if (kind === 'box') {
+    const r = await env.DB.prepare('SELECT * FROM awd_box_scan WHERE id = ?').bind(parseInt(b.id, 10) || 0).first().catch(() => null);
+    if (!r) return J({ ok: false, error: 'That step is not in the history' }, 404);
+    const now0 = await lastScan(r.sscc);
+    if (!now0 || now0.id !== r.id) return J({ ok: false, error: 'Box ' + (r.seq || '') + ' has a newer step — cancel that one first' }, 409);
+    if (r.kind === 'off') return J({ ok: false, error: 'Box ' + (r.seq || '') + ' is waiting to be scanned already — nothing to cancel' }, 400);
+    await boxBack(r, r.kind === 'pallet' ? '(off PALLET ' + r.pallet + ')' : '(' + r.kind + ')');
+    return J({ ok: true, done: 'Box ' + (r.seq || '') + ' back to "scan it again"' + (r.kind === 'pallet' ? ' — off PALLET ' + r.pallet : '') });
+  }
+  if (kind === 'recount') {
+    await awdRecountTables(env);
+    const ss = awdBoxKey(t(b.sscc, 30)), row = ss ? await env.DB.prepare('SELECT * FROM awd_recount WHERE sscc = ?').bind(ss).first().catch(() => null) : null;
+    if (!row) return J({ ok: false, error: 'That recount is not there (cancelled already?)' }, 404);
+    const now0 = await lastScan(ss);
+    if (now0 && now0.kind === 'pallet') await boxBack(now0, '(recount, off PALLET ' + now0.pallet + ')');
+    await env.DB.prepare('DELETE FROM awd_recount WHERE sscc = ?').bind(ss).run();
+    await env.DB.prepare('INSERT INTO awd_recount_log (at, by_user, sscc, shipment, seq, step, detail) VALUES (?,?,?,?,?,?,?)').bind(now, who, ss, row.shipment || '', row.seq || '', 'cancelled', ('↩ by ' + who + ': ' + why).slice(0, 300)).run().catch(() => {});
+    return J({ ok: true, done: 'Recount of Box ' + (row.seq || '') + ' cancelled — it can be done again' + (now0 && now0.kind === 'pallet' ? '; off PALLET ' + now0.pallet : '') });
+  }
+  if (kind === 'relabel') {
+    const r = await env.DB.prepare('SELECT * FROM awd_relabel WHERE id = ?').bind(parseInt(b.id, 10) || 0).first().catch(() => null);
+    if (!r) return J({ ok: false, error: 'That line is not in the history' }, 404);
+    if (r.status === 'cancelled') return J({ ok: false, error: 'Cancelled already' }, 409);
+    await env.DB.prepare("UPDATE awd_relabel SET status = 'cancelled', done_by = ?, done_at = ?, note = ? WHERE id = ?").bind(who, now, ('↩ ' + why + (r.note ? ' · ' + r.note : '')).slice(0, 300), r.id).run();
+    return J({ ok: true, done: 'Labels of Box ' + (r.seq || '') + ' cancelled' });
+  }
+  return J({ ok: false, error: 'What to cancel? (pick / box / recount / relabel)' }, 400);
 }
 async function awdRecountTables(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_recount (sscc TEXT PRIMARY KEY, shipment TEXT, seq TEXT, part TEXT, units REAL, status TEXT, by_user TEXT,
