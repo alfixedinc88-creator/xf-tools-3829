@@ -18355,5 +18355,18 @@ console.log('\n📍 Scan for Whole Box / Pick for Relabeling: "I see it at ANOTH
   sq.exec("DELETE FROM master_list WHERE part_num = '966-5-6=10'; DELETE FROM awd_label_map WHERE shipment = 'STAR-ALT'; DELETE FROM awd_pick_log WHERE shipment = 'STAR-ALT'; DELETE FROM inventory_log WHERE part_num = '966-5-6=10'");
 }
 
+console.log('\n📤 Scan for Whole Box: "not on the pallet" takes off ONLY that Amazon label — never the other labels of the same SKU');
+{
+  // Owner (2026-12-09, photo: AWD label Box 3-1 of 23-3-7=25): "for the 'scan for whole case' the system keep tell us this one is already in the pallets, but
+  // we know that is not, so, we click on the not in the pallet, now then they remove all of this same SKU out from the pallet, I want when it click on the
+  // not on the pallet, it only remove that label, not all the same sku labels".
+  await post('/awd/label-map', { shipment: 'STAR-OFF1TEST', labels: [1, 2, 3].map(k => ({ sscc: '20195261169506302' + k, sku: '23-3-7= 25', part: '23-3-7=25', seq: '3-' + k, units: 20, loc: 'C2=1-2-33' })) });
+  for (const k of [1, 2, 3]) await post('/awd/box-pallet', { sscc: '20195261169506302' + k, kind: 'pallet', pallet: 4, productPart: '23-3-7=25' });
+  const off = await post('/awd/box-pallet', { sscc: '00201952611695063021', kind: 'off', note: 'not on that pallet — never scanned it' });
+  const bx = await get('/awd/box-pallet?shipment=STAR-OFF1TEST&sku=23-3-7%3D25'), st = Object.fromEntries((bx.boxes || []).map(b => [b.seq, b.kind + (b.pallet ? ' ' + b.pallet : '')]));
+  check('3 labels of 23-3-7=25 on PALLET 4 → 📤 Box 3-1 "not on the pallet" → only Box 3-1 is off; Box 3-2 and 3-3 stay on PALLET 4 (server)',
+    off.ok && st['3-1'] === 'off' && st['3-2'] === 'pallet 4' && st['3-3'] === 'pallet 4', { off, st });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
