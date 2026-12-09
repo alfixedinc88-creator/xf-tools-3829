@@ -11448,9 +11448,9 @@ console.log('\n📦 Box check → PALLET: whole case on a pallet, split / rebag 
   // A) one Amazon label of 76-6-6=10- (Box 3-2) → its 3 boxes, one row each, 👉 Box 3-2
   await scan('00301952611628550062'); const a1 = res(), s1 = step();
   await scan('76-6-6=10'); const a2 = res();
-  check('1) one Amazon label of 76-6-6=10- → ALL its 3 Amazon boxes, one row each to scan (3 labels = 3 scans), 👉 the one scanned (Box 3-2), a ✕ to close; the box 76-6-6=10 (10 × 10 = 100 pcs = a case) → "✅ WHOLE BOX — put the Amazon label on it", 👉 moves on',
+  check('1) one Amazon label of 76-6-6=10- → ALL its 3 Amazon boxes, one row each to scan (3 labels = 3 scans), 👉 the one scanned (Box 3-2), a ✕ to close; the box 76-6-6=10 (10 × 10 = 100 pcs = a case) → "✅ WHOLE BOX — put the Amazon label on it" → its PALLET now (Box 3-2 only — one label at a time, owner 2026-12-09)',
     /📦 76-6-6=10- — 3 Amazon boxes/.test(a1) && (a1.match(/class="inv-bxs-row"/g) || []).length === 3 && /👉<\/div><div style="flex:1;min-width:0"><b>Box 3-2<\/b>/.test(a1) && /Scan the BOX for Amazon box 3-2 \(3 of 3 still to scan\)/.test(s1)
-      && /class="inv-bxs-x"/.test(a1) && /✅ WHOLE BOX — put the Amazon label on it/.test(a2) && rows() === 'wait,ok,wait' && /👉<\/div><div style="flex:1;min-width:0"><b>Box 3-3<\/b>/.test(a2), { s1, a1: a1.slice(0, 300), rows: rows() });
+      && /class="inv-bxs-x"/.test(a1) && /✅ WHOLE BOX — put the Amazon label on it/.test(a2) && /🟫 Scan the PALLET label for 1 box<div[^>]*>Box 3-2</.test(a2) && /2️⃣ Scan the PALLET label/.test(step()), { s1, a1: a1.slice(0, 300), a2: a2.slice(-500) }); // one label at a time: the box → its PALLET now (owner 2026-12-09)
   // B) ⏸ still working on it (the other 2 are in another spot) → the PALLET for the 1 labeled, then closed; the other 2 wait
   B.invBxsLater(); const p1 = res(), ps1 = step(); await scan('C1=1-1-1'); const badPal = flashes.slice(-1)[0];
   await scan('PALLET-2'); const p2 = res();
@@ -11460,8 +11460,8 @@ console.log('\n📦 Box check → PALLET: whole case on a pallet, split / rebag 
   // C) later, another of its labels → the rows again: 3-2 on PALLET 2, the other 2 to scan; both scanned → straight to the PALLET; ✕ → they stay labeled
   await scan('301952611628550061'); const c1 = rows(); await scan('76-6-6=10'); await scan('76-6-6=10'); const c2 = res(), cs2 = step();
   B.invBxsClose(); const c3 = res();
-  check('3) later: any of its labels opens the same rows (3-2 on PALLET 2, 3-1 and 3-3 to scan); both scanned → every box done → 2️⃣ the PALLET at once; ✕ closes, the 2 stay "labeled, waiting for a pallet"',
-    c1 === 'wait,pallet,wait' && /🟫 Scan the PALLET label for 2 boxes/.test(c2) && /Box 3-1 · Box 3-3/.test(c2) && /2️⃣ Scan the PALLET label/.test(cs2) && c3 === '', { c1, cs2 });
+  check('3) later: any of its labels opens the same rows (3-2 on PALLET 2, 3-1 and 3-3 to scan); its box → 2️⃣ ITS PALLET at once (Box 3-1 only — one label at a time, owner 2026-12-09; a 2nd box scan there is not a pallet); ✕ closes, 3-1 stays "labeled, waiting for a pallet"',
+    c1 === 'wait,pallet,wait' && /🟫 Scan the PALLET label for 1 box<div[^>]*>Box 3-1</.test(c2) && !/Box 3-3/.test(c2.slice(c2.indexOf('Scan the PALLET label for'))) && /2️⃣ Scan the PALLET label/.test(cs2) && c3 === '', { c1, cs2, c2: c2.slice(-400) });
   // D) quantities / rebag / wrong
   await scan('301952611628550002'); await scan('72-2-2=10'); const d1 = res(), d1r = rows();
   B.invBxsFixed(0); const d2 = res(); await scan('PALLET 2'); const d3 = res();
@@ -11474,9 +11474,9 @@ console.log('\n📦 Box check → PALLET: whole case on a pallet, split / rebag 
   for (let i = 0; i < 20 && sq.prepare("SELECT COUNT(*) n FROM awd_box_scan WHERE shipment = 'STAR-PAL1'").get().n < 9; i++) await wait();
   const T = await get('/awd/box-pallet?shipment=STAR-PAL1'), hB = await get('/awd/box-pallet?sscc=301952611628550002');
   // Owner (2026-10-28): PREVIOUS PACKED boxes are scanned onto our pallets too — counted in every total, "not scanned yet" until they are
-  check('…STAR-PAL1 tally: 2 of 9 boxes on PALLET 2 (1 of the 9 PREVIOUS PACKED) with who / when; 2 labeled, waiting for a pallet (76 3-1, 3-3); 1 to recount / separate (77); 1 in the packing room; 1 not a match; 2 not scanned yet (71 and the PREVIOUS PACKED 71); box 72-2-2 history: split → ok (fixed) → PALLET 2',
-    T.ok && T.boxes === 9 && T.prev === 1 && T.onPallets === 2 && T.pallets.length === 1 && T.pallets[0].pallet === 2 && T.pallets[0].boxes.every(b => b.by === 'TS' && b.at) && T.ready.length === 2
-      && T.split.length === 1 && T.rebag.length === 1 && T.mismatch.length === 1 && T.notYet.length === 2 && T.notYet.filter(b => b.prev).length === 1 && hB.history.map(x => x.kind + (x.pallet || '')).join() === 'split,ok,pallet2' && hB.box.pallet === 2, { T, h: hB.history });
+  check('…STAR-PAL1 tally: 2 of 9 boxes on PALLET 2 (1 of the 9 PREVIOUS PACKED) with who / when; 1 labeled, waiting for a pallet (76 3-1); 1 to recount / separate (77); 1 in the packing room; 1 not a match; 3 not scanned yet (76 3-3, 71 and the PREVIOUS PACKED 71); box 72-2-2 history: split → ok (fixed) → PALLET 2',
+    T.ok && T.boxes === 9 && T.prev === 1 && T.onPallets === 2 && T.pallets.length === 1 && T.pallets[0].pallet === 2 && T.pallets[0].boxes.every(b => b.by === 'TS' && b.at) && T.ready.length === 1
+      && T.split.length === 1 && T.rebag.length === 1 && T.mismatch.length === 1 && T.notYet.length === 3 && T.notYet.filter(b => b.prev).length === 1 && hB.history.map(x => x.kind + (x.pallet || '')).join() === 'split,ok,pallet2' && hB.box.pallet === 2, { T, h: hB.history });
   // the tally on the card + 🖨 PALLET labels + offline-safe (one guard per entry) + 🧩 check marks
   // 📷 Owner (2026-10-27): "keep a record of what is in which pallet — in photos like the boxes, easy to see"
   await get('/inventory/lookup?code=76-6-6=10'); sq.prepare("INSERT OR REPLACE INTO product_photo (base_sku, url) VALUES ('76-6-6', 'https://img.example/76.jpg')").run();
@@ -11484,7 +11484,7 @@ console.log('\n📦 Box check → PALLET: whole case on a pallet, split / rebag 
   const pH = gP('inv-bc-pallets').innerHTML, pal2 = pH.slice(pH.indexOf('🟫 PALLET 2'), pH.indexOf('</details>', pH.indexOf('🟫 PALLET 2')));
   check('…the card shows each PALLET as a panel of photos (🟫 PALLET 2 — 2 boxes · 2 part #s: 76-6-6=10 with its photo, 1 box (3-2), who / when; 72-2-2=10 📦 no photo), labeled-waiting / recount / packing room / not a match the same way; 🖨 Print PALLET labels; 🧩',
     /📦 STAR-PAL1: 2 of 9 boxes on pallets <span[^>]*>\(1 of them PREVIOUS PACKED — scanned onto a pallet too\)/.test(pH) && /🟫 PALLET 2 — 2 Amazon boxes · <b>[\d.]+<\/b> of our cases? · 2 part #s/.test(pH) /* owner 2026-10-27: Amazon boxes AND our cases */ && /<img src="https:\/\/img\.example\/76\.jpg"/.test(pal2) && /76-6-6=10<\/b><div><b style="font-size:13px">1<\/b> Amazon box( = <b>[\d.]+<\/b> cs)? <span[^>]*>\(3-2\)/.test(pal2)
-      && /72-2-2=10/.test(pal2) && /TS · /.test(pal2) && (pal2.match(/class="inv-bc-ptile"/g) || []).length === 2 && /✅ 2 labeled, waiting for a pallet/.test(pH) && /✂ 1 to recount \/ separate/.test(pH) && /🏷 1 in the packing room to rebag/.test(pH) && /❌ 1 not a match/.test(pH)
+      && /72-2-2=10/.test(pal2) && /TS · /.test(pal2) && (pal2.match(/class="inv-bc-ptile"/g) || []).length === 2 && /✅ 1 labeled, waiting for a pallet/.test(pH) && /✂ 1 to recount \/ separate/.test(pH) && /🏷 1 in the packing room to rebag/.test(pH) && /❌ 1 not a match/.test(pH)
       && /JsBarcode\(sv, 'PALLET-' \+ n/.test(ihP) && /id="inv-bc-plabels"/.test(ihP) && /sel: '#inv-bc-pallets, #inv-bc-plabels'/.test(rfP2(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), pal2.slice(0, 600));
   // 🏷 / ✂ Owner (2026-10-28): "total how many relabel, how many to recount the quantities; each pallet with how many relabel and recount in it or not"
   check('…totals: 🏷 1 to RELABEL (1 still in the packing room — 73-3-3), ✂ 2 to RECOUNT (1 still to do — 77-7-7, 1 done and on a pallet — 72-2-2); PALLET 2 says "✂ 1 recounted" (72-2-2), its tile too; a pallet with none says "no relabel / recount"',
@@ -11540,6 +11540,14 @@ console.log('\n🟫 Box check: a PALLET scan takes ONLY the box(es) checked just
   check('label 3-3 → its box → the PALLET step says "for the 1 box" (Box 3-3 only, not 3-1 / 3-2 labeled earlier) → PALLET 4 has ONLY Box 3-3; 3-1 and 3-2 stay ✅ waiting for their own pallet',
     /for the 1 box with the Amazon label on/.test(st) && /Box 3-3</.test(rs) && !/Box 3-1/.test(rs.slice(rs.indexOf('Scan the PALLET label for'))) && c.kind === 'pallet' && c.pallet === 4 && a.kind === 'ok' && !a.pallet && b2.kind === 'ok' && !b2.pallet,
     { st, a, b2, c });
+  // Owner (2026-12-09): "we remove one from the pallet and it removes all labels from the pallet — remove only that one, treat each label as an
+  // individual one": 3 labels on PALLET 9 → 📤 take ONE off (Box check's 📤 / Scan for Whole Box's 📤 both send just that label) → the other 2 stay on PALLET 9
+  for (const ss of ['301952611628550301', '301952611628550302']) await post('/awd/box-pallet', { sscc: ss, kind: 'pallet', pallet: 9, productPart: '83-3-3=10' }); // Box 3-3 is on PALLET 4 (above)
+  const off = await post('/awd/box-pallet', { sscc: '301952611628550302', kind: 'off', note: 'not on that pallet' });
+  const after = ['301952611628550301', '301952611628550302', '301952611628550303'].map(last), T9 = await get('/awd/box-pallet?shipment=STAR-PALQ'), p9 = (T9.pallets || []).find(x => x.pallet === 9) || { boxes: [] };
+  check('📤 one label taken OFF PALLET 9 (Box 3-1 + 3-2 on it) → only that one (Box 3-2) is off; Box 3-1 stays on PALLET 9, Box 3-3 on PALLET 4; the phones\' 📤 buttons send only the one label',
+    off.ok && after[0].kind === 'pallet' && after[0].pallet === 9 && after[1].kind === 'off' && after[2].kind === 'pallet' && after[2].pallet === 4 && p9.boxes.map(b => b.seq).sort().join() === '3-1'
+      && /invBcKeep\(b\.sscc, \{ shipment: S\.ship, seq: b\.seq, part: b\.part \|\| S\.part \}, 'off'/.test(ihQ) && /body: JSON\.stringify\(\{ sscc: o\.sscc, shipment: o\.shipment, seq: o\.seq, part: o\.part, kind: 'off'/.test(ihQ), { after, p9: p9.boxes.map(b => b.seq) });
   sq.exec("DELETE FROM master_list WHERE name = 'pal q'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-PALQ'; DELETE FROM awd_label_map WHERE shipment = 'STAR-PALQ'");
 }
 
@@ -11568,9 +11576,12 @@ console.log('\n🟫 Box check: another SKU\'s label first → the PALLET for the
   // a box labeled earlier and left without a pallet (any phone) → 🟫 Put these on a PALLET → one scan
   await post('/awd/box-pallet', { sscc: '301952611628550082', kind: 'ok', productPart: '81-1-1=10' });
   B.invBcPallets(); await wait(); await wait(); const pH = gY('inv-bc-pallets').innerHTML;
-  B.invBcBulkPallet(); const s2 = gY('inv-bc-step').textContent; await scan('C1=1-1-1'); const f2 = flashes.slice(-1)[0]; await scan('PALLET-1'); await wait(); await wait(); const n3 = onP();
-  check('…a box with the Amazon label on but no pallet (2-2): "✅ 1 labeled, waiting for a pallet" + 🟫 Put these 1 on a PALLET → "Scan the PALLET label for these 1 box"; not a pallet label → said; PALLET-1 → PALLET 1 has 3',
-    /✅ 1 labeled, waiting for a pallet/.test(pH) && /🟫 Put these 1 on a PALLET/.test(pH) && /Scan the PALLET label for these 1 box/.test(s2) && /not a PALLET label/.test(f2) && n3 === 3, { s2, f2, n3 });
+  // one label at a time (owner 2026-12-09): 🟫 Put these on a PALLET → each box's Amazon label → ITS pallet (was: one PALLET scan for all of them)
+  B.invBcBulkPallet(); const s2 = gY('inv-bc-step').textContent; await scan('C1=1-1-1'); const f2 = flashes.slice(-1)[0]; await scan('PALLET-1'); const f2b = flashes.slice(-1)[0], n2b = onP();
+  await scan('301952611628550082'); const s2c = gY('inv-bc-step').textContent; await scan('PALLET-1'); await wait(); await wait(); const n3 = onP(), r3 = gY('inv-bc-res').innerHTML;
+  check('…a box with the Amazon label on but no pallet (2-2): "✅ 1 labeled, waiting for a pallet" + 🟫 Put these 1 on a PALLET → "Scan the AMAZON label of one of these 1 box — then its PALLET"; not a pallet label / a PALLET before its label → said, nothing put on; its label → "Scan the PALLET Box 2-2 goes on" → PALLET-1 → PALLET 1 has 3',
+    /✅ 1 labeled, waiting for a pallet/.test(pH) && /🟫 Put these 1 on a PALLET/.test(pH) && /Scan the AMAZON label of one of these 1 box — then its PALLET/.test(s2) && /not a PALLET label/.test(f2) && /Scan the Amazon label of the box first/.test(f2b) && n2b === 2
+      && /2️⃣ Scan the PALLET Box 2-2 goes on/.test(s2c) && n3 === 3 && /✅ Box 2-2 on PALLET 1/.test(r3), { s2, f2, f2b, s2c, n3 });
   check('…✕ on a SKU with labeled boxes and no pallet asks first (never silent); 📦 Next box clears the 🟫 one-scan step',
     /has' : 'es have'\) \+ ' the Amazon label on but NO PALLET scanned/.test(ihY) && /BXC\.bulk = null; BXS = null;/.test(ihY), null);
   // Owner (2026-10-28): "what happens if I double scan? send out the warning: already scanned by when and who and which pallet, and total how
@@ -11704,11 +11715,12 @@ console.log('\n⚡ Box check: one trip opens the label (boxes + the item\'s barc
   B.invBoxCheckScan('00401952611628550001'); for (let i = 0; i < 30 && !/inv-bxs-row/.test(gF('inv-bc-res').innerHTML); i++) await new Promise(r => setTimeout(r, 50));
   const opened = urls.filter(u => /label-map|box-pallet\?(shipment|open)/.test(u)).length;
   urls.length = 0;
-  B.invBoxCheckScan('10850079100018'); B.invBoxCheckScan('10850079100018'); B.invBoxCheckScan('850079100011'); // 3 boxes, back to back — no waiting
-  for (let i = 0; i < 30 && !/🟫 Scan the PALLET label for 3 boxes/.test(gF('inv-bc-res').innerHTML); i++) await new Promise(r => setTimeout(r, 50));
+  B.invBoxCheckScan('10850079100018'); // the box (its outside UPC) — known on the phone, no waiting
+  for (let i = 0; i < 30 && !/🟫 Scan the PALLET label for 1 box/.test(gF('inv-bc-res').innerHTML); i++) await new Promise(r => setTimeout(r, 50));
   const h = gF('inv-bc-res').innerHTML, looked = urls.filter(u => /inventory\/lookup|label-map/.test(u)).length;
-  check('…the label opened with 1 trip; then 3 boxes scanned right after each other (outside UPC ×2, inside bag UPC) → all 3 "whole box" in order, straight to the PALLET for 3 boxes — none of them asked the server what the barcode is',
-    opened === 1 && looked === 0 && /🟫 Scan the PALLET label for 3 boxes/.test(h) && /Box 3-1 · Box 3-2 · Box 3-3/.test(h), { opened, looked, urls, h: h.slice(0, 300) });
+  // one label at a time (owner 2026-12-09): the box → ITS pallet right away (was: 3 boxes back to back, then one pallet for all 3)
+  check('…the label opened with 1 trip; its box (outside UPC, known on the phone) → "whole box" → straight to the PALLET for that 1 box — it did not ask the server what the barcode is',
+    opened === 1 && looked === 0 && /🟫 Scan the PALLET label for 1 box/.test(h), { opened, looked, urls, h: h.slice(0, 300) });
   B.invBoxCheckReset(); await new Promise(r => setTimeout(r, 300));
   sq.exec("DELETE FROM master_list WHERE base_sku = '791-1-1'; DELETE FROM upc WHERE base_sku = '791-1-1'; DELETE FROM awd_label_map WHERE shipment = 'STAR-FAST1'; DELETE FROM awd_box_scan WHERE shipment = 'STAR-FAST1'");
 }
@@ -14861,17 +14873,20 @@ console.log('\n🏷 FBA box labels: the box ID (FBA19X…U000041) is the box\'s 
   const it = { partNum: '61-1-1=10', forPart: '61-1-1=10', dest: 'company', awdKind: 'full', location: 'C2=1-1-1', cases: '2' };
   run.maybe(it, 2); const opened = /✅ FULL CASE — Amazon label → pallet/.test(html.m) && /1️⃣ Scan the AMAZON box label 1 of 2/.test(html.m);
   run.maybe({ partNum: 'X', dest: 'company', awdKind: 'label' }, 1); const notForLabel = run.get().item === it;
+  // Owner (2026-12-09): "treat each label as an individual one — every tab" → label → ITS pallet, then the next label → its pallet (was: all labels, then one pallet)
   run.scan('00201952611628557703'); await settle(); const wrong = html.m;
   run.scan('00201952611628557701'); await settle(); const ok1 = html.m;
+  run.scan('PALLET 4'); await settle(); const p1 = html.m;
   run.scan('00201952611628557701'); await settle(); const twice = html.m;
   run.scan('00201952611628557702'); await settle(); const ok2 = html.m;
-  run.scan('PALLET 4'); await settle();
-  const pal = await get('/awd/box-pallet?shipment=FBAPSPT1'), on4 = (((pal.pallets || []).find(x => x.pallet === 4) || {}).boxes || []).map(b => b.seq).sort().join();
-  check('after the 2 boxes of a ✅ full case line are scanned: "Scan the AMAZON box label 1 of 2" opens (not for a 🏷 line); a label of another part # → ❌ WRONG LABEL; the same label twice → said; the right ones → ✓ Box 1-1 / 1-2, then "Scan the PALLET"',
-    opened && notForLabel && /❌ WRONG LABEL — this Amazon label is for <span[^>]*>62-2-2=5<\/span>/.test(wrong) && /✓ Right label — Box 1-1/.test(ok1) && /scanned already/.test(twice)
-      && /✓ Right label — Box 1-2[^<]*now scan the PALLET/.test(ok2) && /2️⃣ Scan the PALLET/.test(ok2), { wrong: wrong.slice(0, 300), ok2: ok2.slice(0, 300) });
-  check('…PALLET 4 → both boxes kept on PALLET 4 (like 🔍 Box check: label on → on the pallet, who / when), the Pull List line says [ON PALLET 4: 2 Amazon boxes 1-1, 1-2]; a box already on a pallet is refused next time',
-    on4 === '1-1,1-2' && /\[ON PALLET 4: 2 Amazon boxes 1-1, 1-2\]/.test(it.scanNote || '') && flashes.some(f => /2 boxes of 61-1-1=10 on PALLET 4/.test(f)) && kept.filter(k => k === 'pallet').length === 2, { on4, note: it.scanNote, pal: pal.pallets });
+  run.scan('PALLET 5'); await settle();
+  const pal = await get('/awd/box-pallet?shipment=FBAPSPT1'), onP = n => (((pal.pallets || []).find(x => x.pallet === n) || {}).boxes || []).map(b => b.seq).sort().join();
+  check('after the 2 boxes of a ✅ full case line are scanned: "Scan the AMAZON box label 1 of 2" opens (not for a 🏷 line); a label of another part # → ❌ WRONG LABEL; the right one → ✓ Box 1-1 → "Scan the PALLET Box 1-1 goes on"; PALLET 4 → next label; the same label again → said; Box 1-2 → its own PALLET',
+    opened && notForLabel && /❌ WRONG LABEL — this Amazon label is for <span[^>]*>62-2-2=5<\/span>/.test(wrong) && /✓ Right label — Box 1-1[^<]*now scan the PALLET it goes on/.test(ok1) && /2️⃣ Scan the PALLET Box 1-1 goes on/.test(ok1)
+      && /✅ Box 1-1 on PALLET 4 — next Amazon label/.test(p1) && /1️⃣ Scan the AMAZON box label 2 of 2/.test(p1) && /scanned already/.test(twice)
+      && /✓ Right label — Box 1-2[^<]*now scan the PALLET/.test(ok2) && /2️⃣ Scan the PALLET Box 1-2 goes on/.test(ok2), { wrong: wrong.slice(0, 300), p1: p1.slice(0, 400), ok2: ok2.slice(0, 300) });
+  check('…each box on ITS pallet: Box 1-1 on PALLET 4, Box 1-2 on PALLET 5 (like 🔍 Box check: who / when); the Pull List line says [ON PALLET 4: Amazon box 1-1] [ON PALLET 5: Amazon box 1-2]; done → the window closes; a box already on a pallet is refused next time',
+    onP(4) === '1-1' && onP(5) === '1-2' && /\[ON PALLET 4: Amazon box 1-1\] \[ON PALLET 5: Amazon box 1-2\]/.test(it.scanNote || '') && flashes.some(f => /Box 1-2 of 61-1-1=10 on PALLET 5/.test(f)) && kept.filter(k => k === 'pallet').length === 2 && html.m === '', { on4: onP(4), on5: onP(5), note: it.scanNote, pal: pal.pallets });
   run.open(it, 1); run.scan('00201952611628557701'); await settle();
   check('…the same label scanned again later → "⚠ Box 1-1 is already on PALLET 4"', /already on PALLET 4/.test(html.m), html.m.slice(0, 200));
   check('page: both "all boxes scanned" paths of the Pull List grab scan call invPspMaybe (only ✅ full case Big Company lines)', (ih3.match(/invPspMaybe\(it, S\.need\);/g) || []).length === 2 && /it\.dest === 'company' && it\.awdKind === 'full'/.test(ih3), null);
@@ -16278,11 +16293,13 @@ console.log('\n🅰 Box check STOPS a box whose bags need Amazon\'s label: scan 
   await scan('810000000017'); const h3 = res(), r3 = rows();
   check('…a bag with OUR UPC scanned (810000000017) → ❌ "That is NOT Amazon\'s label — it is a UPC: this bag has OUR barcode", still stopped, still ⬜', /class="inv-bxs-amz-bad"[\s\S]*NOT Amazon's label[\s\S]*this bag has OUR barcode/.test(h3) && /inv-bxs-amz-stop/.test(h3) && r3 === 'wait,wait', { r3 });
   await scan('X00AAAAAA1'); await wait(); const h4 = res(), r4 = rows(), sv4 = await last('301952611628559081');
-  check('…a bag with Amazon\'s FNSKU X00AAAAAA1 → ✅ AMAZON LABEL on the bags ✓; the box is ✅ (kept on the server with "AMZ✓ bag X00AAAAAA1", who)', /✅ AMAZON LABEL on the bags ✓/.test(h4) && r4 === 'ok,wait' && sv4.kind === 'ok' && /AMZ✓ bag X00AAAAAA1/.test(sv4.note) && sv4.by_user, { r4, sv4 });
-  await scan('978-1-1=10'); B.invBxsAmzRebag(); await wait(); const r5 = rows(), sv5 = await last('301952611628559082');
-  check('…Box 2-2: STOP → "🏷 The bags have OUR UPC → PACKING ROOM" → the box goes to the packing room (kept: "🅰 needs Amazon label X00AAAAAA1 on every bag")', r5 === 'ok,rebag' && sv5.kind === 'rebag' && /needs Amazon label X00AAAAAA1 on every bag/.test(sv5.note), { r5, sv5 });
-  B.invBxsFixed(1); const h6 = res(), r6 = rows(); await scan('X00AAAAAA1'); await wait(); const r7 = /Scan the PALLET label for 2 boxes/.test(res()) ? 'pallet-step' : rows(), sv7 = await last('301952611628559082');
-  check('…relabeled → ✓ Fixed does NOT pass it by itself: STOP again until one bag is scanned → X00AAAAAA1 → ✅ (AMZ✓) → both boxes ✅ → scan the PALLET for 2 boxes', /inv-bxs-amz-stop/.test(h6) && r6 === 'ok,rebag' && r7 === 'pallet-step' && sv7.kind === 'ok' && /AMZ✓/.test(sv7.note), { r6, r7, sv7 });
+  check('…a bag with Amazon\'s FNSKU X00AAAAAA1 → ✅ AMAZON LABEL on the bags ✓; the box is ✅ (kept on the server with "AMZ✓ bag X00AAAAAA1", who) → its PALLET now (one label at a time, owner 2026-12-09)', /✅ AMAZON LABEL on the bags ✓/.test(h4) && /🟫 Scan the PALLET label for 1 box/.test(h4) && sv4.kind === 'ok' && /AMZ✓ bag X00AAAAAA1/.test(sv4.note) && sv4.by_user, { h4: h4.slice(-500), sv4 });
+  await scan('PALLET-3'); await wait(); const sv4p = await last('301952611628559081'); // Box 2-1 on PALLET 3 — the bag check goes with it
+  await scan('00301952611628559082'); await scan('978-1-1=10'); B.invBxsAmzRebag(); await wait(); const r5 = rows(), sv5 = await last('301952611628559082');
+  check('…Box 2-1 on PALLET 3 keeps "AMZ✓" (never listed as passed with no bag check); Box 2-2: STOP → "🏷 The bags have OUR UPC → PACKING ROOM" → the box goes to the packing room (kept: "🅰 needs Amazon label X00AAAAAA1 on every bag")',
+    sv4p.kind === 'pallet' && sv4p.pallet === 3 && /AMZ✓/.test(sv4p.note) && r5 === 'pallet,rebag' && sv5.kind === 'rebag' && /needs Amazon label X00AAAAAA1 on every bag/.test(sv5.note), { sv4p, r5, sv5 });
+  B.invBxsFixed(1); const h6 = res(), r6 = rows(); await scan('X00AAAAAA1'); await wait(); const r7 = /Scan the PALLET label for 1 box/.test(res()) ? 'pallet-step' : rows(), sv7 = await last('301952611628559082');
+  check('…relabeled → ✓ Fixed does NOT pass it by itself: STOP again until one bag is scanned → X00AAAAAA1 → ✅ (AMZ✓) → its PALLET (1 box)', /inv-bxs-amz-stop/.test(h6) && r6 === 'pallet,rebag' && r7 === 'pallet-step' && sv7.kind === 'ok' && /AMZ✓/.test(sv7.note), { r6, r7, sv7 });
   B.invBxsClose && B.invBxsClose(); await wait();
   await scan('00301952611628559091'); const h8 = res();
   check('🅰 the box put on PALLET 1 before the tick: its label → "AMAZON LABEL on every BAG" + "🛑 1 box is already on a pallet with NO bag check: Box 1-1 (PALLET 1) — 📤 take it off → check the bags"',
@@ -17099,7 +17116,7 @@ console.log('\n⚡ Box check: fast scans never lost (while the label opens → w
       && /\}\)\.then\(function\(\) \{ flush\(true\); \}, function\(e\) \{ flush\(false\);/.test(ih) && /could not be used — scan ' \+ \(q\.length === 1 \? 'it' : 'them'\) \+ ' again/.test(ih), null);
   check('…the PALLET scanned while the last boxes are still being checked goes in line after them (never checked as a box); the pallet\'s boxes are sent all at once (Promise.all), not one after another',
     /if \(invBcPalletNo\(v\)\) \{ var S0 = BXS; S0\.q = \(S0\.q \|\| Promise\.resolve\(\)\)\.then\(function\(\) \{ if \(BXS === S0\) return window\.invBxsPallet\(v\); \}\)/.test(ih)
-      && (ih.match(/Promise\.all\(L\.map\(function\(b\) \{ return invBcKeep\(b\.sscc/g) || []).length === 2 && !/L\.reduce\(function\(pr, b\) \{ return pr\.then\(function\(\) \{ return invBcKeep\(b\.sscc, \{ shipment: (S\.ship|BXC\.ship)/.test(ih), null);
+      && (ih.match(/Promise\.all\(L\.map\(function\(b\) \{ return invBcKeep\(b\.sscc/g) || []).length === 1 /* 🟫 Put these on a PALLET is one label at a time now (owner 2026-12-09) */ && /invBcKeep\(b\.sscc, \{ shipment: BXC\.ship \|\| '', seq: b\.seq, part: b\.part \}, 'pallet'/.test(ih) && !/L\.reduce\(function\(pr, b\) \{ return pr\.then\(function\(\) \{ return invBcKeep\(b\.sscc, \{ shipment: (S\.ship|BXC\.ship)/.test(ih), null);
 }
 
 // Owner (2026-12-05, photo: "❌ Box 5-1 (201-2-6=2XX, STAR-…) is NOT on your Scan for Recount list" — "why showing this? this label is recount?")
