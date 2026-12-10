@@ -142,6 +142,7 @@ document.addEventListener('input', function (e) {
         { key: 'pkhist', label: '…🕘 History under 📦 Scan for Whole Box / 🏷 Pick for Relabeling', sel: '#inv-wb-hist, #inv-pr-hist' },
         { key: 'relabel', label: '♻ Pack for Relabeling (Amazon label + the box → 💾 Save to print on the UPC Barcodes PC)', sel: '#inv-relabel-card' },
         { key: 'workhist', label: '…🕘 History · 🏆 Top 3 under ♻ Pack for Relabeling / 🔢 Scan for Recount', sel: '#inv-rcn-hist, #inv-rl-hist' },
+        { key: 'scanprint', label: '🖨 Scan to Print labels (the Amazon box label → its bag labels: 🅰 Amazon FNSKU or our UPC → 💾 Save to print on the UPC Barcodes PC)', sel: '#inv-scanprint-card' },
         { key: 'recount', label: '🔢 Scan for Recount (✂ recount spots: label → outside box → bag → count → seal → pallet, one person per label)', sel: '#inv-recount-card' },
         { key: 'rcnnf', label: '…✗ None found here (Scan for Recount: the spot on 🔍 Audit → another spot)', sel: '.inv-rcn-nf' },
         { key: 'rcnsome', label: '…⚠ Only some boxes here (Scan for Recount: the rest from another spot)', sel: '.inv-rcn-some' },

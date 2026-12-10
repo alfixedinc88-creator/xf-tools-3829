@@ -15087,8 +15087,8 @@ console.log('\n🏷 UPC page: Amazon label only when WE chose it (not every X0�
   const got = M.map(m => m.partNum + ':' + (m.fnsku || '-'));
   check('Load Barcodes: 🅰 Amazon\'s label only for a listing on the Amazon-barcode list / ✅ in the Shipment Builder — an X0… Amazon gave a listing we pack with OUR UPC (30-3-4=10X X004T64YD1) and a ☐ saved one get none',
     got.join(' ') === '23-1-4=10:X0055L6QW1 30-3-4=10X:- 40-1-1=5:X00SAV0001 50-1-1=5:-', got);
-  check('…the box-scan card (scan the Amazon box label) uses the same rule (upcAmzOn), the label\'s X0… only when the list can\'t be read',
-    /var amzOn = am \? upcAmzOn\(hit\) : \/\^X0\/\.test\(fn\);/.test(uh) && /fnsku: fn, amz: amzOn && \/\^X0\/\.test\(fn\) \}/.test(uh) && /var amz = x\.amz != null \? !!x\.amz/.test(uh));
+  check('…the box-scan card (scan the Amazon box label) uses the same rule (upcAmzOn), the label\'s X0… only when the list can\'t be read — or (owner 2026-12-10) when not ticked either way and NO bag UPC of ours is on file',
+    /var amzOn = am \? \(hit && hit\.choice \? upcAmzOn\(hit\) : !row && \/\^X0\/\.test\(fn\)\) : \/\^X0\/\.test\(fn\);/.test(uh) && /fnsku: fn, amz: amzOn && \/\^X0\/\.test\(fn\) \}/.test(uh) && /var amz = x\.amz != null \? !!x\.amz/.test(uh));
   const awdP = uh.slice(uh.indexOf('<div id="upc-panel-awd"'), uh.indexOf('<!-- /upc-panel-awd -->')), mainP = uh.slice(uh.indexOf('<div id="upc-panel-main">'), uh.indexOf('<!-- /upc-panel-main -->'));
   check('…tabs 🏷️ UPC Barcodes / 📦 Big Company Shipment: AWD shipments ready + scan the Amazon box label + 🔎 search in the AWD tab; Type & Print, Search, Upload, Saved, Scan & Verify, AWD Label Match stay in UPC Barcodes',
     /id="upc-tab-main"[^>]*onclick="upcTab\('main'\)"/.test(uh) && /id="upc-tab-awd"[^>]*onclick="upcTab\('awd'\)">📦 Big Company Shipment</.test(uh) // owner 2026-11-21: named Big Company Shipment
@@ -17297,7 +17297,7 @@ console.log('\n📦 Scan for Whole Box / 🏷 Pick for Relabeling / ♻ Pack for
   check('…the tabs: 📦 Scan for Whole Box · 🏷 Pick for Relabeling · ♻ Pack for Relabeling (renamed) · 🔢 Scan for Recount (each shows only its card); ✅ full case / 🏷 need labeling spots are not on the Stock Out Pull List (a note says where they are; ➕ Put on my Pull List says "No need — just scan…"); the labels print by area and spot (C1 labels together); 🧩 check marks; /awd/pick-log is an outbox path',
     /id="bco-sub-whole" onclick="invBcoSub\('whole'\)">📦 Scan for Whole Box/.test(inv) && /id="bco-sub-pickrl" onclick="invBcoSub\('pickrl'\)">🏷 Pick for Relabeling/.test(inv) && /id="bco-sub-relabel" onclick="invBcoSub\('relabel'\)">♻ Pack for Relabeling/.test(inv)
       && /body\.inv-bco\[data-bco="whole"\] #inv-wholebox-card \{ display:block !important; \}/.test(inv) && /body\.inv-bco\[data-bco="pickrl"\] #inv-pickrl-card \{ display:block !important; \}/.test(inv)
-      && /SUBS = \['pick', 'awd', 'label', 'item', 'box', 'whole', 'pickrl', 'relabel', 'recount'\]/.test(inv) && /whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card'/.test(inv)
+      && /SUBS = \['pick', 'awd', 'label', 'item', 'box', 'whole', 'pickrl', 'relabel', 'recount', 'print'\]/.test(inv) && /whole: 'inv-wholebox-card', pickrl: 'inv-pickrl-card'/.test(inv)
       && /!\(x && x\.dest === 'company' && \(x\.awdKind === 'full' \|\| x\.awdKind === 'label'\)\) \/\* 📦 ✅ full case \/ 🏷 need labeling → their own tabs \*\/ && invPullTab/.test(inv)
       && /on the <u>📦 Scan for Whole Box<\/u> tab/.test(inv) && /on the <u>🏷 Pick for Relabeling<\/u> tab/.test(inv) && /No need — just scan one of their Amazon labels/.test(inv)
       && /key: 'whole'[^\n]*sel: '#inv-wholebox-card'/.test(xa) && /key: 'pickrl'[^\n]*sel: '#inv-pickrl-card'/.test(xa) && /key: 'pkhint'[^\n]*sel: '#inv-pull-pk-hint'/.test(xa) && /OUTBOX_PATHS\.add\('\/awd\/pick-log'\)/.test(wk), null);
@@ -18501,6 +18501,59 @@ console.log('\n📍 Every scan tab: "No spot to grab" still lets them say where 
   check('server: the "📍 found here — on record" line takes nothing off (3 → 3 cases), is on 🔍 Audit (found here, on record: "📍 Found HERE (the spot the app gave had none)"), and Stock Out does NOT send people there last (only None Found spots)',
     c0 === 3 && c1 === 3 && /1 × 77-4-4=50 used for Amazon Box 1-1/.test(nf.foundHere || '') && nf.foundOnRecord === true && /\.filter\(x => !x\.checked && !x\.foundHere\)/.test(wsrc) && /📍 Found HERE \(the spot the app gave had none\)/.test(ih)
       && /\[FOUND HERE — ON RECORD: ' \+ take \+ ' × ' \+ P/.test(ih), { c0, c1, nf });
+}
+
+// Owner (2026-12-10, photo of an AWD box label): "one more tab to scan and print the Amazon labels or our own UPC labels for our package — they scan
+// the Big Company label and we save it to print on the UPC Barcodes PC (Big Company Shipment)"; "on the label's right-hand side our UPC is there —
+// if it's the Amazon barcode, the Amazon barcode has to be there too, so they can double check it".
+console.log('\n🖨 Scan to Print labels: the Amazon box label → 💾 Save to print (🅰 Amazon FNSKU / our UPC) on the UPC Barcodes PC; 🅰 on the box label\'s side');
+{
+  const SS = '301952611628554001', b0 = { kind: 'print', sscc: SS, shipment: 'STAR-SP', seq: '2-1', part: '967-5-6=10', sku: '967-5-6=10-', name: 'sp t', qty: 10, labelKind: 'FNSKU', labelCode: 'X002QOXG5P' };
+  const s1 = await post('/awd/relabel', b0), s2 = await post('/awd/relabel', b0), s3 = await post('/awd/relabel', Object.assign({}, b0, { again: true, qty: 3 }));
+  const noBox = await post('/awd/relabel', { sscc: SS, part: '967-5-6=10', qty: 2 }); // ♻ Pack for Relabeling still needs the box
+  const L = await get('/awd/relabel'), w = (L.waiting || []).filter(x => x.sscc === SS), HX = await get('/awd/relabel?history=1'), hr = (HX.rows || []).filter(x => x.sscc === SS);
+  check('server: 🖨 saved with only the Amazon label (no box) → on the UPC Barcodes PC list as "🅰 Amazon FNSKU X002QOXG5P", kind print; the same box again → "saved already — waiting to print" (who / when), not saved twice; 🖨 Print again anyway → saved; ♻ Pack for Relabeling still needs the box',
+    s1.ok && s2.ok === false && s2.already && s2.already.status === 'waiting' && s2.already.qty === 10 && /saved already — waiting to print/.test(s2.error) && s3.ok && noBox.ok === false
+      && w.length === 2 && w.every(x => x.kind === 'print' && x.boxCode === '🅰 Amazon FNSKU X002QOXG5P' && x.boxPart === '') && hr.length === 2, { s1, s2, s3, noBox, w });
+  for (const x of w) await post('/awd/relabel', { id: x.id, action: 'printed' });
+  const s4 = await post('/awd/relabel', Object.assign({}, b0, { _requestId: 'sp-4' }));
+  check('…printed already → "printed already" (asks first)', s4.ok === false && s4.already && s4.already.status === 'printed' && /printed already/.test(s4.error), s4);
+  const { readFileSync: rfS } = await import('node:fs');
+  const R = f => rfS(fileURLToPath(new URL('../' + f, import.meta.url)), 'utf8'), inv = R('inventory.html'), upc = R('upc.html'), xa = R('xf-access.js'), awd = R('awd.html');
+  // the phone: the Amazon label → which label (the UPC Barcodes PC's rule) → − / + → 💾 Save to print
+  const a = inv.indexOf('  // 🖨 Scan to Print labels (owner 2026-12-10'), z = inv.indexOf('  // 🕘 Owner (2026-12-05): under ♻ Scan for relabeling');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', open: false, focus() {} }), sent = [];
+  const box = { sscc: SS, shipment: 'STAR-SP', seq: '3-1', part: '967-5-6=10', sku: '967-5-6=10-', units: 10, fnsku: 'X002QOXG5P', name: 'sp t' };
+  let choice = 'amazon';
+  let noUpc = false;
+  const wF = u => Promise.resolve({ json: () => Promise.resolve(/amazon-barcode/.test(u) ? { ok: true, list: [choice ? { sku: '967-5-6=10-', part: '967-5-6=10', choice: true, barcode: choice, fnsku: 'X002QOXG5P' } : { sku: '967-5-6=10-', part: '967-5-6=10', barcode: 'amazon', fnsku: 'X002QOXG5P' }] }
+    : /upc-d1-lookup/.test(u) ? { results: noUpc ? [] : [{ sku: '967-5-6=10', insideUpc: '850000096710' }] } : {}) });
+  const W = {};
+  new Function('window', 'g', 'ckE', 'invBcSscc', 'invBcPart', 'wFetch', 'W', 'invPost', 'invFlash', 'xfrFmtT', 'navigator', 'invPkBig', inv.slice(a, z))(W, el, v => String(v),
+    c => /^\d{18}$/.test(c) ? c : (/^00\d{18}$/.test(c) ? c.slice(2) : ''), () => Promise.resolve({ part: '967-5-6=10', name: 'sp t', box }), wF, 'https://w',
+    (u, o) => { sent.push([u, JSON.parse(o.body)]); return Promise.resolve({ json: () => Promise.resolve({ ok: true }) }); }, () => {}, v => v, {}, (c, h) => '<div class="big">' + h + '</div>');
+  const tick = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setTimeout(r, 0)); };
+  W.invSpScan('861555'); await tick(); const p0 = el('inv-sp-res').innerHTML;
+  W.invSpScan(SS); await tick(); const p1 = el('inv-sp-res').innerHTML; W.invSpQty(1); W.invSpQty(-1); W.invSpQty(-1); W.invSpSave(null); await tick(); const p2 = el('inv-sp-res').innerHTML;
+  choice = 'ours'; W.invSpScan(SS); await tick(); const p3 = el('inv-sp-res').innerHTML;
+  // Owner (2026-12-10, photo "Nothing to print — No bag UPC on file for 10-1/2F19": "that's Amazon barcode, it's supposed to pick it up"): not ticked
+  // either way + no bag UPC of ours on file + Amazon's X0… barcode → Amazon's barcode (said: tick ✅ Amazon label); not ticked WITH our UPC → our UPC
+  choice = null; noUpc = true; W.invSpScan(SS); await tick(); const p5 = el('inv-sp-res').innerHTML;
+  noUpc = false; W.invSpScan(SS); await tick(); const p6 = el('inv-sp-res').innerHTML;
+  const upcH = rfS(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8');
+  check('…not ticked ✅ Amazon label either way, NO bag UPC of ours on file, Amazon has X002QOXG5P → "🅰 AMAZON barcode (FNSKU) X002QOXG5P" (+ "tick ✅ Amazon label"), not "Nothing to print"; not ticked but our UPC on file → our UPC; the UPC Barcodes PC prints by the same rule',
+    /🅰 AMAZON barcode \(FNSKU\)<div[^>]*>X002QOXG5P/.test(p5) && /tick ✅ Amazon label for it in the Shipment Builder/.test(p5) && !/Nothing to print/.test(p5) && /🏷 OUR UPC \(bag\)<div[^>]*>850000096710/.test(p6)
+      && /var amzOn = am \? \(hit && hit\.choice \? upcAmzOn\(hit\) : !row && \/\^X0\/\.test\(fn\)\) : \/\^X0\/\.test\(fn\);/.test(upcH), { p5: p5.slice(0, 400), p6: p6.slice(0, 300) });
+  check('phone 🖨 Scan to Print labels: a bag barcode → "not an Amazon box label"; the Amazon label (✅ Amazon label listing) → "🅰 AMAZON barcode (FNSKU) X002QOXG5P", 10 labels (the bags) − / + → 💾 Save to print 9 (kind print, FNSKU) → "Saved … → print on the UPC Barcodes PC"; our-UPC listing → "🏷 OUR UPC 850000096710"',
+    /not an Amazon box label/.test(p0) && /🅰 AMAZON barcode \(FNSKU\)<div[^>]*>X002QOXG5P/.test(p1) && /id="inv-sp-qty">10</.test(p1) && /💾 Save to print \(10\)/.test(p1)
+      && sent.length === 1 && sent[0][0] === 'https://w/awd/relabel' && sent[0][1].kind === 'print' && sent[0][1].qty === 9 && sent[0][1].labelKind === 'FNSKU' && sent[0][1].labelCode === 'X002QOXG5P' && sent[0][1].seq === '3-1'
+      && /💾 Saved: 967-5-6=10 · Box 3-1 · 9 × 🅰 Amazon X002QOXG5P/.test(p2) && /UPC Barcodes PC/.test(p2) && /🏷 OUR UPC \(bag\)<div[^>]*>850000096710/.test(p3), { p1: p1.slice(0, 600), p3: p3.slice(0, 300), sent });
+  check('…the tab: 🖨 Scan to Print labels on the Big Company screen (its own card only), 🕘 History (🖨 rows on their own tab, not under ♻), ↩ cancel as labels; the UPC Barcodes PC lists it "🖨 Scan to Print (…)"; 🧩 check mark; the Amazon box label: an Amazon-label listing gets Amazon\'s barcode + "🅰 Amazon barcode: X0…" in the side column',
+    /id="bco-sub-print" onclick="invBcoSub\('print'\)">🖨 Scan to Print labels/.test(inv) && /body\.inv-bco\[data-bco="print"\] #inv-scanprint-card \{ display:block !important; \}/.test(inv) && /print: 'inv-scanprint-card'/.test(inv)
+      && /ontoggle="if\(this\.open\)invAwdWorkHist\('print'\)"/.test(inv) && /\(kind === 'print'\) === \(x\.kind === 'print'\)/.test(inv) && /invAwdUndo\(\\'' \+ \(kind === 'print' \? 'relabel' : kind\)/.test(inv)
+      && /j\.kind === 'print' \? ' · 🖨 Scan to Print \('/.test(upc) && /key: 'scanprint'[^\n]*sel: '#inv-scanprint-card'/.test(xa)
+      && /const sc = extra \|\| m\.amzLbl \? awdScanCode/.test(awd) && /if \(sc && sc\.kind === 'FNSKU' && !m\.prevKey\) I\.outUpc = '🅰 Amazon barcode: ' \+ sc\.code/.test(awd), null);
+  sq.exec("DELETE FROM awd_relabel WHERE sscc = '" + SS + "'");
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');

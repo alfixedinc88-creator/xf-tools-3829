@@ -23438,12 +23438,13 @@ async function awdRelabelTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_relabel (id INTEGER PRIMARY KEY AUTOINCREMENT, sscc TEXT, shipment TEXT, seq TEXT, part TEXT, sku TEXT, name TEXT,
     box_code TEXT, box_part TEXT, qty INTEGER, status TEXT DEFAULT 'waiting', by_user TEXT, at TEXT, done_by TEXT, done_at TEXT, note TEXT)`).run();
   await env.DB.prepare('ALTER TABLE awd_relabel ADD COLUMN started_at TEXT').run().catch(() => {}); // ⏱ the Amazon label scanned → how long to save it (owner 2026-12-05)
+  await env.DB.prepare('ALTER TABLE awd_relabel ADD COLUMN kind TEXT').run().catch(() => {}); // 'print' = 🖨 Scan to Print labels (no box scanned, owner 2026-12-10)
 }
 async function awdRelabel(request, url, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   await awdRelabelTable(env);
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), who = t((session && (session.displayName || session.username)) || '?', 40), now = new Date().toISOString();
-  const cols = 'id, sscc, shipment, seq, part, sku, name, box_code AS boxCode, box_part AS boxPart, qty, status, by_user AS by, at, done_by AS doneBy, done_at AS doneAt, note';
+  const cols = 'id, sscc, shipment, seq, part, sku, name, box_code AS boxCode, box_part AS boxPart, qty, status, by_user AS by, at, done_by AS doneBy, done_at AS doneAt, note, kind';
   if (request.method === 'GET' && url.searchParams.get('history')) { // 🕘 who / when / what / how long (owner 2026-12-05)
     const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), since = new Date(Date.now() - days * 86400000).toISOString();
     return J({ ok: true, days, rows: await d1All(env, `SELECT ${cols}, started_at AS startedAt FROM awd_relabel WHERE at >= ? ORDER BY id DESC LIMIT 400`, [since]).catch(() => []) });
@@ -23466,11 +23467,20 @@ async function awdRelabel(request, url, env, session) {
   const sscc = t(b.sscc, 30).toUpperCase(), part = t(b.part, 60).toUpperCase(), boxPart = t(b.boxPart, 60).toUpperCase();
   if (!sscc || !part) return J({ ok: false, error: 'Scan the Amazon box label first' }, 400);
   const parent = p => String(p || '').toUpperCase().split('=')[0].trim();
-  if (!boxPart || parent(part) !== parent(boxPart)) return J({ ok: false, error: 'The box (' + (boxPart || '?') + ') is not the same item as the Amazon label (' + part + ')' }, 400);
+  // 🖨 Scan to Print labels (owner 2026-12-10): only the Amazon box label is scanned — its bag labels (🅰 Amazon FNSKU / our UPC, the PC decides
+  // the same way) go on the same list. Saved / printed already for this box → said (who / when), not saved twice unless asked (again).
+  const isPrint = b.kind === 'print';
+  if (!isPrint && (!boxPart || parent(part) !== parent(boxPart))) return J({ ok: false, error: 'The box (' + (boxPart || '?') + ') is not the same item as the Amazon label (' + part + ')' }, 400);
+  if (isPrint && !b.again) {
+    const was = await env.DB.prepare("SELECT id, status, qty, by_user AS by, at FROM awd_relabel WHERE sscc = ? AND kind = 'print' AND status IN ('waiting', 'printed') ORDER BY id DESC LIMIT 1").bind(sscc).first().catch(() => null);
+    if (was) { const res0 = { ok: false, already: was, error: 'Box ' + t(b.seq, 20) + ' was ' + (was.status === 'waiting' ? 'saved already — waiting to print' : 'printed already') + ' (' + was.by + ')' };
+      if (rid) await recordRequestResult(env, rid, res0); return J(res0); }
+  }
   const qty = Math.min(500, Math.max(1, parseInt(b.qty, 10) || 1));
   const st0 = t(b.startedAt, 30), stOk = st0 && !isNaN(Date.parse(st0)) && Date.parse(st0) <= Date.now() + 60000 ? st0 : null;
-  const ins = await env.DB.prepare(`INSERT INTO awd_relabel (sscc, shipment, seq, part, sku, name, box_code, box_part, qty, status, by_user, at, started_at) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?,?)`)
-    .bind(sscc, t(b.shipment, 80), t(b.seq, 20), part, t(b.sku, 80), t(b.name, 200), t(b.boxCode, 60), boxPart, qty, who, now, stOk).run();
+  const boxCode = isPrint ? (b.labelKind === 'FNSKU' ? '🅰 Amazon FNSKU ' : '🏷 our UPC ') + t(b.labelCode, 30) : t(b.boxCode, 60);
+  const ins = await env.DB.prepare(`INSERT INTO awd_relabel (sscc, shipment, seq, part, sku, name, box_code, box_part, qty, status, by_user, at, started_at, kind) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?,?,?)`)
+    .bind(sscc, t(b.shipment, 80), t(b.seq, 20), part, t(b.sku, 80), t(b.name, 200), boxCode, isPrint ? '' : boxPart, qty, who, now, stOk, isPrint ? 'print' : null).run();
   const res = { ok: true, id: ins.meta && ins.meta.last_row_id, by: who, at: now };
   if (rid) await recordRequestResult(env, rid, res);
   return J(res);
@@ -25448,7 +25458,7 @@ const PS_SPEED_SRC = {
   recount: { days: "SELECT DISTINCT substr(done_at, 1, 10) AS d FROM awd_recount WHERE status = 'done' AND substr(done_at, 1, 10) > ? ORDER BY 1 LIMIT ?",
     rows: "SELECT UPPER(TRIM(by_user)) AS who, done_at AS ts, started_at AS st, sscc AS k FROM awd_recount WHERE status = 'done' AND substr(done_at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
   relabel: { days: "SELECT DISTINCT substr(at, 1, 10) AS d FROM awd_relabel WHERE substr(at, 1, 10) > ? ORDER BY 1 LIMIT ?",
-    rows: "SELECT UPPER(TRIM(by_user)) AS who, at AS ts, started_at AS st, 'R' || id AS k FROM awd_relabel WHERE substr(at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
+    rows: "SELECT UPPER(TRIM(by_user)) AS who, at AS ts, started_at AS st, 'R' || id AS k FROM awd_relabel WHERE substr(at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' AND COALESCE(kind, '') != 'print' ORDER BY 1, 2", batch: false }, // 🖨 Scan to Print saves are not relabeling (owner 2026-12-10)
   putshelf: { days: "SELECT DISTINCT substr(at, 1, 10) AS d FROM box_check_log WHERE ok = 1 AND note LIKE 'Put on shelf%' AND substr(at, 1, 10) > ? ORDER BY 1 LIMIT ?",
     rows: "SELECT UPPER(TRIM(by_user)) AS who, at AS ts, started_at AS st, 'B' || id AS k FROM box_check_log WHERE ok = 1 AND note LIKE 'Put on shelf%' AND substr(at, 1, 10) = ? AND TRIM(COALESCE(by_user, '')) != '' ORDER BY 1, 2", batch: false },
   pack: { days: "SELECT DISTINCT date AS d FROM ship_scan_log WHERE date > ? ORDER BY date LIMIT ?", rows: "SELECT UPPER(TRIM(initials)) AS who, timestamp AS ts, tracking AS k FROM ship_scan_log WHERE date = ? AND TRIM(COALESCE(initials, '')) != '' ORDER BY 1, timestamp", batch: true },

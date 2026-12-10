@@ -303,7 +303,7 @@ body {
         <div style="display:flex;gap:6px"><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="upcRlLoad()">↻ Refresh</button>
           <button class="btn btn-primary" id="upc-rl-all" style="font-size:12px;padding:6px 12px" onclick="upcRlPrint(null, this)">🖨 Print all</button></div>
       </div>
-      <div style="font-size:11.5px;color:var(--text3);margin:4px 0 6px">Saved on the phones (Stock Out Big Company → ♻ Pack for Relabeling: the Amazon label + the box, same item). Checks for new ones every 30 seconds.</div>
+      <div style="font-size:11.5px;color:var(--text3);margin:4px 0 6px">Saved on the phones (Stock Out Big Company → ♻ Pack for Relabeling: the Amazon label + the box, same item · 🖨 Scan to Print labels: the Amazon label only). Checks for new ones every 30 seconds.</div>
       <div id="upc-rl-list" style="font-size:12.5px">Loading…</div>
     </div>
 
@@ -4183,7 +4183,7 @@ function awdHandleScan(raw) {
 
 </div>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261209a"></script>
+<script src="xf-access.js?v=20261210a"></script>
 </body>
 <script>
 // ── Constants ────────────────────────────────────────────────────────────
@@ -5211,7 +5211,8 @@ window.upcAwdBox = async function(v) {
     var am = await wFetch(UPC_W + '/inventory/amazon-barcode').then(function(r) { return r.json(); }).catch(function() { return null; });
     var AL = (am && am.list) || [], hit = AL.filter(function(x) { return upcPartKey(x.sku) === upcPartKey(b.sku); })[0] || AL.filter(function(x) { return upcPartKey(x.part) === part; })[0];
     if (hit) { if (!/^X0/.test(fn) && /^X0/i.test(hit.fnsku || '')) fn = String(hit.fnsku).toUpperCase(); name = name || hit.name || ''; }
-    var amzOn = am ? upcAmzOn(hit) : /^X0/.test(fn); // list not read (no WiFi) → the label's X0… as before
+    // Owner (2026-12-10): not ticked either way, NO bag UPC of ours on file, Amazon has its X0… barcode → the only barcode it can have → Amazon's
+    var amzOn = am ? (hit && hit.choice ? upcAmzOn(hit) : !row && /^X0/.test(fn)) : /^X0/.test(fn); // list not read (no WiFi) → the label's X0… as before
     _upcAwd = { sscc: code, shipment: b.shipment, seq: b.seq, part: part, sku: b.sku, units: Math.max(1, Math.round(parseFloat(b.units) || 1)), name: name, upc: row ? String(row.insideUpc).replace(/\D/g, '') : '', fnsku: fn, amz: amzOn && /^X0/.test(fn) };
     _upcAwd.amzWant = amzOn; _upcAwd.amzKnown = !!am; // ♻ relabel: ✅ Amazon label chosen? was the choice read? (owner 2026-12-04)
     out.innerHTML = upcAwdBoxHtml(_upcAwd);
@@ -5430,7 +5431,7 @@ function upcRlRender() {
   box.innerHTML = (!W0.length ? '<div style="color:var(--green,#0e7f3e);font-weight:700">✅ Nothing waiting</div>' : W0.map(function(j) {
     return '<div class="upc-rl-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--border)">'
       + '<div style="flex:1;min-width:200px"><b style="font-family:var(--mono)">' + upcEsc(j.part) + '</b> ' + upcEsc(j.name || '')
-      + '<div style="font-size:11.5px;color:var(--text3)">' + upcEsc(j.shipment || '') + ' · Box ' + upcEsc(j.seq || '') + ' · box scanned ' + upcEsc(j.boxPart || '') + ' · ' + upcEsc(j.by || '') + ' ' + upcEsc(t(j.at)) + '</div></div>'
+      + '<div style="font-size:11.5px;color:var(--text3)">' + upcEsc(j.shipment || '') + ' · Box ' + upcEsc(j.seq || '') + (j.kind === 'print' ? ' · 🖨 Scan to Print (' + upcEsc(j.boxCode || '') + ')' : ' · box scanned ' + upcEsc(j.boxPart || '')) + ' · ' + upcEsc(j.by || '') + ' ' + upcEsc(t(j.at)) + '</div></div>'
       + '<b title="+1 to stick on the OUTSIDE of the box, to scan it onto the pallet later">' + j.qty + ' label' + (j.qty === 1 ? '' : 's') + ' <span style="color:var(--accent,#2563eb)">+ 1 outside = ' + ((parseInt(j.qty, 10) || 0) + 1) + '</span></b>'
       + '<button class="btn btn-primary upc-rl-print" style="font-size:12px;padding:6px 12px" onclick="upcRlPrint(' + j.id + ', this)">🖨 Print</button>'
       + '<button class="btn btn-secondary" style="font-size:12px;padding:6px 10px" title="Not printing it — take it off (kept on record)" onclick="upcRlCancel(' + j.id + ')">✕</button></div>'; }).join(''))
