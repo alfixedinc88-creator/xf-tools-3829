@@ -18368,5 +18368,63 @@ console.log('\n📤 Scan for Whole Box: "not on the pallet" takes off ONLY that 
     off.ok && st['3-1'] === 'off' && st['3-2'] === 'pallet 4' && st['3-3'] === 'pallet 4', { off, st });
 }
 
+console.log('\n🔢 Scan for Recount: ✗ None found / ⚠ Only some boxes here → 🔍 Audit + another spot, right after the Amazon label');
+{
+  // Owner (2026-12-10): "for the 'scan for recount' we need to added 'none found' also after they scan the amazon label, so if they found nothing there,
+  // when they click on 'none found' you give them the other location to get it, and put that columns on the 'Audit' … and sometimes they say they have
+  // 2 or more box need to grab under that columns, but we only have 1 box left, so we can also click only 1 box found, need the rest, so you give them
+  // other boxes for what he need".
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  ins.run('301952611628579001', 'STAR-RCNF', '30-3-4=5XX-', '30-3-4=5XX', '1-1', 6, 'C2=1-1-1', 0, '', '2026-12-10T10:00:00Z', 'TS');
+  ins.run('301952611628579002', 'STAR-RCNF', '30-3-4=5XX-', '30-3-4=5XX', '1-2', 6, 'C2=1-1-1', 0, '', '2026-12-10T10:00:00Z', 'TS');
+  const { readFileSync: rfNF } = await import('node:fs');
+  const inv = rfNF(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const a = inv.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'), z = inv.indexOf('  window.invBoxCheckScan = function(v) {');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {}, insertAdjacentHTML(w, h) { this.innerHTML += h; } });
+  const flash = [], toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H }));
+  const item = (loc, cases) => ({ partNum: '30-3-4=50', location: loc, cases: String(cases), dest: 'company', forPart: '30-3-4=5XX', awdShipment: 'STAR-RCNF', awdKind: 'extra' });
+  const pull = [item('C2=1-1-1', 2)];
+  const isRc = x => !!(x && x.dest === 'company' && x.awdKind === 'extra' && !x.noneFound);
+  const W = {}, BXC = { codes: {} }, nfCalls = [];
+  let altSpot = 'C3=2-2-2';
+  // the Pull List's own None Found / Not enough here (tested on their own above): here only what they hand back
+  W.invMarkNoneFound = (i, done) => { const x = pull[i]; nfCalls.push(x.location); x.noneFound = true; x.wanted = parseFloat(x.cases); x.cases = 0;
+    if (altSpot) pull.push(Object.assign(item(altSpot, x.wanted), { scanNote: '[NONE FOUND AT ' + x.location + ' — grabbed here instead]' })); setTimeout(() => done(!!altSpot), 0); };
+  W.invNotEnough = (i, done) => { const x = pull[i], want = parseFloat(x.cases); x.cases = '1'; pull.push(Object.assign(item('C3=4-4-4', 0), { noneFound: true, wanted: want - 1, location: x.location }));
+    const add = item('C3=4-4-4', want - 1); pull.push(add); setTimeout(() => done([add]), 0); };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'invPullIsRecount', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBxsPart', 'BXC', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'invBcPalletNo', 'navigator', inv.slice(a, z))(
+    W, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, isRc, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); b._requestId = 'nf-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(null), BXC, () => {}, () => {}, () => {}, () => {}, () => {}, (m, k) => flash.push([m, k]), () => 0, {});
+  const tick = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 0)); };
+  const S = '301952611628579001';
+  await W.invRcnScan(S); await tick();
+  const r0 = el('inv-rcn-res').innerHTML, s0 = el('inv-rcn-step').textContent;
+  check('after the Amazon label (2️⃣ scan the OUTSIDE BOX — 30-3-4=50 @ C2=1-1-1, 2 boxes there): "✗ None found here — show me another spot" and "⚠ Only some boxes here — get the rest from another spot"',
+    /2️⃣ Scan the OUTSIDE BOX[^]*30-3-4=50 @ C2=1-1-1/.test(s0) && /onclick="invRcnNoneFound\(\)"[^>]*>✗ None found here — show me another spot/.test(r0) && /onclick="invRcnSome\(\)"[^>]*>⚠ Only some boxes here — get the rest from another spot/.test(r0), { s0, r0: r0.slice(-700) });
+  W.invRcnNoneFound(); await tick(); await tick();
+  const s1 = el('inv-rcn-step').textContent;
+  check('…✗ None found → C2=1-1-1 logged None Found (→ 🔍 Audit, nothing taken off) and the SAME label goes on with the other spot: "2️⃣ Scan the OUTSIDE BOX — 30-3-4=50 @ C3=2-2-2"',
+    nfCalls.join() === 'C2=1-1-1' && pull[0].noneFound && /30-3-4=50 @ C3=2-2-2/.test(s1) && !/C2=1-1-1/.test(s1), { s1, nfCalls });
+  // ⚠ only 1 of 2 boxes at the new spot → 1 stays there, the other from the closest spot
+  W.invRcnSome(); await tick(); await tick();
+  const s2 = el('inv-rcn-step').textContent, live = pull.filter(isRc).map(x => x.cases + '×' + x.location).join(' + ');
+  check('…⚠ Only some boxes here (2 wanted at C3=2-2-2, 1 there) → C3=2-2-2 keeps 1, the other 1 from C3=4-4-4 (the rest: None Found there → 🔍 Audit); the label shows both spots',
+    live === '1×C3=2-2-2 + 1×C3=4-4-4' && /C3=2-2-2[^]*C3=4-4-4|C3=4-4-4[^]*C3=2-2-2/.test(s2), { live, s2 });
+  const G = await get('/awd/recount?sscc=' + S);
+  check('…🔢 History keeps both, with who / when: "none found" (2 × 30-3-4=50 @ C2=1-1-1 — on 🔍 Audit) and "not enough here" (the rest from C3=4-4-4)',
+    G.log.some(x => x.step === 'none found' && /30-3-4=50 @ C2=1-1-1 — on 🔍 Audit/.test(x.detail) && x.by === 'TS') && G.log.some(x => x.step === 'not enough here' && /the rest from 1 × 30-3-4=50 @ C3=4-4-4/.test(x.detail)), G.log.map(x => x.step + ': ' + x.detail));
+  // no other spot has it → the label is freed (anyone can do it later), told to set it aside; the spot is on 🔍 Audit
+  await W.invRcnReset(); await tick(); pull.length = 0; pull.push(item('C2=1-1-1', 1)); altSpot = '';
+  await W.invRcnScan('301952611628579002'); await tick(); W.invRcnNoneFound(); await tick(); await tick();
+  const r3 = el('inv-rcn-res').innerHTML, G2 = await get('/awd/recount?sscc=301952611628579002');
+  check('…None found and NO other spot has it → "✗ None found — and no other spot has 30-3-4=5XX · on 🔍 Audit · set Box 1-2\'s label aside, tell the office"; the label is freed (kept in its log)',
+    /no other spot has 30-3-4=5XX/.test(r3) && /🔍 Audit/.test(r3) && /Box 1-2/.test(r3) && (!G2.row || G2.row.status !== 'working') && G2.log.some(x => x.step === 'freed' && /NONE FOUND/.test(x.detail)), { r3: r3.slice(0, 400), log: G2.log });
+  // the Pull List's ⚠ Not enough here: a ✂ RECOUNT spot gets the SAME part # elsewhere (owner 2026-12-03), never another bag size
+  check('…⚠ Not enough here on a ✂ RECOUNT spot = the same part # at the closest other spot (never another bag size, like 🏷 need labeling)',
+    /var label = it\.awdKind === 'label' \|\| \(it\.awdKind !== 'extra' && it\.forPart/.test(inv), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

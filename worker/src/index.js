@@ -23691,6 +23691,8 @@ async function awdRecount(request, url, env, session) {
   }
   if (!row || row.status !== 'working') return no({ error: row && row.status === 'done' ? 'Box ' + lm.seq + ' is already done (' + row.by_user + ')' : 'Scan the Amazon box label first (Box ' + lm.seq + ' was not started)' }, 409);
   if (row.by_user !== who && !(act === 'release' && session && session.pin_level === 'mgmt')) return no({ error: 'Box ' + lm.seq + ' is being recounted by ' + row.by_user + ' — not you' }, 409);
+  // ✗ None found / ⚠ not enough here at the case's spot (owner 2026-12-10) — kept in 🔢 History, the box is still to do
+  if (act === 'spot') { await log(t(b.what, 30) || 'spot', t(b.detail, 300)); await env.DB.prepare('UPDATE awd_recount SET last_at = ? WHERE sscc = ?').bind(now, ss).run(); return yes({}); }
   if (act === 'wrong') { await log('wrong ' + t(b.what, 20), t(b.code, 60) + ' = ' + (t(b.part, 60) || 'not found') + (b.why ? ' — ' + t(b.why, 150) : '')); await env.DB.prepare('UPDATE awd_recount SET last_at = ? WHERE sscc = ?').bind(now, ss).run(); return yes({}); }
   if (act === 'outside') {
     const cp = U(b.part); if (!cp) return no({ error: 'Which box (part #)?' });
