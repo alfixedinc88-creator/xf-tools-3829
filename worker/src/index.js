@@ -12358,6 +12358,9 @@ const _app = {
       if (path === '/inventory/containers/short' && method === 'POST') return await inventoryPalletShort(request, env, session);
       if (path === '/inventory/containers/upc-issues' && method === 'GET') { await reorderFixTables(env); return cors(new Response(JSON.stringify({ ok: true, issues: await upcIssueList(env, (url.searchParams.get('title') || '').trim(), url.searchParams.get('all') === '1') }), { headers: { 'Content-Type': 'application/json' } })); }
       if (path === '/inventory/pallets/received' && method === 'GET') return await inventoryPalletsReceived(env);
+      // 🔒 Owner (2026-12-10): "for the 'warehouse lookup' if we lock anything for the Amazon Big Company, make sure if we search for the 'item
+      // search' here, it will show if those cases are locked for Amazon Big Company orders" — the same held cases every Stock Out sees (awdHeldMap)
+      if (path === '/inventory/held' && method === 'GET') { const m = await awdHeldMap(env); return cors(new Response(JSON.stringify({ ok: true, lines: Object.keys(m).map(k => { const i = k.indexOf('|'); return { part: k.slice(0, i), loc: k.slice(i + 1), cases: m[k].cases, ships: m[k].ships }; }) }), { headers: { 'Content-Type': 'application/json' } })); }
       if (path === '/inventory/containers/soldout' && method === 'GET') return await inventoryContainerSoldOut(url, env);
       // Two callers share this address: Sold Out asks with ?base=, SKU Mgr's "Coming in" box with ?q= — this
       // line used to answer both, so SKU Mgr's box always got "base required" and never showed (owner, 2026-10-07).

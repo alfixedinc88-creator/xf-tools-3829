@@ -18426,5 +18426,61 @@ console.log('\n🔢 Scan for Recount: ✗ None found / ⚠ Only some boxes here 
     /var label = it\.awdKind === 'label' \|\| \(it\.awdKind !== 'extra' && it\.forPart/.test(inv), null);
 }
 
+console.log('\n📍 Every scan tab: "No spot to grab" still lets them say where it IS (📍 another spot) or that a spot has none (✗ → 🔍 Audit); 🔒 Warehouse Lookup shows locked cases');
+{
+  // Owner (2026-12-10, photos: Box 3-3 of 23-4-5=10- "3 need label" and Item Search 23-4-5=2X 2 cases @ C2=2-1-35): "now this is say we need to do it in 'scan
+  // for relabeling' but when we scan over there, it say it have no more … I want to added something like 'none found' or something found on the somewhere, we should
+  // add that to the scan for whole box, make sure added to all for the 'pick for relabeling' 'scan for recount' with those none found and found on other columns
+  // options, and for the 'warehouse lookup' if we lock anything for the Amazon Big Company, make sure if we search for the 'item search' here, it will show if that
+  // cases was lock for Amazon big company orders".
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('23-4-5', '3/4 pex x 1/2 female npt adapter', '23-4-5=2X', 'C2=2-1-35', 2, 400)").run();
+  const lk = await post('/awd/lock', { shipment: 'STAR-TFRWS4JSKWF5W', lines: [{ forPart: '23-4-5=10-', sku: '23-4-5=10-', boxes: 3, grabs: [{ loc: 'C2=2-1-35', part: '23-4-5=2X', n: 2 }] }] });
+  const held = await get('/inventory/held'), h = (held.lines || []).find(x => x.part === '23-4-5=2X');
+  check('server: the cases a 🔒 locked shipment still needs → /inventory/held (23-4-5=2X @ C2=2-1-35: 2 cases for STAR-TFRWS4JSKWF5W); needs a sign-in',
+    lk.ok && held.ok && h && h.cases === 2 && h.loc === 'C2=2-1-35' && h.ships.includes('STAR-TFRWS4JSKWF5W') && (await call('/inventory/held')).status === 401, { lk, held });
+  const { readFileSync: rfH } = await import('node:fs'); const wh = rfH(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8'), ih = rfH(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const fns = wh.slice(wh.indexOf('DB.held = DB.held || {};'), wh.indexOf('function whPalletHtml(r) {')) + (wh.match(/function whHeldSum\(rows\) \{[\s\S]*?\n\}/) || [''])[0];
+  const W = new Function('DB', 'CRED_TOKEN', 'wFetch', 'W', 'activeTab', 'document', 'doSearch', fns + '\n; return { whLoadHeld, whHeldHtml, whHeldSum };')({ held: {} }, 't', async () => ({ json: async () => held }), '', 'search', { getElementById: () => null }, () => {});
+  await W.whLoadHeld();
+  const r = { partNum: '23-4-5=2X', location: 'C2 = 2-1-35', casesNum: 2 }, card = W.whHeldHtml(r), sum = W.whHeldSum([r, { partNum: '23-4-5=10X', location: 'C1=1-1-1', casesNum: 3 }]);
+  check('Warehouse Lookup → Item Search / 🏬 Inventory: the spot card says "🔒 Locked for Amazon Big Company — 2 cases held for STAR-TFRWS4JSKWF5W · 0 free for other orders"; the 🏬 Inventory box "🔒 2 cases locked for Amazon Big Company"; a spot not locked says nothing',
+    /🔒 Locked for Amazon Big Company/.test(card) && /2 cases held for STAR-TFRWS4JSKWF5W · <span[^>]*>0 free for other orders/.test(card) && /🔒 2 cases locked for Amazon Big Company \(STAR-TFRWS4JSKWF5W\)/.test(sum)
+      && W.whHeldHtml({ partNum: '23-4-5=10X', location: 'C1=1-1-1', casesNum: 3 }) === '' && /whHeldHtml\(r\)/.test(wh) && /whLoadHeld\(\); \/\/ 🔒/.test(wh), { card, sum });
+  await post('/awd/lock', { unlock: 'STAR-TFRWS4JSKWF5W' });
+  // the scan tabs (📦 Scan for Whole Box / 🏷 Pick for Relabeling share one screen): "No spot to grab" → 📍 + ✗ buttons; the box at another spot may be another bag of the item on 🏷
+  check('📦 Scan for Whole Box / 🏷 Pick for Relabeling: "❌ No spot to grab" now has "📍 I see it at ANOTHER spot — scan that spot" and "✗ A spot shows it but it is NOT there — scan that SPOT (→ 🔍 Audit)"; on 🏷 any bag of the same item is accepted there (relabeled), on 📦 only the same part #',
+    /L: L, alt: true \}; \}/.test(ih) && /e && e\.alt && e\.L \? \(function\(\) \{ S\.altCtx = invPkAltCtxL\(m, e\.L\); return invPkAltBtn\(m, false, 'I see it at ANOTHER spot — scan that spot'\) \+ invPkNfBtn\(m\); \}\)\(\)/.test(ih)
+      && /fam: m === 'pickrl' \? invPkU\(L\.part\)\.split\('='\)\[0\] : ''/.test(ih) && /C\.fam \? P\.split\('='\)\[0\] !== C\.fam : C\.parts\.indexOf\(P\) < 0/.test(ih) && /\[NONE FOUND ON SHELF\] \[TO AUDIT\] \[WANTED ' \+ \(want \|\| 1\)/.test(ih), null);
+  // 🔢 Scan for Recount, end to end with the real worker: a label whose spot is not on record → 📍 the spot, then the box there
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('77-4-4', 'tee', '77-4-4=50', 'C5=9-9-9', 3, 50)").run();
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  ins.run('301952611628578801', 'STAR-ALT', '77-4-4=5XX-', '77-4-4=5XX', '1-1', 10, 'C2=1-1-1', 0, '', '2026-12-10T10:00:00Z', 'TS');
+  const a = ih.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'), z = ih.indexOf('  window.invBoxCheckScan = function(v) {');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {}, insertAdjacentHTML(w, h) { this.innerHTML += h; } });
+  const toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H })), posted = [], submitted = [];
+  const pull = [], isRc = x => !!(x && x.dest === 'company' && x.awdKind === 'extra' && !x.noneFound);
+  const WW = {}, BXC = { codes: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'invPullIsRecount', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBxsPart', 'BXC', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'invBcPalletNo', 'navigator', 'INV_CRED_USER', ih.slice(a, z))(
+    WW, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, isRc, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); if (/inventory\/log/.test(u)) { posted.push(b); return Promise.resolve({ json: async () => ({ ok: true }) }); } b._requestId = 'alt-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(c === '77-4-4=50' ? { part: '77-4-4=50' } : c === '31-1-1=50' ? { part: '31-1-1=50' } : null), BXC, () => {}, () => {},
+    i => { submitted.push(pull[i].location); pull[i].submitted = true; }, () => {}, () => {}, () => {}, () => 0, {}, { displayName: 'TS' });
+  const tick = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 0)); };
+  WW.invAwdShipAdd = () => {};
+  await WW.invRcnScan('301952611628578801'); await tick();
+  const r0 = el('inv-rcn-res').innerHTML;
+  WW.invRcnAltStart(1); await WW.invRcnScan('C2=1-1-1'); await tick(); const rNf = el('inv-rcn-res').innerHTML;
+  WW.invRcnAltStart(0); await WW.invRcnScan('C5=9-9-9'); await tick(); await WW.invRcnScan('31-1-1=50'); await tick(); const rWrong = el('inv-rcn-res').innerHTML;
+  await WW.invRcnScan('77-4-4=50'); await tick(); await tick(); const s1 = el('inv-rcn-step').textContent;
+  const G = await get('/awd/recount?sscc=301952611628578801');
+  check('🔢 Scan for Recount: a label the app has NO spot for → "📍 I see it at ANOTHER spot" + "✗ … NOT there" right there; ✗ C2=1-1-1 → on 🔍 Audit (nothing taken off)',
+    /NOT on your Scan for Recount list/.test(r0) && /invRcnAltStart\(0\)[^>]*>📍 I see it at ANOTHER spot/.test(r0) && /invRcnAltStart\(1\)[^>]*>✗ A spot shows it but it is NOT there/.test(r0) && /✗ C2=1-1-1/.test(rNf), { r0: r0.slice(0, 500), rNf: rNf.slice(-400) });
+  check('…📍 C5=9-9-9 then a box of another item → ❌ WRONG BOX (nothing taken off); the outside box 77-4-4=50 → that spot\'s Stock Out (1 case @ C5=9-9-9), the recount starts at that box → 3️⃣ open it, scan ONE BAG',
+    /WRONG BOX — this is 31-1-1=50/.test(rWrong) && submitted.join() === 'C5=9-9-9' && pull.some(x => x.location === 'C5=9-9-9' && x.cases === '1' && x.awdKind === 'extra' && x.forPart === '77-4-4=5XX' && /ANOTHER SPOT/.test(x.scanNote))
+      && /3️⃣/.test(s1) && G.row && G.row.status === 'working' && G.row.case_part === '77-4-4=50' && G.row.case_loc === 'C5=9-9-9', { rWrong: rWrong.slice(-300), pull });
+  await post('/awd/recount', { action: 'release', sscc: '301952611628578801' });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
