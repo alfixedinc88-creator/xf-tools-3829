@@ -18327,24 +18327,30 @@ console.log('\n📍 Scan for Whole Box / Pick for Relabeling: "I see it at ANOTH
   const tick = async () => { for (let i = 0; i < 60; i++) await new Promise(r => setTimeout(r, 0)); };
   const S = async v => { await W.invPkScan('whole', v); await tick(); return { res: el('inv-wb-res').innerHTML, step: el('inv-wb-step').textContent }; };
   const g1 = await S(A1);
+  // ⚠ Only have # left (owner 2026-12-10): the Pull List's "how many ARE here?" for that spot, then the same label again
+  const ne = []; W.invNotEnough = (i, done) => { ne.push(i); done([]); };
+  W.invPkSome('whole'); await tick(); const gS = el('inv-wb-res').innerHTML;
+  check('📦 grab screen has the 3 options: "✗ None found here", "⚠ Only have # left here — get the rest from another spot" (3 cases to grab), "📍 Found it — somewhere else (scan the box, then the spot)"; ⚠ → the Pull List\'s "how many ARE here?" for that spot (C9=4-4-4), then the same label again',
+    /class="inv-pk-nf"/.test(g1.res) && /class="inv-pk-some"[^>]*>⚠ Only have # left here — get the rest from another spot/.test(g1.res) && /class="inv-pk-alt"[^>]*>📍 Found it — somewhere else \(scan the box, then the spot\)/.test(g1.res)
+      && ne.join() === '0' && /grab 3 cases of 966-5-6=10/.test(gS), { g1: g1.res.slice(-900), ne });
   W.invPkAltStart('whole', 1); await tick(); const g2 = { res: el('inv-wb-res').innerHTML, step: el('inv-wb-step').textContent };
-  const g3 = await S('1096656000018'), g4 = await S('C9=3-3-3'), g5 = await S('1099999000018'), g6 = await S('1096656000018');
+  const g3 = await S('C9=3-3-3'), g4 = await S('1099999000018'), g5 = await S('1096656000018'), g6 = await S('C9=3-3-3');
   W.invPkAltN('whole', 3); await tick(); await tick(); const g7 = el('inv-wb-res').innerHTML;
   const x = pull[2] || {}, aud = posted.filter(p => /inventory\/log/.test(p[0])).map(p => p[1]);
-  check('📦 label (spot C9=4-4-4, nothing there) → "📍 None here — I see it at ANOTHER spot" → ✗ None Found at C9=4-4-4 (nothing taken off) → "scan the SPOT label" (a box first → "Scan the SPOT label first") → C9=3-3-3 → its box (a wrong one → ❌) → only 2 on record there, need 3 → "how many did you grab here?" (big buttons 1–3) → 3: the Stock Out takes the 2 on record off C9=3-3-3; the 1 more is NOT taken off — C9=3-3-3 goes on 🔍 Audit "found here, not in SKU Mgr"',
-    /class="inv-pk-alt"/.test(g1.res) && nfDone.join() === 'C9=4-4-4' && /Scan the SPOT label where you see it/.test(g2.res) && /Scan the SPOT label first/.test(g3.res) && /Scan the BOX of 966-5-6=10 here/.test(g4.res)
-      && /WRONG BOX — this is 999-9-9=10/.test(g5.res) && /Only 2 on record here — how many cases did you grab here\? \(need 3\)/.test(g6.res) && (g6.res.match(/class="inv-pk-altn"/g) || []).length === 3
+  check('📦 label (spot C9=4-4-4, nothing there) → "📍 Found it — somewhere else" → ✗ None Found at C9=4-4-4 (nothing taken off) → "scan the BOX you found" (a spot first → "Scan the BOX first") → a wrong box → ❌ NOT A MATCH + ✕ Close — start over → its box → ✅ MATCH, "scan the SPOT where you found it" → C9=3-3-3 → only 2 on record there, need 3 → "how many did you grab here?" (big buttons 1–3) → 3: the Stock Out takes the 2 on record off C9=3-3-3; the 1 more is NOT taken off — C9=3-3-3 goes on 🔍 Audit "found here, not in SKU Mgr"',
+    /class="inv-pk-alt"/.test(g1.res) && nfDone.join() === 'C9=4-4-4' && /Scan the BOX you found/.test(g2.res) && /Scan the BOX first/.test(g3.res) && /NOT A MATCH — this is 999-9-9=10/.test(g4.res) && /✕ Close — start over/.test(g4.res)
+      && /✅ MATCH — 966-5-6=10/.test(g5.res) && /scan the SPOT label where you found it/.test(g5.res) && /Only 2 on record here — how many cases did you grab here\? \(need 3\)/.test(g6.res) && (g6.res.match(/class="inv-pk-altn"/g) || []).length === 3
       && x.location === 'C9=3-3-3' && x.cases === '2' && x.submitted && /\[ANOTHER SPOT: none at C9=4-4-4 — the picker found it at C9=3-3-3\]/.test(x.scanNote) && /\[WHOLE BOX: box 1096656000018 = 966-5-6=10/.test(x.scanNote)
       && aud.length === 1 && aud[0].location === 'C9=3-3-3' && aud[0].cases === 0 && aud[0].noneFound === true && /\[WANTED 1\] \[FOUND HERE — NOT IN SKU MGR: 1 × 966-5-6=10/.test(aud[0].notes)
       && /2 cases of 966-5-6=10 taken off here/.test(g7) && /Only 2 on record here — the spot is on 🔍 Audit/.test(g7), { g1: g1.res.slice(-500), g6: g6.res.slice(0, 400), g7: g7.slice(0, 500), x, aud });
   // a spot NOT on record at all (1 needed → no question) → that spot on 🔍 Audit, nothing taken off; the box is used
   const h1 = await S(A2); W.invPkAltStart('whole', 1); await tick();
-  const h2 = await S('C9=7-7-7'), h3 = await S('1096656000018'); await tick();
+  const h2 = await S('1096656000018'), h3 = await S('C9=7-7-7'); await tick();
   const aud2 = posted.filter(p => /inventory\/log/.test(p[0])).map(p => p[1])[1] || {};
   const NF = ((await get('/inventory/none-found?days=30')).list || []).filter(r => r.part === '966-5-6=10'), f7 = NF.find(r => r.location === 'C9=7-7-7') || {}, f3 = NF.find(r => r.location === 'C9=3-3-3') || {};
   const tot = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE part_num = '966-5-6=10'").get().t;
   check('…a spot NOT in our records (C9=7-7-7, 1 needed) → "Not in our records at C9=7-7-7 — on 🔍 Audit to double check (nothing taken off)"; 🔍 Audit lists C9=7-7-7 and C9=3-3-3 as "📍 Found HERE but not in SKU Mgr"; SKU Mgr unchanged until approved (2 cases), no new row',
-    /Scan the BOX of 966-5-6=10 here/.test(h2.res) && /Not in our records at C9=7-7-7 — the spot is on 🔍 Audit to double check \(nothing taken off for 1\)/.test(h3.res) && aud2.location === 'C9=7-7-7' && aud2.cases === 0
+    /✅ MATCH — 966-5-6=10/.test(h2.res) && /Not in our records at C9=7-7-7 — the spot is on 🔍 Audit to double check \(nothing taken off for 1\)/.test(h3.res) && aud2.location === 'C9=7-7-7' && aud2.cases === 0
       && f7.foundHere && /1 × 966-5-6=10 used for Amazon Box 1-2/.test(f7.foundHere) && f7.wanted === 1 && f3.foundHere && tot === 2 && sq.prepare("SELECT COUNT(*) n FROM master_list WHERE part_num = '966-5-6=10'").get().n === 1
       && /📍 Found HERE but not in SKU Mgr/.test(inv), { h3: h3.res.slice(0, 400), aud2, NF });
   // approving the "found here" line takes nothing off and makes no row (the 🔍 Audit count puts the real number there)
@@ -18424,6 +18430,77 @@ console.log('\n🔢 Scan for Recount: ✗ None found / ⚠ Only some boxes here 
   // the Pull List's ⚠ Not enough here: a ✂ RECOUNT spot gets the SAME part # elsewhere (owner 2026-12-03), never another bag size
   check('…⚠ Not enough here on a ✂ RECOUNT spot = the same part # at the closest other spot (never another bag size, like 🏷 need labeling)',
     /var label = it\.awdKind === 'label' \|\| \(it\.awdKind !== 'extra' && it\.forPart/.test(inv), null);
+}
+
+console.log('\n📍 Every scan tab: "No spot to grab" still lets them say where it IS (📍 another spot) or that a spot has none (✗ → 🔍 Audit); 🔒 Warehouse Lookup shows locked cases');
+{
+  // Owner (2026-12-10, photos: Box 3-3 of 23-4-5=10- "3 need label" and Item Search 23-4-5=2X 2 cases @ C2=2-1-35): "now this is say we need to do it in 'scan
+  // for relabeling' but when we scan over there, it say it have no more … I want to added something like 'none found' or something found on the somewhere, we should
+  // add that to the scan for whole box, make sure added to all for the 'pick for relabeling' 'scan for recount' with those none found and found on other columns
+  // options, and for the 'warehouse lookup' if we lock anything for the Amazon Big Company, make sure if we search for the 'item search' here, it will show if that
+  // cases was lock for Amazon big company orders".
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('23-4-5', '3/4 pex x 1/2 female npt adapter', '23-4-5=2X', 'C2=2-1-35', 2, 400)").run();
+  const lk = await post('/awd/lock', { shipment: 'STAR-TFRWS4JSKWF5W', lines: [{ forPart: '23-4-5=10-', sku: '23-4-5=10-', boxes: 3, grabs: [{ loc: 'C2=2-1-35', part: '23-4-5=2X', n: 2 }] }] });
+  const held = await get('/inventory/held'), h = (held.lines || []).find(x => x.part === '23-4-5=2X');
+  check('server: the cases a 🔒 locked shipment still needs → /inventory/held (23-4-5=2X @ C2=2-1-35: 2 cases for STAR-TFRWS4JSKWF5W); needs a sign-in',
+    lk.ok && held.ok && h && h.cases === 2 && h.loc === 'C2=2-1-35' && h.ships.includes('STAR-TFRWS4JSKWF5W') && (await call('/inventory/held')).status === 401, { lk, held });
+  const { readFileSync: rfH } = await import('node:fs'); const wh = rfH(fileURLToPath(new URL('../warehouse.html', import.meta.url)), 'utf8'), ih = rfH(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const fns = wh.slice(wh.indexOf('DB.held = DB.held || {};'), wh.indexOf('function whPalletHtml(r) {')) + (wh.match(/function whHeldSum\(rows\) \{[\s\S]*?\n\}/) || [''])[0];
+  const W = new Function('DB', 'CRED_TOKEN', 'wFetch', 'W', 'activeTab', 'document', 'doSearch', fns + '\n; return { whLoadHeld, whHeldHtml, whHeldSum };')({ held: {} }, 't', async () => ({ json: async () => held }), '', 'search', { getElementById: () => null }, () => {});
+  await W.whLoadHeld();
+  const r = { partNum: '23-4-5=2X', location: 'C2 = 2-1-35', casesNum: 2 }, card = W.whHeldHtml(r), sum = W.whHeldSum([r, { partNum: '23-4-5=10X', location: 'C1=1-1-1', casesNum: 3 }]);
+  check('Warehouse Lookup → Item Search / 🏬 Inventory: the spot card says "🔒 Locked for Amazon Big Company — 2 cases held for STAR-TFRWS4JSKWF5W · 0 free for other orders"; the 🏬 Inventory box "🔒 2 cases locked for Amazon Big Company"; a spot not locked says nothing',
+    /🔒 Locked for Amazon Big Company/.test(card) && /2 cases held for STAR-TFRWS4JSKWF5W · <span[^>]*>0 free for other orders/.test(card) && /🔒 2 cases locked for Amazon Big Company \(STAR-TFRWS4JSKWF5W\)/.test(sum)
+      && W.whHeldHtml({ partNum: '23-4-5=10X', location: 'C1=1-1-1', casesNum: 3 }) === '' && /whHeldHtml\(r\)/.test(wh) && /whLoadHeld\(\); \/\/ 🔒/.test(wh), { card, sum });
+  await post('/awd/lock', { unlock: 'STAR-TFRWS4JSKWF5W' });
+  // the scan tabs (📦 Scan for Whole Box / 🏷 Pick for Relabeling share one screen): "No spot to grab" → 📍 + ✗ buttons; the box at another spot may be another bag of the item on 🏷
+  check('📦 Scan for Whole Box / 🏷 Pick for Relabeling: "❌ No spot to grab" now has "📍 Found it — somewhere else (scan the box, then the spot)" and "✗ None Found — a spot shows it but it is NOT there: scan that SPOT (→ 🔍 Audit)"; on 🏷 any bag of the same item is accepted there (relabeled), on 📦 only the same part #',
+    /L: L, alt: true \}; \}/.test(ih) && /e && e\.alt && e\.L \? \(function\(\) \{ S\.altCtx = invPkAltCtxL\(m, e\.L\); return invPkAltBtn\(m, false, 'Found it — somewhere else \(scan the box, then the spot\)'\) \+ invPkNfBtn\(m\); \}\)\(\)/.test(ih)
+      && /fam: m === 'pickrl' \? invPkU\(L\.part\)\.split\('='\)\[0\] : ''/.test(ih) && /C\.fam \? P\.split\('='\)\[0\] !== C\.fam : C\.parts\.indexOf\(P\) < 0/.test(ih) && /\[NONE FOUND ON SHELF\] \[TO AUDIT\] \[WANTED ' \+ \(want \|\| 1\)/.test(ih), null);
+  // 🔢 Scan for Recount, end to end with the real worker: a label whose spot is not on record → 📍 the spot, then the box there
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('77-4-4', 'tee', '77-4-4=50', 'C5=9-9-9', 3, 50)").run();
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  ins.run('301952611628578801', 'STAR-ALT', '77-4-4=5XX-', '77-4-4=5XX', '1-1', 10, 'C2=1-1-1', 0, '', '2026-12-10T10:00:00Z', 'TS');
+  const a = ih.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'), z = ih.indexOf('  window.invBoxCheckScan = function(v) {');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {}, insertAdjacentHTML(w, h) { this.innerHTML += h; } });
+  const toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H })), posted = [], submitted = [];
+  const pull = [], isRc = x => !!(x && x.dest === 'company' && x.awdKind === 'extra' && !x.noneFound);
+  const WW = {}, BXC = { codes: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'invPullIsRecount', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBxsPart', 'BXC', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'invBcPalletNo', 'navigator', 'INV_CRED_USER', ih.slice(a, z))(
+    WW, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, isRc, toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); if (/inventory\/log/.test(u)) { posted.push(b); return Promise.resolve({ json: async () => ({ ok: true }) }); } b._requestId = 'alt-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(c === '77-4-4=50' ? { part: '77-4-4=50' } : c === '31-1-1=50' ? { part: '31-1-1=50' } : null), BXC, () => {}, () => {},
+    i => { submitted.push(pull[i].location); pull[i].submitted = true; }, () => {}, () => {}, () => {}, () => 0, {}, { displayName: 'TS' });
+  const tick = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 0)); };
+  WW.invAwdShipAdd = () => {};
+  await WW.invRcnScan('301952611628578801'); await tick();
+  const r0 = el('inv-rcn-res').innerHTML;
+  WW.invRcnAltStart(1); await WW.invRcnScan('C2=1-1-1'); await tick(); const rNf = el('inv-rcn-res').innerHTML;
+  WW.invRcnAltStart(0); const rBox = el('inv-rcn-res').innerHTML; await WW.invRcnScan('C5=9-9-9'); await tick(); const rSpot1 = el('inv-rcn-res').innerHTML;
+  await WW.invRcnScan('31-1-1=50'); await tick(); const rWrong = el('inv-rcn-res').innerHTML;
+  await WW.invRcnScan('77-4-4=50'); await tick(); const rMatch = el('inv-rcn-res').innerHTML;
+  await WW.invRcnScan('C5=9-9-9'); await tick(); await tick(); const s1 = el('inv-rcn-step').textContent;
+  const G = await get('/awd/recount?sscc=301952611628578801');
+  check('🔢 Scan for Recount: a label the app has NO spot for → "📍 I see it at ANOTHER spot" + "✗ … NOT there" right there; ✗ C2=1-1-1 → on 🔍 Audit (nothing taken off)',
+    /NOT on your Scan for Recount list/.test(r0) && /invRcnAltStart\(0\)[^>]*>📍 Found it — somewhere else \(scan the box, then the spot\)/.test(r0) && /invRcnAltStart\(1\)[^>]*>✗ None Found — a spot shows it but it is NOT there/.test(r0) && /✗ C2=1-1-1/.test(rNf), { r0: r0.slice(0, 500), rNf: rNf.slice(-400) });
+  const fh = posted.filter(b => /FOUND HERE/.test(b.notes || ''));
+  check('…📍 Found it: the OUTSIDE BOX first (a spot first → "Scan the OUTSIDE BOX first"); another item → ❌ NOT A MATCH (scan again or ✕ Close — start over, nothing taken off); 77-4-4=50 → ✅ MATCH, "scan the SPOT where you found it"; C5=9-9-9 → that spot\'s Stock Out (1 case), the spot on 🔍 Audit too ("FOUND HERE — ON RECORD", 0 cases), the recount starts at that box → 3️⃣ open it, scan ONE BAG',
+    /Scan the OUTSIDE BOX you found/.test(rBox) && /Scan the OUTSIDE BOX first/.test(rSpot1) && /NOT A MATCH — this is 31-1-1=50/.test(rWrong) && /✕ Close — start over/.test(rWrong) && /✅ MATCH — 77-4-4=50/.test(rMatch) && /scan the SPOT label where you found it/.test(rMatch)
+      && fh.length === 1 && fh[0].location === 'C5=9-9-9' && fh[0].cases === 0 && fh[0].noneFound === true && /\[FOUND HERE — ON RECORD: 1 × 77-4-4=50 used for Amazon Box 1-1\]/.test(fh[0].notes)
+      && submitted.join() === 'C5=9-9-9' && pull.some(x => x.location === 'C5=9-9-9' && x.cases === '1' && x.awdKind === 'extra' && x.forPart === '77-4-4=5XX' && /ANOTHER SPOT/.test(x.scanNote))
+      && /3️⃣/.test(s1) && G.row && G.row.status === 'working' && G.row.case_part === '77-4-4=50' && G.row.case_loc === 'C5=9-9-9', { rWrong: rWrong.slice(-300), rMatch: rMatch.slice(-400), s1, fh, pull });
+  await post('/awd/recount', { action: 'release', sscc: '301952611628578801' });
+  // the server: a "found here — on record" line takes NOTHING off, shows on 🔍 Audit as found here, and does not make Stock Out use that spot last
+  const c0 = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE part_num = '77-4-4=50'").get().t;
+  await post('/inventory/log', { type: 'OUT', partNum: '77-4-4=50', sku: '77-4-4=50', location: 'C5=9-9-9', cases: 0, noneFound: true, initials: 'TS', _requestId: 'fh-onrec-1',
+    notes: '[BIG COMPANY for 77-4-4=5XX] [AWD: STAR-ALT] [FOUND HERE — ON RECORD: 1 × 77-4-4=50 used for Amazon Box 1-1] [SCAN FOR RECOUNT: box 77-4-4=50]' });
+  const nf = ((await get('/inventory/none-found?days=30')).list || []).find(r => r.part === '77-4-4=50' && r.location === 'C5=9-9-9') || {};
+  const c1 = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE part_num = '77-4-4=50'").get().t;
+  const wsrc = rfH(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8');
+  check('server: the "📍 found here — on record" line takes nothing off (3 → 3 cases), is on 🔍 Audit (found here, on record: "📍 Found HERE (the spot the app gave had none)"), and Stock Out does NOT send people there last (only None Found spots)',
+    c0 === 3 && c1 === 3 && /1 × 77-4-4=50 used for Amazon Box 1-1/.test(nf.foundHere || '') && nf.foundOnRecord === true && /\.filter\(x => !x\.checked && !x\.foundHere\)/.test(wsrc) && /📍 Found HERE \(the spot the app gave had none\)/.test(ih)
+      && /\[FOUND HERE — ON RECORD: ' \+ take \+ ' × ' \+ P/.test(ih), { c0, c1, nf });
 }
 
 // Owner (2026-12-10, photo of an AWD box label): "one more tab to scan and print the Amazon labels or our own UPC labels for our package — they scan

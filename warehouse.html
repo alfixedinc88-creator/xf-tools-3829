@@ -1821,6 +1821,29 @@ function whLoadPallets() {
     document.querySelectorAll('.wh-inv-list[data-open="1"]').forEach(function(el) { whInvFill(el); }); // open 🏬 Inventory boxes show the new pallets
   }).catch(function() {});
 }
+// 🔒 Owner (2026-12-10): "if we lock anything for the Amazon Big Company, make sure if we search for the 'item search' here, it will show if
+// those cases are locked for Amazon Big Company orders". The cases a 🔒 locked AWD / FBA shipment still needs at a spot (the same held cases
+// Stock Out sees), loaded with the pallets and on every refresh — read only.
+DB.held = DB.held || {};
+function whSpotK(loc) { return String(loc || '').toUpperCase().replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-').replace(/\uFF1D/g, '=').replace(/[\s\u00A0\u200B-\u200D\uFEFF]+/g, ''); }
+function whHeldOf(r) { return DB.held[String(r.partNum || '').toUpperCase().trim() + '|' + whSpotK(r.location)] || null; }
+function whLoadHeld() {
+  if (!CRED_TOKEN) return Promise.resolve();
+  return wFetch(W + '/inventory/held').then(function(r) { return r.json(); }).then(function(d) {
+    if (!d || !d.ok) return;
+    var m = {}; (d.lines || []).forEach(function(l) { m[String(l.part).toUpperCase().trim() + '|' + whSpotK(l.loc)] = l; });
+    var same = JSON.stringify(m) === JSON.stringify(DB.held); DB.held = m; if (same) return;
+    ['search', 'locator'].forEach(function(t) { var i = document.getElementById('inp-' + t); if (activeTab === t && i && i.value.trim()) doSearch(t); });
+  }).catch(function() {});
+}
+function whHeldHtml(r) {
+  var h = whHeldOf(r); if (!h || !(h.cases > 0)) return '';
+  var e = function(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+  var n = function(v) { return (Math.round((parseFloat(v) || 0) * 100) / 100).toLocaleString(); };
+  var held = Math.min(h.cases, r.casesNum || 0), free = Math.max(0, Math.round(((r.casesNum || 0) - held) * 100) / 100);
+  return '<div class="field wide wh-held" style="border:2px solid #b45309;background:#fff7ed"><div class="field-lbl" style="color:#b45309">🔒 Locked for Amazon Big Company</div><div class="field-val" style="color:#9a3412;font-weight:700">'
+    + n(held) + ' case' + (held === 1 ? '' : 's') + ' held for ' + e((h.ships || []).join(', ')) + ' · <span style="color:var(--text)">' + n(free) + ' free for other orders</span></div></div>';
+}
 function whPalletHtml(r) {
   var ls = DB.pallets[String(r.partNum || '').toUpperCase() + '|' + String(r.location || '').toUpperCase()];
   if (!ls || !ls.length) return '';
@@ -2096,7 +2119,7 @@ async function loadAllSheets() {
     document.getElementById('tb-sub').textContent = 'Live - ' + DB.master.length.toLocaleString() + ' rows';
     showToast('Loaded - ' + DB.master.length.toLocaleString() + ' master, ' + DB.products.length.toLocaleString() + ' products, ' + DB.awdMaster.length.toLocaleString() + ' AWD');
     renderOOS();
-    whLoadPallets();
+    whLoadPallets(); if (typeof whLoadHeld === 'function') whLoadHeld(); // 🔒 locked for Big Company
   } catch(e) {
     console.error('[XFITTING] loadAllSheets error:', e);
     showLoading(false);
@@ -2139,7 +2162,7 @@ setInterval(function() {
     var now = new Date().toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
     setSyncLabel('Synced ' + now, false);
     console.log('[XFITTING] Background refresh complete — ' + DB.master.length + ' master rows');
-    whLoadPallets();
+    whLoadPallets(); if (typeof whLoadHeld === 'function') whLoadHeld(); // 🔒 locked for Big Company
   }).catch(function() {
     // Silent fail — never interrupt the user
   }).finally(function() {
@@ -2555,6 +2578,7 @@ function cardLocator(r) {
         <div class="field-val">${r.totalQty || '—'}</div>
       </div>
 
+      ${typeof whHeldHtml === 'function' ? whHeldHtml(r) : ''}
       ${whPalletHtml(r)}
       ${upcStr ? `<div class="field wide"><div class="field-lbl">UPC — Individual / Case</div><div class="field-val muted">${upcStr}</div></div>` : ''}
     </div>
@@ -2604,7 +2628,14 @@ function whInvField(sku) {
   return '<div class="field" style="cursor:pointer" onclick="whInvToggle(this)" data-sku="' + wpAttr(sku) + '" title="Tap to see every spot (like Item Locator)"><div class="field-lbl">🏬 Inventory</div>'
     + '<div class="field-val" style="color:var(--green);font-weight:700">✓ ' + cases.toLocaleString() + ' cases · ' + rows.length + ' spot' + (rows.length === 1 ? '' : 's') + ' <span style="color:var(--accent);font-weight:600">▸ show</span></div>'
     + '<div class="wh-inv-pcs" style="font-size:13px;font-weight:700;color:var(--text);margin-top:2px">= ' + pcs.toLocaleString() + ' pieces' + (noEach.length ? ' <span style="font-weight:400;color:var(--text3)">(counted)</span>' : '') + '</div>'
-    + (noEach.length ? '<div style="font-size:11px;color:var(--red);font-weight:600">⚠ ' + noEach.length + ' spot' + (noEach.length === 1 ? '' : 's') + ' with no Units per Case — not counted in pieces: ' + noEach.join(', ') + '</div>' : '') + '</div>';
+    + (noEach.length ? '<div style="font-size:11px;color:var(--red);font-weight:600">⚠ ' + noEach.length + ' spot' + (noEach.length === 1 ? '' : 's') + ' with no Units per Case — not counted in pieces: ' + noEach.join(', ') + '</div>' : '')
+    + (typeof whHeldSum === 'function' ? whHeldSum(rows) : '') + '</div>';
+}
+// 🔒 in the 🏬 Inventory box: how many of these cases are locked for Amazon Big Company (and for which shipment) — tap ▸ show for each spot
+function whHeldSum(rows) {
+  var held = 0, ships = {}; rows.forEach(function(r) { var h = whHeldOf(r); if (h && h.cases > 0) { held += Math.min(h.cases, r.casesNum || 0); (h.ships || []).forEach(function(x) { ships[x] = 1; }); } });
+  held = Math.round(held * 100) / 100; if (!(held > 0)) return '';
+  return '<div class="wh-held-sum" style="font-size:12px;font-weight:800;color:#b45309;margin-top:3px">🔒 ' + held.toLocaleString() + ' case' + (held === 1 ? '' : 's') + ' locked for Amazon Big Company (' + Object.keys(ships).join(', ') + ')</div>';
 }
 function whInvFill(list) {
   const rows = whInvRows(list.getAttribute('data-sku'));

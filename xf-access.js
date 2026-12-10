@@ -36,7 +36,8 @@ document.addEventListener('input', function (e) {
       { key: 'locator', label: '📍 Item Locator', sel: '.tabitem[onclick="switchTab(\'locator\')"]' },
       { key: 'search', label: '🔍 Item Search', sel: '.tabitem[onclick="switchTab(\'search\')"]', parts: [
         { key: 'newproduct', label: '➕ New product', sel: '#pane-search .wp-can[onclick="wpOpen()"]' },
-        { key: 'veeqobox', label: '📦 Veeqo full box (19.99 lb) pieces', sel: '#pane-search [data-vb], #pane-search .wp-can[onclick="vbAll()"]' } ] },
+        { key: 'veeqobox', label: '📦 Veeqo full box (19.99 lb) pieces', sel: '#pane-search [data-vb], #pane-search .wp-can[onclick="vbAll()"]' },
+        { key: 'held', label: '🔒 Locked for Amazon Big Company (cases held for a locked shipment)', sel: '.wh-held, .wh-held-sum' } ] },
       { key: 'awd', label: '🚛 AWD Lookup', sel: '.tabitem[onclick="switchTab(\'awd\')"]' },
       { key: 'oos', label: '📊 Stock Levels', sel: '.tabitem[onclick="switchTab(\'oos\')"]', parts: [
         { key: 'logpo', label: '📋 Log PO Placed', sel: '#pane-oos .oos-header > div > button[onclick*="po-log-form"], #po-log-form' },
@@ -150,6 +151,10 @@ document.addEventListener('input', function (e) {
         { key: 'boxcheck', label: '🔍 Box check (scan the box label, then the product)', sel: '#inv-boxcheck-card' },
         { key: 'boxpallets', label: '…📦 Boxes on each PALLET (tally) + 🖨 PALLET labels', sel: '#inv-bc-pallets, #inv-bc-plabels' },
         { key: 'wbnonefound', label: '…📦 Scan for Whole Box: ✗ None found here — show me another spot', sel: '.inv-pk-nf' },
+        { key: 'pkalt', label: '…📦 / 🏷: 📍 Found it — somewhere else (also when the app has no spot)', sel: '.inv-pk-alt' },
+        { key: 'pksome', label: '…📦 / 🏷: ⚠ Only have # left here — get the rest from another spot', sel: '.inv-pk-some' },
+        { key: 'pknfspot', label: '…📦 / 🏷: ✗ A spot shows it but it is NOT there (→ 🔍 Audit)', sel: '.inv-pk-nfspot' },
+        { key: 'rcnalt', label: '…🔢 Scan for Recount: 📍 Found it — somewhere else / ✗ None Found — NOT there (→ 🔍 Audit)', sel: '.inv-rcn-alt, .inv-rcn-nfspot' },
         { key: 'notpallet', label: '…⚠ Labels not on a pallet yet (which ones)', sel: '.inv-bc-notpal' },
         { key: 'bctotlist', label: '…👆 Tap ON a pallet / NOT on a pallet yet / labels in all → the list', sel: '#inv-bc-totlist' },
         { key: 'bcreprint', label: '…🖨 Print the Amazon labels from those lists', sel: '.inv-bc-pr1, .inv-bc-prall' },
