@@ -15087,8 +15087,8 @@ console.log('\n🏷 UPC page: Amazon label only when WE chose it (not every X0�
   const got = M.map(m => m.partNum + ':' + (m.fnsku || '-'));
   check('Load Barcodes: 🅰 Amazon\'s label only for a listing on the Amazon-barcode list / ✅ in the Shipment Builder — an X0… Amazon gave a listing we pack with OUR UPC (30-3-4=10X X004T64YD1) and a ☐ saved one get none',
     got.join(' ') === '23-1-4=10:X0055L6QW1 30-3-4=10X:- 40-1-1=5:X00SAV0001 50-1-1=5:-', got);
-  check('…the box-scan card (scan the Amazon box label) uses the same rule (upcAmzOn), the label\'s X0… only when the list can\'t be read',
-    /var amzOn = am \? upcAmzOn\(hit\) : \/\^X0\/\.test\(fn\);/.test(uh) && /fnsku: fn, amz: amzOn && \/\^X0\/\.test\(fn\) \}/.test(uh) && /var amz = x\.amz != null \? !!x\.amz/.test(uh));
+  check('…the box-scan card (scan the Amazon box label) uses the same rule (upcAmzOn), the label\'s X0… only when the list can\'t be read — or (owner 2026-12-10) when not ticked either way and NO bag UPC of ours is on file',
+    /var amzOn = am \? \(hit && hit\.choice \? upcAmzOn\(hit\) : !row && \/\^X0\/\.test\(fn\)\) : \/\^X0\/\.test\(fn\);/.test(uh) && /fnsku: fn, amz: amzOn && \/\^X0\/\.test\(fn\) \}/.test(uh) && /var amz = x\.amz != null \? !!x\.amz/.test(uh));
   const awdP = uh.slice(uh.indexOf('<div id="upc-panel-awd"'), uh.indexOf('<!-- /upc-panel-awd -->')), mainP = uh.slice(uh.indexOf('<div id="upc-panel-main">'), uh.indexOf('<!-- /upc-panel-main -->'));
   check('…tabs 🏷️ UPC Barcodes / 📦 Big Company Shipment: AWD shipments ready + scan the Amazon box label + 🔎 search in the AWD tab; Type & Print, Search, Upload, Saved, Scan & Verify, AWD Label Match stay in UPC Barcodes',
     /id="upc-tab-main"[^>]*onclick="upcTab\('main'\)"/.test(uh) && /id="upc-tab-awd"[^>]*onclick="upcTab\('awd'\)">📦 Big Company Shipment</.test(uh) // owner 2026-11-21: named Big Company Shipment
@@ -18448,8 +18448,9 @@ console.log('\n🖨 Scan to Print labels: the Amazon box label → 💾 Save to 
   const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', open: false, focus() {} }), sent = [];
   const box = { sscc: SS, shipment: 'STAR-SP', seq: '3-1', part: '967-5-6=10', sku: '967-5-6=10-', units: 10, fnsku: 'X002QOXG5P', name: 'sp t' };
   let choice = 'amazon';
-  const wF = u => Promise.resolve({ json: () => Promise.resolve(/amazon-barcode/.test(u) ? { ok: true, list: [{ sku: '967-5-6=10-', part: '967-5-6=10', choice: true, barcode: choice, fnsku: 'X002QOXG5P' }] }
-    : /upc-d1-lookup/.test(u) ? { results: [{ sku: '967-5-6=10', insideUpc: '850000096710' }] } : {}) });
+  let noUpc = false;
+  const wF = u => Promise.resolve({ json: () => Promise.resolve(/amazon-barcode/.test(u) ? { ok: true, list: [choice ? { sku: '967-5-6=10-', part: '967-5-6=10', choice: true, barcode: choice, fnsku: 'X002QOXG5P' } : { sku: '967-5-6=10-', part: '967-5-6=10', barcode: 'amazon', fnsku: 'X002QOXG5P' }] }
+    : /upc-d1-lookup/.test(u) ? { results: noUpc ? [] : [{ sku: '967-5-6=10', insideUpc: '850000096710' }] } : {}) });
   const W = {};
   new Function('window', 'g', 'ckE', 'invBcSscc', 'invBcPart', 'wFetch', 'W', 'invPost', 'invFlash', 'xfrFmtT', 'navigator', 'invPkBig', inv.slice(a, z))(W, el, v => String(v),
     c => /^\d{18}$/.test(c) ? c : (/^00\d{18}$/.test(c) ? c.slice(2) : ''), () => Promise.resolve({ part: '967-5-6=10', name: 'sp t', box }), wF, 'https://w',
@@ -18458,6 +18459,14 @@ console.log('\n🖨 Scan to Print labels: the Amazon box label → 💾 Save to 
   W.invSpScan('861555'); await tick(); const p0 = el('inv-sp-res').innerHTML;
   W.invSpScan(SS); await tick(); const p1 = el('inv-sp-res').innerHTML; W.invSpQty(1); W.invSpQty(-1); W.invSpQty(-1); W.invSpSave(null); await tick(); const p2 = el('inv-sp-res').innerHTML;
   choice = 'ours'; W.invSpScan(SS); await tick(); const p3 = el('inv-sp-res').innerHTML;
+  // Owner (2026-12-10, photo "Nothing to print — No bag UPC on file for 10-1/2F19": "that's Amazon barcode, it's supposed to pick it up"): not ticked
+  // either way + no bag UPC of ours on file + Amazon's X0… barcode → Amazon's barcode (said: tick ✅ Amazon label); not ticked WITH our UPC → our UPC
+  choice = null; noUpc = true; W.invSpScan(SS); await tick(); const p5 = el('inv-sp-res').innerHTML;
+  noUpc = false; W.invSpScan(SS); await tick(); const p6 = el('inv-sp-res').innerHTML;
+  const upcH = rfS(fileURLToPath(new URL('../upc.html', import.meta.url)), 'utf8');
+  check('…not ticked ✅ Amazon label either way, NO bag UPC of ours on file, Amazon has X002QOXG5P → "🅰 AMAZON barcode (FNSKU) X002QOXG5P" (+ "tick ✅ Amazon label"), not "Nothing to print"; not ticked but our UPC on file → our UPC; the UPC Barcodes PC prints by the same rule',
+    /🅰 AMAZON barcode \(FNSKU\)<div[^>]*>X002QOXG5P/.test(p5) && /tick ✅ Amazon label for it in the Shipment Builder/.test(p5) && !/Nothing to print/.test(p5) && /🏷 OUR UPC \(bag\)<div[^>]*>850000096710/.test(p6)
+      && /var amzOn = am \? \(hit && hit\.choice \? upcAmzOn\(hit\) : !row && \/\^X0\/\.test\(fn\)\) : \/\^X0\/\.test\(fn\);/.test(upcH), { p5: p5.slice(0, 400), p6: p6.slice(0, 300) });
   check('phone 🖨 Scan to Print labels: a bag barcode → "not an Amazon box label"; the Amazon label (✅ Amazon label listing) → "🅰 AMAZON barcode (FNSKU) X002QOXG5P", 10 labels (the bags) − / + → 💾 Save to print 9 (kind print, FNSKU) → "Saved … → print on the UPC Barcodes PC"; our-UPC listing → "🏷 OUR UPC 850000096710"',
     /not an Amazon box label/.test(p0) && /🅰 AMAZON barcode \(FNSKU\)<div[^>]*>X002QOXG5P/.test(p1) && /id="inv-sp-qty">10</.test(p1) && /💾 Save to print \(10\)/.test(p1)
       && sent.length === 1 && sent[0][0] === 'https://w/awd/relabel' && sent[0][1].kind === 'print' && sent[0][1].qty === 9 && sent[0][1].labelKind === 'FNSKU' && sent[0][1].labelCode === 'X002QOXG5P' && sent[0][1].seq === '3-1'

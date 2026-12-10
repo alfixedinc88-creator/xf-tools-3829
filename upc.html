@@ -5211,7 +5211,8 @@ window.upcAwdBox = async function(v) {
     var am = await wFetch(UPC_W + '/inventory/amazon-barcode').then(function(r) { return r.json(); }).catch(function() { return null; });
     var AL = (am && am.list) || [], hit = AL.filter(function(x) { return upcPartKey(x.sku) === upcPartKey(b.sku); })[0] || AL.filter(function(x) { return upcPartKey(x.part) === part; })[0];
     if (hit) { if (!/^X0/.test(fn) && /^X0/i.test(hit.fnsku || '')) fn = String(hit.fnsku).toUpperCase(); name = name || hit.name || ''; }
-    var amzOn = am ? upcAmzOn(hit) : /^X0/.test(fn); // list not read (no WiFi) → the label's X0… as before
+    // Owner (2026-12-10): not ticked either way, NO bag UPC of ours on file, Amazon has its X0… barcode → the only barcode it can have → Amazon's
+    var amzOn = am ? (hit && hit.choice ? upcAmzOn(hit) : !row && /^X0/.test(fn)) : /^X0/.test(fn); // list not read (no WiFi) → the label's X0… as before
     _upcAwd = { sscc: code, shipment: b.shipment, seq: b.seq, part: part, sku: b.sku, units: Math.max(1, Math.round(parseFloat(b.units) || 1)), name: name, upc: row ? String(row.insideUpc).replace(/\D/g, '') : '', fnsku: fn, amz: amzOn && /^X0/.test(fn) };
     _upcAwd.amzWant = amzOn; _upcAwd.amzKnown = !!am; // ♻ relabel: ✅ Amazon label chosen? was the choice read? (owner 2026-12-04)
     out.innerHTML = upcAwdBoxHtml(_upcAwd);
