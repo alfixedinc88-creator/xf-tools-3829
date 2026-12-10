@@ -2604,11 +2604,13 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         var row = ((up && up.results) || []).filter(function(r) { return invSpU(r.sku) === part && r.insideUpc; })[0];
         var AL = (A && A.list) || [], hit = AL.filter(function(x) { return invSpU(x.sku) === invSpU(b.sku); })[0] || AL.filter(function(x) { return invSpU(x.part) === part; })[0];
         var fn = String(b.fnsku || '').trim().toUpperCase(); if (hit && !/^X0/.test(fn) && /^X0/i.test(hit.fnsku || '')) fn = String(hit.fnsku).toUpperCase();
-        var amzOn = A ? !!(hit && hit.choice && hit.barcode === 'amazon') : /^X0/.test(fn); // the UPC Barcodes PC's rule (upcAmzOn)
         var upc = row ? String(row.insideUpc).replace(/\D/g, '') : '';
+        // the UPC Barcodes PC's rule (upcAmzOn): ✅ Amazon label ticked → Amazon's FNSKU. Owner (2026-12-10, "that's Amazon barcode, it's supposed to pick
+        // it up"): not ticked either way and NO bag UPC of ours on file, but Amazon has its X0… barcode → that is the only barcode it can have → Amazon's
+        var picked = !!(hit && hit.choice), amzOn = A ? (picked ? hit.barcode === 'amazon' : !upc && /^X0/.test(fn)) : /^X0/.test(fn);
         var lab = amzOn ? (/^X0/.test(fn) ? { kind: 'FNSKU', code: fn } : null) : (upc ? { kind: 'UPC', code: upc } : null);
         var L = SP.L = { sscc: ss, shipment: b.shipment || '', seq: b.seq || '', part: part, sku: b.sku || '', name: p.name || b.name || '', units: Math.max(1, Math.round(parseFloat(b.units) || 1)),
-          lab: lab, amzOn: amzOn, known: !!A, qty: Math.max(1, Math.round(parseFloat(b.units) || 1)), startedAt: new Date().toISOString() };
+          lab: lab, amzOn: amzOn, known: !!A, notTicked: amzOn && A && !picked, qty: Math.max(1, Math.round(parseFloat(b.units) || 1)), startedAt: new Date().toISOString() };
         invSpRender();
       });
     }).catch(function() { invSpShow('1️⃣ Scan the AMAZON BOX LABEL (the big barcode)', '<div style="color:var(--red);font-weight:700">📶 Could not read the label — WiFi? Scan it again</div>'); });
@@ -2616,7 +2618,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
   function invSpRender(extra) {
     var L = SP.L; if (!L) return;
     var lb = L.lab ? (L.lab.kind === 'FNSKU'
-        ? invPkBig('#7c2d12', '🅰 AMAZON barcode (FNSKU)<div style="font-size:24px;font-family:var(--mono)">' + ckE(L.lab.code) + '</div><div style="font-size:13px;font-weight:600">✅ Amazon label listing — Amazon\'s barcode on every bag</div>')
+        ? invPkBig('#7c2d12', '🅰 AMAZON barcode (FNSKU)<div style="font-size:24px;font-family:var(--mono)">' + ckE(L.lab.code) + '</div><div style="font-size:13px;font-weight:600">' + (L.notTicked ? 'No UPC of ours on file — Amazon\'s barcode on every bag (tick ✅ Amazon label for it in the Shipment Builder)' : '✅ Amazon label listing — Amazon\'s barcode on every bag') + '</div>')
         : invPkBig('#1D4ED8', '🏷 OUR UPC (bag)<div style="font-size:24px;font-family:var(--mono)">' + ckE(L.lab.code) + '</div><div style="font-size:13px;font-weight:600">our own UPC on every bag</div>'))
       : invPkBig('var(--red)', '⚠ Nothing to print<div style="font-size:13px;font-weight:600">' + (L.amzOn ? '✅ Amazon label listing, but no Amazon FNSKU (X0…) found for it — check the listing in AWD' : 'No bag UPC on file for ' + ckE(L.part) + ' — add it in Reorder → 🏷 Barcode') + '</div>');
     var bt = function(d, t) { return '<button type="button" onclick="invSpQty(' + d + ')" style="min-width:52px;padding:10px;border-radius:9px;border:2px solid var(--border);background:var(--bg);font-weight:900;font-size:20px;cursor:pointer">' + t + '</button>'; };
