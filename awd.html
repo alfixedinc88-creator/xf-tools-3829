@@ -3382,7 +3382,11 @@ async function awdLabelsDo(file) {
         if (!I.tpl.label && !I.tpl.upc) noTpl[f.sku] = (noTpl[f.sku] || 0) + 1;
         if (!grp.key) grp.area = m.prevKey ? 'PREVIOUS PACKED' : awdKindArea(m);
         if (!grp.key) grp.key = m.prevKey ? '0' : '1|' + (AWD_KINDS[m.kind] || AWD_KINDS.none).rank + '|' + String(awdAreaRank(m.loc)).padStart(2, '0') + '|' + (m.loc || '') + '|' + sku + '|' + String(metas.indexOf(m)).padStart(5, '0');
-        const sc = extra ? awdScanCode(sku, [I.tpl.upc], amz, lfn, amzBc) : null, bc = sc ? await awdBarcodeCanvas(sc.code) : null, photo = extra ? await awdPhoto(sku) : null;
+        // 🅰 Owner (2026-12-10, photo): "on the right-hand side, if it's our UPC we have our UPC there; if it's the Amazon barcode, we have to have the
+        // Amazon barcode there too, so when they bring the labels they can double check it" → an Amazon-label listing always gets Amazon's
+        // barcode (FNSKU) in the side column, with "Amazon barcode: X0…" written by it (even without ☑ Add the scan barcode).
+        const sc = extra || m.amzLbl ? awdScanCode(sku, [I.tpl.upc], amz, lfn, amzBc) : null, bc = sc ? await awdBarcodeCanvas(sc.code) : null, photo = extra ? await awdPhoto(sku) : null;
+        if (sc && sc.kind === 'FNSKU' && !m.prevKey) I.outUpc = '🅰 Amazon barcode: ' + sc.code + '  ·  ' + I.outUpc;
         const big = awdBlankRect(img, cv.width, 0, top, cv.width, band, cell, cv.width * 0.45, band * 0.2);
         const rect = big || awdBlankRect(img, cv.width, 0, top, cv.width, band, cell, cv.width * 0.4, band * 0.13);
         if (!rect) { own.push({ m, I, bc, photo, box: n > 1 ? '' : boxTxt }); done++; continue; }
@@ -8015,6 +8019,6 @@ window.saveNewTemplate = async function() {
 </script>
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261209a"></script>
+<script src="xf-access.js?v=20261210a"></script>
 </body>
 </html>
