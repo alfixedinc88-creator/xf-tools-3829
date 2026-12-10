@@ -6296,7 +6296,7 @@ async function inventoryLookup(url, env) {
   // ⚠ A spot someone marked None Found (Pull List) that nobody has counted since → Stock Out uses it last (owner 2026-10-29).
   const noneFoundP = (async () => { if (env.DB && locations.length) {
     try {
-      const open = (await invNoneFoundList(env, { days: 30, parts: locations.map(l => l.partNum) })).filter(x => !x.checked);
+      const open = (await invNoneFoundList(env, { days: 30, parts: locations.map(l => l.partNum) })).filter(x => !x.checked && !x.foundHere); // 📍 a spot where it was FOUND is not "use last"
       for (const loc of locations) {
         const x = open.find(o => o.part === String(loc.partNum || '').toUpperCase() && String(o.location).toUpperCase() === String(loc.location || '').toUpperCase());
         if (x) loc.noneFound = { by: x.by, at: x.at };
@@ -9907,7 +9907,7 @@ async function invNoneFoundList(env, opts = {}) {
     const had = /Had ([\d.]+) — none found/.exec(n), want = /\[WANTED ([\d.]+)\]/.exec(n);
     const o = { id: r.id, at: r.timestamp, by: r.initials || '', part: U(r.part_num), location: r.location, status: r.status || '',
       had: had ? parseFloat(had[1]) : null, wanted: want ? parseFloat(want[1]) : null, dest: /\[BIG COMPANY/.test(n) ? 'company' : 'shelving', checked: null,
-      foundHere: ((/\[FOUND HERE — NOT IN SKU MGR: ([^\]]*)\]/.exec(n) || [])[1] || '').slice(0, 120) }; // 📍 the picker found it here, not on record (owner 2026-12-09)
+      foundHere: ((/\[FOUND HERE(?: — NOT IN SKU MGR| — ON RECORD)?: ([^\]]*)\]/.exec(n) || [])[1] || '').slice(0, 120), foundOnRecord: /\[FOUND HERE — ON RECORD:/.test(n) }; // 📍 found here (on record too since owner 2026-12-10: every found spot is counted) // 📍 the picker found it here, not on record (owner 2026-12-09)
     if (c) {
       const now = await d1First(env, 'SELECT SUM(cases) AS c FROM master_list WHERE UPPER(part_num) = ? AND UPPER(location) = ?', [o.part, L]).catch(() => null);
       o.checked = { by: c.by_user || '', at: c.ts, now: now && now.c != null ? Math.round(parseFloat(now.c) * 100) / 100 : 0 };

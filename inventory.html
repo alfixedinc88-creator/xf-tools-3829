@@ -2741,7 +2741,9 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
           + (!atHere.length && invPkSpots(L.loc).length ? '<div style="margin-top:4px;color:#b45309;font-weight:700">⚠ The label says ' + ckE(L.loc) + ' — nothing to grab there now; the system says the spot above</div>' : '')
           // ✗ Owner (2026-12-05): "after it gives us the location, we can click None found and it gives us another location — like the Stock Out before"
           + '<button type="button" class="inv-pk-nf" onclick="invPkNoneFound(\'' + m + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ None found here — show me another spot</button>'
-          + invPkAltBtn(m, true, 'None here — I see it at ANOTHER spot'));
+          // ⚠ Owner (2026-12-10): "Only have # left — need 10 cases, only 8 there → say only found 8, give the 2 more from another spot; report it to Audit"
+          + (use.some(function(o) { return (parseFloat(o.x.cases) || 0) >= 2; }) ? '<button type="button" class="inv-pk-some" onclick="invPkSome(\'' + m + '\')" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:2px solid #B45309;background:var(--bg);color:#B45309;font-weight:900;font-size:15px;cursor:pointer">⚠ Only have # left here — get the rest from another spot</button>' : '')
+          + invPkAltBtn(m, true, 'Found it — somewhere else (scan the box, then the spot)'));
       });
     }).catch(function(e) {
       if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
@@ -2753,7 +2755,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
           + '<button type="button" class="inv-pk-off" onclick="invPkOff(\'' + m + '\',' + JSON.stringify(e.off).replace(/"/g, '&quot;') + ')" style="margin-top:6px;width:100%;padding:11px;border-radius:9px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:900;cursor:pointer">📤 Not right / moving it to another pallet — take it OFF PALLET ' + ckE(e.off.pallet) + ' (then its box → the new PALLET)</button></div>' : '')
         // 📍 / ✗ Owner (2026-12-10, photo: Box 3-3 of 23-4-5=10-, "it say it have no more"): the app sees nothing to grab → they can still say
         // where it IS (📍 another spot: the spot, then the box) or that a spot the app shows has none (✗ → that spot on 🔍 Audit)
-        + (e && e.alt && e.L ? (function() { S.altCtx = invPkAltCtxL(m, e.L); return invPkAltBtn(m, false, 'I see it at ANOTHER spot — scan that spot') + invPkNfBtn(m); })() : '')
+        + (e && e.alt && e.L ? (function() { S.altCtx = invPkAltCtxL(m, e.L); return invPkAltBtn(m, false, 'Found it — somewhere else (scan the box, then the spot)') + invPkNfBtn(m); })() : '')
         + (e && e.tab ? '<button type="button" class="inv-pk-go" onclick="invBcoSub(\'' + e.tab + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:none;background:#1D4ED8;color:#fff;font-weight:900;cursor:pointer">→ ' + PK_TABN[e.tab] + '</button>' : ''));
     }).then(function() { invPkRender(m); });
   }
@@ -2781,8 +2783,17 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     open.sort(function(a, b) { return b.i - a.i; }).forEach(function(o) { window.invMarkNoneFound(o.i, function(added) { if (added) any = true;
       if (--left) return; S.cur = null; invPkRender(m);
       if (!any) { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '✗ None found — and no other spot has ' + ckE(L.part) + ' on record<div style="font-size:13px;font-weight:600">The spot goes on 🔍 Audit. You see it somewhere else? Tap below. If not: set the label aside and tell the office.</div>')
-        + (S.altCtx ? invPkAltBtn(m, false, 'I see it at ANOTHER spot — scan that spot') : '')); return; }
+        + (S.altCtx ? invPkAltBtn(m, false, 'Found it — somewhere else (scan the box, then the spot)') : '')); return; }
       window.invPkScan(m, ss); }); }); // the same label again → the new spot
+  };
+  window.invPkSome = function(m) {
+    var S = PK[m], X = S && S.cur; if (!X || X.phase !== 'grab' || typeof window.invNotEnough !== 'function') return;
+    var o = X.items.filter(function(o) { return !o.x.submitted && !o.x.noneFound && invPullList[o.i] === o.x && (parseFloat(o.x.cases) || 0) >= 2; })[0]; if (!o) return;
+    var ss = X.sscc, L = X.L, from = o.x.cases + ' × ' + o.x.partNum + ' @ ' + o.x.location;
+    window.invNotEnough(invPullList.indexOf(o.x), function(adds) {
+      invPkLog(m, 'not enough here', L, { loc: o.x.location, detail: from + ' — only ' + o.x.cases + ' here; ' + (adds && adds.length ? 'the rest from ' + adds.map(function(x) { return x.cases + ' × ' + x.partNum + ' @ ' + x.location; }).join(' + ') : 'no other spot has the rest') + ' (on 🔍 Audit)' });
+      if (S.cur !== X) return; S.cur = null; invPkRender(m); window.invPkScan(m, ss); // the same label again → what is here + the other spot(s)
+    });
   };
   // 📍 Owner (2026-12-09): "we scan the Amazon label, go to that spot — none there; None found says no other spot, but we DO see it at another spot.
   // Give an option 'another spot has it': they go to that spot, scan the SPOT barcode, then the box. If we have it there (SKU Mgr) → just take the
@@ -2799,7 +2810,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       tmpl: { partNum: L.part, sku: L.part, name: L.name || '', forPart: L.part, how: m === 'pickrl' ? 'another bag of the same item — relabel it as ' + L.part : '', awdShipment: L.shipment, awdKind: m === 'whole' ? 'full' : 'label', dest: 'company', from: L.loc || 'its spot' } };
   }
   function invPkNfBtn(m) {
-    return '<button type="button" class="inv-pk-nfspot" onclick="invPkNfSpot(\'' + m + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ A spot shows it but it is NOT there — scan that SPOT (→ 🔍 Audit)</button>';
+    return '<button type="button" class="inv-pk-nfspot" onclick="invPkNfSpot(\'' + m + '\')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ None Found — a spot shows it but it is NOT there: scan that SPOT (→ 🔍 Audit)</button>';
   }
   window.invPkNfSpot = function(m) {
     var S = PK[m]; if (!S || !S.altCtx) return; var C = S.altCtx;
@@ -2822,15 +2833,30 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       open.forEach(function(o) { var k = invPullList.indexOf(o.x); if (k >= 0) window.invNoneFoundNow(k, true); }); // by the item (the list can re-sort)
     } else C = S.altCtx;
     if (!C) return;
-    S.cur = null; S.altCtx = null; S.alt = { C: C, step: 'spot' };
-    invPkStep(m, '📍 Go to the spot that has it — scan the SPOT label');
-    invPkShow(m, invPkHead(C.L) + invPkBig('#1D4ED8', '📍 Scan the SPOT label where you see it<div style="font-size:14px;font-weight:700">then the box of ' + ckE(C.parts.join(' / ') || C.tmpl.partNum) + ' (' + C.need + ' ' + PKC[m].unit + (C.need === 1 ? '' : m === 'pickrl' ? 'es' : 's') + ')</div>')
-      + '<button type="button" onclick="invPkReset(\'' + m + '\')" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);font-weight:700;cursor:pointer">✕ Never mind</button>');
+    S.cur = null; S.altCtx = null; S.alt = { C: C, step: 'box' };
+    invPkStep(m, '📍 Found it — scan the BOX you found');
+    invPkShow(m, invPkHead(C.L) + invPkBig('#1D4ED8', '📍 Scan the BOX you found<div style="font-size:14px;font-weight:700">' + ckE(C.parts.join(' / ') || C.tmpl.partNum) + ' (' + C.need + ' ' + PKC[m].unit + (C.need === 1 ? '' : m === 'pickrl' ? 'es' : 's') + ') — then the SPOT where you found it</div>') + invPkAltX(m));
     invPkRender(m);
   };
+  function invPkAltX(m) { return '<button type="button" class="inv-pk-altx" onclick="invPkReset(\'' + m + '\')" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);font-weight:700;cursor:pointer">✕ Close — start over</button>'; }
   function invPkAltScan(m, v) {
     var S = PK[m], A = S.alt, C = A.C, L = C.L;
-    if (invPkIsSpot(v)) { // the spot (again = another spot)
+    // 📍 Owner (2026-12-10): "Found it — they start to scan the cases; if match, tell them to scan the column/spot where they found it; if no match,
+    // warn 'not match', scan it again or close it to restart" → the BOX first, then the SPOT
+    if (!A.nfOnly && A.step === 'box') {
+      if (invPkIsSpot(v)) { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '⚠ Scan the BOX first<div style="font-size:13px;font-weight:600">The box you found (' + ckE(C.parts.join(' / ')) + ') — then the SPOT where you found it</div>') + invPkAltX(m)); return Promise.resolve(); }
+      return invBxsPart(v).then(function(p) {
+        var P = p && !p.box ? invPkU(p.part) : '';
+        if (!P || (C.fam ? P.split('=')[0] !== C.fam : C.parts.indexOf(P) < 0)) { invPkWrong(m, L, v, P, 'found it: not a match (need ' + C.parts.join(' / ') + ')');
+          invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '❌ NOT A MATCH' + (P ? ' — this is ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">Need ' + ckE(C.parts.join(' / ')) + ' — scan it again, or ✕ close to start over. Nothing taken off.</div>') + invPkAltX(m)); return; }
+        A.v = v; A.P = P; A.step = 'spot';
+        invPkLog(m, 'found it', L, { code: v, boxPart: P, detail: 'box ' + v + ' = ' + P + ' — match' });
+        invPkStep(m, '📍 MATCH — scan the SPOT where you found it');
+        invPkShow(m, invPkHead(L) + invPkBig('var(--green)', '✅ MATCH — ' + ckE(P) + '<div style="font-size:15px;font-weight:800">Now scan the SPOT label where you found it (like C2=1-1-1)</div><div style="font-size:12px;font-weight:600">that spot goes on 🔍 Audit to double check</div>') + invPkAltX(m));
+      });
+    }
+    if (!invPkIsSpot(v)) { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '⚠ Now scan the SPOT label<div style="font-size:13px;font-weight:600">The shelf / spot barcode where you found it, like C2=1-1-1</div>') + invPkAltX(m)); return Promise.resolve(); }
+    { // the spot
       var loc = String(v).trim().toUpperCase().replace(/\s+/g, '');
       invPkShow(m, invPkHead(L) + '<div style="color:var(--text3)">⏳ ' + ckE(loc) + '…</div>');
       return wFetch(W + '/inventory/location-search?loc=' + encodeURIComponent(loc)).then(function(r) { return r.json(); }).then(function(d) {
@@ -2841,20 +2867,11 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
             invPkLog(m, 'none found', L, { loc: loc, detail: loc + ': none here' + (at.length ? ' (' + at.map(function(r) { return (parseFloat(r.adjustedCases != null ? r.adjustedCases : r.cases) || 0) + ' × ' + r.partNum; }).join(', ') + ' on record) → 🔍 Audit' : ' (nothing on record there)') });
             S.alt = null; S.altCtx = C; invPkStep(m, '1️⃣ Scan an AMAZON BOX LABEL (' + PKC[m].grp + ') you are holding');
             invPkShow(m, invPkHead(L) + invPkBig('#B45309', '✗ ' + ckE(loc) + (at.length ? ' — on 🔍 Audit to double check (nothing taken off)' : ' — nothing of ' + ckE(fam) + ' on record there') + '<div style="font-size:13px;font-weight:600">You see it somewhere else? Tap below. If not: set the label aside and tell the office.</div>')
-              + invPkAltBtn(m, false, 'I see it at ANOTHER spot — scan that spot') + invPkNfBtn(m)); }); }
-        A.loc = loc; A.step = 'box'; A.rows = ((d && d.results) || []).filter(function(r) { return String(r.location || '').trim().toUpperCase().replace(/\s+/g, '') === loc; });
-        invPkLog(m, 'other spot', L, { loc: loc, detail: 'sees it at ' + loc });
-        invPkStep(m, '📍 ' + loc + ' — now scan the BOX there');
-        invPkShow(m, invPkHead(L) + invPkBig('#1D4ED8', '📍 ' + ckE(loc) + '<div style="font-size:15px;font-weight:800">Scan the BOX of ' + ckE(C.parts.join(' / ') || C.tmpl.partNum) + ' here</div>'));
-      }).catch(function() { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '📶 Could not read the spot — WiFi? Scan the SPOT label again')); });
-    }
-    if (A.step !== 'box') { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '⚠ Scan the SPOT label first<div style="font-size:13px;font-weight:600">The shelf / spot barcode, like C2=1-1-1 — then the box</div>')); return Promise.resolve(); }
-    return invBxsPart(v).then(function(p) {
-      var P = p && !p.box ? invPkU(p.part) : '';
-      if (!P || (C.fam ? P.split('=')[0] !== C.fam : C.parts.indexOf(P) < 0)) { invPkWrong(m, L, v, P, 'not the box needed (another spot ' + A.loc + ')');
-        invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '❌ WRONG BOX' + (P ? ' — this is ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">Need ' + ckE(C.parts.join(' / ')) + ' — nothing taken off</div>')); return; }
-      var row = (A.rows || []).filter(function(r) { return invPkU(r.partNum) === P; }).sort(function(a, b) { return (parseFloat(b.adjustedCases) || 0) - (parseFloat(a.adjustedCases) || 0); })[0];
-      A.v = v; A.P = P; A.row = row || null; A.have = row ? Math.max(0, parseFloat(row.adjustedCases !== undefined ? row.adjustedCases : row.cases) || 0) : 0;
+              + invPkAltBtn(m, false, 'Found it — somewhere else (scan the box, then the spot)') + invPkNfBtn(m)); }); }
+        A.loc = loc; A.rows = ((d && d.results) || []).filter(function(r) { return String(r.location || '').trim().toUpperCase().replace(/\s+/g, '') === loc; });
+        invPkLog(m, 'other spot', L, { loc: loc, code: A.v, boxPart: A.P, detail: 'found it at ' + loc });
+        var P = A.P, row = (A.rows || []).filter(function(r) { return invPkU(r.partNum) === P; }).sort(function(a, b) { return (parseFloat(b.adjustedCases) || 0) - (parseFloat(a.adjustedCases) || 0); })[0];
+      A.row = row || null; A.have = row ? Math.max(0, parseFloat(row.adjustedCases !== undefined ? row.adjustedCases : row.cases) || 0) : 0;
       if (A.have >= C.need - 0.001 || C.need <= 1) return invPkAltDo(m, C.need); // on record → the same as a grab (all of it)
       // fewer on record than needed: how many did they really grab here? (big buttons — no keyboard)
       var N = Math.min(Math.ceil(C.need), 20), u = PKC[m].unit + (m === 'pickrl' ? 'es' : 's'), bt = '';
@@ -2862,7 +2879,8 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       invPkStep(m, '📍 How many ' + u + ' did you grab at ' + A.loc + '?');
       invPkShow(m, invPkHead(L) + invPkBig('#1D4ED8', '✅ RIGHT BOX — ' + ckE(P) + ' @ ' + ckE(A.loc) + '<div style="font-size:14px;font-weight:700">' + (A.have > 0 ? 'Only ' + A.have + ' on record here' : 'Not in our records here') + ' — how many ' + u + ' did you grab here? (need ' + C.need + ')</div>')
         + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">' + bt + '</div>');
-    });
+      }).catch(function() { invPkShow(m, invPkHead(L) + invPkBig('var(--red)', '📶 Could not read the spot — WiFi? Scan the SPOT label again') + invPkAltX(m)); });
+    }
   }
   window.invPkAltNoMore = function(m) { var S = PK[m], A = S && S.alt; if (!A) return; var C = A.C, L = C.L;
     invPkLog(m, 'none found', L, { detail: 'still needed ' + C.need + ' × ' + C.parts.join(' / ') + ' — no more anywhere (tell the office)' });
@@ -2881,6 +2899,9 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         scanVerified: true, scanNote: '[ANOTHER SPOT: none at ' + t.from + ' — the picker found it at ' + A.loc + '] ' + tag, grabbed: true, grabbedAt: now };
       invPullList.push(x); invAutoResolveStockoutIfNeeded(x); invSavePullList(); invSubmitOnePullItem(invPullList.indexOf(x));
       invPkLog(m, 'grabbed', L, { code: v, boxPart: P, cases: take, loc: A.loc, detail: take + ' × ' + row.partNum + ' @ ' + A.loc + ' (another spot — none at ' + t.from + ')' });
+      if (!(short > 0)) invPost(W + '/inventory/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'OUT', partNum: row.partNum, sku: P, name: row.name || t.name || '', location: row.location, cases: 0,
+        initials: (typeof INV_CRED_USER !== 'undefined' && INV_CRED_USER && INV_CRED_USER.displayName) || '', noneFound: true, masterId: row.masterId || null, rowIndex: row.rowIndex, masterRowIndex: row.rowIndex, clientTimestamp: now, grabbedAt: now,
+        notes: '[BIG COMPANY for ' + (t.forPart || P) + '] [AWD: ' + (t.awdShipment || L.shipment || '') + '] [FOUND HERE — ON RECORD: ' + take + ' × ' + P + ' used for Amazon Box ' + L.seq + ', none at ' + t.from + '] ' + tag }) }).catch(function() {});
     }
     if (short > 0) { // ⚠ grabbed more here than on record → this spot on 🔍 Audit "None Found — double check" (nothing taken off for it)
       invPost(W + '/inventory/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'OUT', partNum: P, sku: P, name: t.name || '', location: A.loc, cases: 0,
@@ -2888,16 +2909,16 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         notes: '[BIG COMPANY for ' + (t.forPart || P) + '] [AWD: ' + (t.awdShipment || L.shipment || '') + '] [WANTED ' + short + '] [FOUND HERE — NOT IN SKU MGR: ' + short + ' × ' + P + ' used for Amazon Box ' + L.seq + '] ' + tag }) }).catch(function() {});
       invPkLog(m, 'not on record', L, { code: v, boxPart: P, loc: A.loc, detail: short + ' × ' + P + ' found at ' + A.loc + ' — not in SKU Mgr → 🔍 Audit (nothing taken off)' });
     }
-    var msg = (take > 0 ? '✅ ' + A.loc + ': ' + pl(take) + ' of ' + ckE(P) + ' taken off here' : '')
+    var msg = (take > 0 ? '✅ ' + A.loc + ': ' + pl(take) + ' of ' + ckE(P) + ' taken off here' + (short > 0 ? '' : '<div style="font-size:13px;font-weight:700">📍 ' + ckE(A.loc) + ' is on 🔍 Audit to double check</div>') : '')
       + (short > 0 ? '<div style="font-size:14px;font-weight:800;margin-top:4px">⚠ ' + (take > 0 ? 'Only ' + take + ' on record here — ' : 'Not in our records at ' + ckE(A.loc) + ' — ') + 'the spot is on 🔍 Audit to double check (nothing taken off for ' + short + '). Use the ' + (short === 1 ? 'box' : 'boxes') + '.</div>' : '');
     var first = !A.rebag; A.rebag = true;
     var then = m === 'pickrl' && first ? invPkRebag(m, (L.group || [L]).map(function(b) { return b.sscc; }), L, x || { partNum: P, location: A.loc }) : Promise.resolve();
     return then.then(function() {
       invPkRender(m);
       if (rest > 0) { // still need more → the next spot
-        C.need = rest; A.step = 'spot'; A.loc = ''; A.P = '';
-        invPkStep(m, '📍 Still need ' + pl(rest) + ' — scan the next SPOT label');
-        invPkShow(m, invPkHead(L) + invPkBig(take > 0 ? 'var(--green)' : '#B45309', msg) + invPkBig('#1D4ED8', '📍 Still need ' + pl(rest) + ' of ' + ckE(C.parts.join(' / ')) + '<div style="font-size:13px;font-weight:600">Scan the next SPOT label where you see it, then the box</div>')
+        C.need = rest; A.step = 'box'; A.loc = ''; A.P = '';
+        invPkStep(m, '📍 Still need ' + pl(rest) + ' — scan the next BOX you found');
+        invPkShow(m, invPkHead(L) + invPkBig(take > 0 ? 'var(--green)' : '#B45309', msg) + invPkBig('#1D4ED8', '📍 Still need ' + pl(rest) + ' of ' + ckE(C.parts.join(' / ')) + '<div style="font-size:13px;font-weight:600">Scan the next BOX you found, then the SPOT where you found it</div>')
           + '<button type="button" class="inv-pk-altno" onclick="invPkAltNoMore(\'' + m + '\')" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);font-weight:700;cursor:pointer">✕ No more anywhere — tell the office</button>');
         return; }
       S.alt = null; S.cur = null;
@@ -3200,7 +3221,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
     var many = open.some(function(o) { return (parseFloat(o.x.cases) || 0) >= 2; });
     return '<button type="button" class="inv-rcn-nf" onclick="invRcnNoneFound()" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ None found here — show me another spot</button>'
       + (many ? '<button type="button" class="inv-rcn-some" onclick="invRcnSome()" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:2px solid #1D4ED8;background:var(--bg);color:#1D4ED8;font-weight:900;font-size:15px;cursor:pointer">⚠ Only some boxes here — get the rest from another spot</button>' : '')
-      + invRcnAltBtns();
+      + invRcnAltBtns(true);
   }
   // 📍 Owner (2026-12-10): "make sure added to all … 'pick for relabeling' 'scan for recount' with those none found and found on other columns options".
   // 📍 I see it at ANOTHER spot: the SPOT label, then the outside box there → on record: that spot's Stock Out (the same as a grab), the recount
@@ -3216,24 +3237,36 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
         notes: '[BIG COMPANY for ' + (L.part || r.partNum) + '] [AWD: ' + (L.shipment || '') + '] [NONE FOUND ON SHELF] [TO AUDIT] [WANTED ' + (want || 1) + '] [' + from + ': none here for Amazon Box ' + (L.seq || '') + ']' }) }).catch(function() {});
     }));
   }
-  function invRcnAltBtns() {
-    return '<button type="button" class="inv-rcn-alt" onclick="invRcnAltStart(0)" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:2px solid #1D4ED8;background:var(--bg);color:#1D4ED8;font-weight:900;font-size:15px;cursor:pointer">📍 I see it at ANOTHER spot — scan that spot</button>'
-      + '<button type="button" class="inv-rcn-nfspot" onclick="invRcnAltStart(1)" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ A spot shows it but it is NOT there — scan that SPOT (→ 🔍 Audit)</button>';
+  function invRcnAltBtns(foundOnly) { // the grab screen has its own ✗ None found → only 📍 there
+    return '<button type="button" class="inv-rcn-alt" onclick="invRcnAltStart(0)" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:2px solid #1D4ED8;background:var(--bg);color:#1D4ED8;font-weight:900;font-size:15px;cursor:pointer">📍 Found it — somewhere else (scan the box, then the spot)</button>'
+      + (foundOnly ? '' : '<button type="button" class="inv-rcn-nfspot" onclick="invRcnAltStart(1)" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:2px solid var(--red);background:var(--bg);color:var(--red);font-weight:900;font-size:15px;cursor:pointer">✗ None Found — a spot shows it but it is NOT there: scan that SPOT (→ 🔍 Audit)</button>');
   }
   function invRcnAltL() { var C = RCN.cur; return C && C.step === 'outside' ? { part: invRcnU(C.box.part), shipment: C.box.shipment || '', seq: C.box.seq || '', name: C.box.name || '', ss: C.sscc } : RCN.lastL; }
   window.invRcnAltStart = function(nf) {
     var L = invRcnAltL(); if (!L) return;
-    RCN.alt = { L: L, step: 'spot', nf: !!nf };
-    invRcnStep(nf ? '✗ Scan the SPOT label where it is NOT' : '📍 Go to the spot that has it — scan the SPOT label');
+    RCN.alt = { L: L, step: nf ? 'spot' : 'box', nf: !!nf };
+    invRcnStep(nf ? '✗ Scan the SPOT label where it is NOT' : '📍 Found it — scan the OUTSIDE BOX you found');
     var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnHead() + invRcnBig(nf ? 'var(--red)' : '#1D4ED8', nf ? '✗ Scan the SPOT label where it should be but is NOT<div style="font-size:14px;font-weight:700">that spot goes on 🔍 Audit — nothing is taken off</div>'
-      : '📍 Scan the SPOT label where you see it<div style="font-size:14px;font-weight:700">then the outside box of ' + ckE(L.part.split('=')[0]) + ' there</div>')
-      + '<button type="button" onclick="invRcnAltCancel()" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);font-weight:700;cursor:pointer">✕ Never mind</button>';
+      : '📍 Scan the OUTSIDE BOX you found<div style="font-size:14px;font-weight:700">' + ckE(L.part.split('=')[0]) + ' — then the SPOT where you found it</div>') + invRcnAltX();
   };
+  function invRcnAltX() { return '<button type="button" class="inv-rcn-altx" onclick="invRcnAltCancel()" style="margin-top:8px;width:100%;padding:10px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);font-weight:700;cursor:pointer">✕ Close — start over</button>'; }
   window.invRcnAltCancel = function() { var A = RCN.alt; RCN.alt = null; if (RCN.cur && RCN.cur.step === 'outside') invRcnGo(); else if (A) window.invRcnScan(A.L.ss); };
   function invRcnIsSpot(v) { return /^[A-Z][A-Z0-9]*\s*=\s*\S/i.test(String(v || '').trim()) && !/^\d/.test(String(v || '').trim()); }
   function invRcnAltScan(v) {
-    var A = RCN.alt, L = A.L, fam = invRcnPar(L.part);
-    if (invRcnIsSpot(v)) {
+    var A = RCN.alt, L = A.L, fam = invRcnPar(L.part), sh = function(h) { var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnHead() + h + invRcnAltX(); };
+    // 📍 Found it (owner 2026-12-10): the BOX first — ✅ MATCH → the SPOT where they found it; ❌ NOT A MATCH → scan again or ✕ close
+    if (!A.nf && A.step === 'box') {
+      if (invRcnIsSpot(v)) { sh(invRcnBig('var(--red)', '⚠ Scan the OUTSIDE BOX first<div style="font-size:13px;font-weight:600">The box you found (' + ckE(fam) + ') — then the SPOT where you found it</div>')); return Promise.resolve(); }
+      return invBxsPart(v).then(function(p) {
+        var P = p && !p.box ? invRcnU(p.part) : '';
+        if (!P || invRcnPar(P) !== fam) { invRcnWrong('outside', v, P, 'found it: not ' + fam); sh(invRcnBig('var(--red)', '❌ NOT A MATCH' + (P ? ' — this is ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">Need ' + ckE(fam) + ' — scan it again, or ✕ close to start over. Nothing taken off.</div>')); return; }
+        A.v = v; A.P = P; A.step = 'spot';
+        invRcnStep('📍 MATCH — scan the SPOT where you found it');
+        sh(invRcnBig('var(--green)', '✅ MATCH — ' + ckE(P) + '<div style="font-size:15px;font-weight:800">Now scan the SPOT label where you found it (like C2=1-1-1)</div><div style="font-size:12px;font-weight:600">that spot goes on 🔍 Audit to double check</div>'));
+      });
+    }
+    if (!invRcnIsSpot(v)) { sh(invRcnBig('var(--red)', '⚠ Now scan the SPOT label<div style="font-size:13px;font-weight:600">The shelf / spot barcode where you found it, like C2=1-1-1</div>')); return Promise.resolve(); }
+    {
       var loc = String(v).trim().toUpperCase().replace(/\s+/g, '');
       return wFetch(W + '/inventory/location-search?loc=' + encodeURIComponent(loc)).then(function(r) { return r.json(); }).then(function(d) {
         if (!d || d.ok === false) throw 0;
@@ -3243,29 +3276,25 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
           RCN.alt = null; var r = g('inv-rcn-res');
           if (r) r.innerHTML = invRcnHead() + invRcnBig('#B45309', '✗ ' + ckE(loc) + (at.length ? ' — on 🔍 Audit to double check (nothing taken off)' : ' — nothing of ' + ckE(fam) + ' on record there') + '<div style="font-size:13px;font-weight:600">You see it somewhere else? Tap below.</div>') + invRcnAltBtns();
           invRcnStep('📍 Where is it? — or set the label aside and tell the office'); });
-        A.loc = loc; A.rows = at; A.step = 'box';
-        invRcnStep('📍 ' + loc + ' — now scan the OUTSIDE BOX there');
-        var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnHead() + invRcnBig('#1D4ED8', '📍 ' + ckE(loc) + '<div style="font-size:15px;font-weight:800">Scan the OUTSIDE BOX of ' + ckE(fam) + ' here</div>');
-      }).catch(function() { var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnHead() + invRcnBig('var(--red)', '📶 Could not read the spot — WiFi? Scan the SPOT label again'); });
-    }
-    if (A.step !== 'box') { var r0 = g('inv-rcn-res'); if (r0) r0.innerHTML = invRcnHead() + invRcnBig('var(--red)', '⚠ Scan the SPOT label first<div style="font-size:13px;font-weight:600">The shelf / spot barcode, like C2=1-1-1 — then the box</div>'); return Promise.resolve(); }
-    return invBxsPart(v).then(function(p) {
-      var P = p && !p.box ? invRcnU(p.part) : '';
-      if (!P || invRcnPar(P) !== fam) { invRcnWrong('outside', v, P, 'another spot ' + A.loc + ': not ' + fam); var r = g('inv-rcn-res'); if (r) r.innerHTML = invRcnHead() + invRcnBig('var(--red)', '❌ WRONG BOX' + (P ? ' — this is ' + ckE(P) : ' — barcode not found') + '<div style="font-size:13px;font-weight:600">Need ' + ckE(fam) + ' — nothing taken off</div>'); return; }
-      var row = A.rows.filter(function(r) { return invRcnU(r.partNum) === P; }).sort(function(a, b) { return (parseFloat(b.adjustedCases) || 0) - (parseFloat(a.adjustedCases) || 0); })[0];
+        A.loc = loc; A.rows = at; v = A.v; var P = A.P;
+        var row = A.rows.filter(function(r) { return invRcnU(r.partNum) === P; }).sort(function(a, b) { return (parseFloat(b.adjustedCases) || 0) - (parseFloat(a.adjustedCases) || 0); })[0];
       var have = row ? Math.max(0, parseFloat(row.adjustedCases !== undefined ? row.adjustedCases : row.cases) || 0) : 0, now = new Date().toISOString();
       var x = { key: P + '|' + A.loc, partNum: row ? row.partNum : P, sku: P, name: (row && row.name) || L.name || '', location: row ? row.location : A.loc, cases: '1', systemCases: have, rowIndex: row ? row.rowIndex : null,
         isPlaceholder: false, masterRowIndex: row ? row.rowIndex : null, masterId: row ? row.masterId || null : null, addedAt: now, dest: 'company', forPart: L.part, awdShipment: L.shipment, awdKind: 'extra',
         scanNote: '[ANOTHER SPOT: the picker found it at ' + A.loc + ']' };
-      if (!(have >= 1)) { // not on record there: the box is used for the label, that spot on 🔍 Audit (nothing taken off) — the line is only for this recount
-        invAwdNfAt(A.loc, [{ partNum: P, location: A.loc, name: x.name }], L, 'SCAN FOR RECOUNT: FOUND HERE — NOT IN SKU MGR (1 × ' + P + ')', 1);
-        x.submitted = true; x._rcnNoRecord = true; }
+      // the spot where it was found ALWAYS goes on 🔍 Audit (owner 2026-12-10) — a 0-case line, nothing taken off by it
+      invPost(W + '/inventory/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'OUT', partNum: row ? row.partNum : P, sku: P, name: x.name, location: row ? row.location : A.loc, cases: 0,
+        initials: (typeof INV_CRED_USER !== 'undefined' && INV_CRED_USER && INV_CRED_USER.displayName) || '', noneFound: true, masterId: x.masterId, rowIndex: x.rowIndex, masterRowIndex: x.rowIndex, clientTimestamp: now, grabbedAt: now,
+        notes: '[BIG COMPANY for ' + L.part + '] [AWD: ' + (L.shipment || '') + '] ' + (have >= 1 ? '' : '[WANTED 1] ') + '[FOUND HERE — ' + (have >= 1 ? 'ON RECORD' : 'NOT IN SKU MGR') + ': 1 × ' + P + ' used for Amazon Box ' + (L.seq || '') + '] [SCAN FOR RECOUNT: box ' + v + ']' }) }).catch(function() {});
+      if (RCN.cur && RCN.cur.sscc === L.ss) { invRcnSend({ action: 'spot', what: 'found it', detail: '1 × ' + P + ' found at ' + A.loc + (have >= 1 ? ' (on record — taken off there)' : ' (not in SKU Mgr)') + ' → 🔍 Audit' }); }
+      if (!(have >= 1)) { x.submitted = true; x._rcnNoRecord = true; } // not on record there: the box is used for the label (nothing taken off) — the line is only for this recount
       invPullList.push(x); invSavePullList(); RCN.alt = null;
       var go = function() { var C = RCN.cur; if (!C || C.sscc !== L.ss || C.step !== 'outside') return; var k = invPullList.indexOf(x); C.items = [{ x: x, i: k }]; return invRcnOutside(v).then(function() {
         if (x._rcnNoRecord) { var j = invPullList.indexOf(x); if (j >= 0) { invPullList.splice(j, 1); invSavePullList(); } } }); };
       if (RCN.cur && RCN.cur.sscc === L.ss && RCN.cur.step === 'outside') return go();
       return invRcnStart(L.ss).then(go);
-    });
+      }).catch(function() { sh(invRcnBig('var(--red)', '📶 Could not read the spot — WiFi? Scan the SPOT label again')); });
+    }
   }
   function invRcnAgain(C, msg) { // the same Amazon label again → its spot(s) now
     if (RCN.cur !== C) return;
@@ -18005,7 +18034,7 @@ body.inv-bco[data-bco="pickrl"] #inv-pickrl-card { display:block !important; } /
       return '<div style="padding:6px 0;border-top:1px solid var(--border)"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + head
         + '<b style="font-family:var(--mono);font-size:12px">' + ckE(x.part) + '</b>'
         + (x.dest === 'company' ? '<span style="font-size:10px;font-weight:700;color:var(--purple,var(--accent))">🏢 BIG CO</span>' : '') + '</div>'
-        + (x.foundHere ? '<div style="font-size:11px;color:#1D4ED8;font-weight:700">📍 Found HERE but not in SKU Mgr (' + ckE(x.foundHere) + ') — count it</div>' : '')
+        + (x.foundHere ? '<div style="font-size:11px;color:#1D4ED8;font-weight:700">' + (x.foundOnRecord ? '📍 Found HERE (the spot the app gave had none) (' : '📍 Found HERE but not in SKU Mgr (') + ckE(x.foundHere) + ') — count it</div>' : '')
         + '<div style="font-size:11px;color:var(--text2)">' + [sys, want].filter(Boolean).join(' · ') + (sys || want ? ' · ' : '') + (x.foundHere ? 'Scanned by <b>' : 'None Found by <b>') + ckE(x.by || '?') + '</b> · ' + ckE(xfrFmtT(x.at)) + '</div>' + res + '</div>';
     };
     return '<div class="icard-label" style="color:var(--red)">⚠ None Found — double check these spots (' + open.length + ')</div>'
