@@ -1779,12 +1779,13 @@ async function awdShipOpen(env, url) {
   // 📦 Owner (2026-10-31): "we have now scanned all the labels and put them on our pallet — if we put it on our pallet, take it off the need
   // to grab list, so we don't double grab". A box already checked in Box check (the right item scanned: on a PALLET, labeled waiting for one,
   // in the packing room, to recount — anything but ❌ not a match) is packed = its item is off the shelf already.
-  const packedSs = {};
+  const packedSs = {}, notShipSs = {}; // 🚫 sold out — not shipping on this shipment (owner 2026-12-10): not grabbed, not counted
   try { ((await env.DB.prepare('SELECT sscc, kind FROM awd_box_scan WHERE shipment IN (SELECT shipment FROM awd_label_map GROUP BY shipment HAVING MAX(at) >= ?) ORDER BY id').bind(since).all()).results || [])
-    .forEach(r => { packedSs[r.sscc] = r.kind !== 'mismatch' && r.kind !== 'off'; }); } catch (_) {} // 📤 / ↩ off = "scan it again": not packed (owner 2026-12-09: a cancel puts it back to normal)
+    .forEach(r => { packedSs[r.sscc] = r.kind !== 'mismatch' && r.kind !== 'off' && r.kind !== 'notship'; notShipSs[r.sscc] = r.kind === 'notship'; }); } catch (_) {} // 📤 / ↩ off = "scan it again": not packed (owner 2026-12-09: a cancel puts it back to normal)
   ((await env.DB.prepare('SELECT sscc, shipment, sku, part, units, prev, name, at, by_user, loc, kind FROM awd_label_map WHERE shipment IN (SELECT shipment FROM awd_label_map GROUP BY shipment HAVING MAX(at) >= ?) ORDER BY sku, seq').bind(since).all()).results || []).forEach(r => {
     const o = labs[r.shipment] = labs[r.shipment] || { shipment: r.shipment, source: 'labels', at: '', by: r.by_user, boxes: 0, lines: [] };
     if (String(r.at || '') > o.at) { o.at = r.at; o.by = r.by_user; }
+    if (notShipSs[r.sscc]) { o.notShip = (o.notShip || 0) + 1; return; } // 🚫 not shipping: nothing to grab for it
     o.boxes++; o.lines.push({ sku: r.sku, part: r.part, units: r.units, boxes: 1, name: r.name || '', prev: r.prev ? 1 : 0, loc: r.loc || '', kind: r.kind || '', packed: packedSs[r.sscc] ? 1 : 0 }); // loc: where the label says to grab it
   });
   const all = {};
@@ -1921,7 +1922,7 @@ async function awdBoxPallet(request, url, env, session) {
       prev INTEGER DEFAULT 0, fnsku TEXT, upc TEXT, name TEXT, at TEXT, by_user TEXT)`).run();
   await env.DB.prepare('ALTER TABLE awd_label_map ADD COLUMN kind TEXT').run().catch(() => {}); // ✅ full / 🏷 label / ✂ recount — the AWD Planner's group of the label (owner 2026-11-18)
     const boxes = ((await env.DB.prepare('SELECT sscc, sku, part, seq, units, prev, name, loc, fnsku FROM awd_label_map WHERE shipment = ? ORDER BY sku, seq').bind(sh).all()).results || []);
-    const x = await latest('shipment = ?', sh), pallets = {}, kinds = { split: [], rebag: [], mismatch: [], ok: [], off: [] };
+    const x = await latest('shipment = ?', sh), pallets = {}, kinds = { split: [], rebag: [], mismatch: [], ok: [], off: [], notship: [] };
     // 🟫 Owner (2026-10-27: "pallet 1 has 14 cases, the record shows 7"): a pallet counts AMAZON boxes — and now our CASES too (one Amazon box
     // can be 2 of our cases put together): cases = the box's pieces (units × pack) ÷ SKU Mgr's pieces a case of that part #
     const eachOf = {}; { const P = [...new Set(boxes.map(b => String(b.part || '').toUpperCase()).filter(Boolean))];
@@ -1949,6 +1950,8 @@ async function awdBoxPallet(request, url, env, session) {
       amzCheck.push({ sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, name: nameOf(b), loc: b.loc || '', kind: r.kind, pallet: r.pallet, by: r.by_user, at: r.at, fnsku: n.fnsku, why: n.why }); });
     return J({ ok: true, shipment: sh, photos, boxes: boxes.length, prev: boxes.filter(b => b.prev).length, scanned: Object.keys(x.by).length, onPallets, amzCheck,
       pallets: Object.keys(pallets).map(Number).sort((a, b) => a - b).map(n => ({ pallet: n, boxes: pallets[n], relabel: pallets[n].filter(o => o.relabel).length, recount: pallets[n].filter(o => o.recount).length })), fix, split: kinds.split, rebag: kinds.rebag, mismatch: kinds.mismatch, off: kinds.off, ready: kinds.ok,
+      // 🚫 sold out — not shipping on this shipment (owner 2026-12-10): done for this shipment, kept apart (who / when / why)
+      notShip: kinds.notship.map(o => Object.assign(o, { note: (x.by[o.sscc] || {}).note || '' })),
       // Owner (2026-10-28): "PREVIOUS PACKED still has to be scanned and put on our pallets to ship" — not scanned yet counts them too (prev: true)
       notYet: boxes.filter(b => !x.by[b.sscc]).map(b => ({ sscc: b.sscc, seq: b.seq, part: b.part, sku: b.sku, name: nameOf(b), loc: b.loc || '', prev: !!b.prev })) });
   }
@@ -1962,6 +1965,9 @@ async function awdBoxPallet(request, url, env, session) {
   if (kind === 'pallet' && !(pallet > 0)) return J({ ok: false, error: 'Scan the PALLET label' }, 400);
   const lm = await env.DB.prepare('SELECT shipment, seq, part FROM awd_label_map WHERE sscc = ?').bind(ss).first().catch(() => null);
   const at = t(b.at, 30) || new Date().toISOString();
+  { const n0 = await env.DB.prepare('SELECT kind, by_user, note FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
+    if (n0 && n0.kind === 'notship') { if (rid) await env.DB.prepare('DELETE FROM processed_requests WHERE request_id=?').bind(rid).run().catch(() => {});
+      return J({ ok: false, notShip: true, error: '🚫 Box ' + ((lm && lm.seq) || '') + ' is marked NOT SHIPPING (sold out, ' + (n0.by_user || '?') + ') — ↩ undo it in 🔍 Box check → 🚫 Not shipping first' }, 409); } }
   let fromPallet = null;
   if (kind === 'off') { // only a box that is on a pallet now; the pallet it came off is kept in the note
     const now = await env.DB.prepare('SELECT kind, pallet FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
@@ -11899,7 +11905,8 @@ const _app = {
     if (url.pathname === '/awd/relabel' && (method === 'GET' || method === 'POST')) return await awdRelabel(request, url, env, session);
     if (url.pathname === '/awd/label-printed' && (method === 'GET' || method === 'POST')) return await awdLabelPrinted(request, url, env, session); // 🖨 which Amazon labels were printed // ♻ Scan for relabeling → the UPC page prints
     if (url.pathname === '/awd/recount' && (method === 'GET' || method === 'POST')) return await awdRecount(request, url, env, session);
-    if (url.pathname === '/awd/undo' && method === 'POST') return await awdUndo(request, env, session); // ↩ Admin / Owner: cancel one step of a scan tab (owner 2026-12-09)
+    if (url.pathname === '/awd/undo' && method === 'POST') return await awdUndo(request, env, session);
+    if (url.pathname === '/awd/notship' && (method === 'GET' || method === 'POST')) return await awdNotShip(request, url, env, session); // 🚫 sold out — not shipping (owner 2026-12-10) // ↩ Admin / Owner: cancel one step of a scan tab (owner 2026-12-09)
     if (url.pathname === '/awd/pick-log' && (method === 'GET' || method === 'POST')) return await awdPickLog(request, url, env, session); // 📦 / 🏷 every step kept // 🔢 Scan for Recount: every step of one Amazon box, one person
     if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
     if (url.pathname === '/awd/amz-barcode' && (method === 'GET' || method === 'POST')) return await awdAmzBarcode(request, env, session); // 🏷 the ASINs whose bags carry Amazon's barcode
@@ -23532,6 +23539,101 @@ async function awdPickLog(request, url, env, session) {
 //  recount (🔢, by sscc): the recount is freed (can be done again) and the box OFF its pallet. The case taken for it stays taken (its Stock Out is
 //    cancelled from 📦 / Inventory → History when the case goes back on the shelf).
 //  relabel (♻ Pack for Relabeling, by id): those labels cancelled.
+// 🚫 Owner (2026-12-10): "for the AWD shipment, Stock Out Big Company → Box check – pallet: I want to search for the ASIN, the parent SKU or the exact
+// SKU and click 'we sold out and not going to ship' — report it to our system (we didn't ship it on this shipment), so next time we have more coming
+// it lets us ship it out again; and find where it is, in case something needs to change, so we can locate it".
+// GET ?find=<ASIN | parent part # | SKU | X0…>&shipment= → that shipment's labels of it, each with where it is now (box check state)
+// GET ?q=&status=open|all → the not-shipped records (newest first): which shipment, which boxes, who / when / why, where it is on our shelves now,
+//   and a later shipment that has it again (to ship it out again)
+// POST { action: 'mark', shipment, sku, ssccs, why } (Admin / Owner / Mgmt) → each box 🚫 NOT SHIPPING (kept in Box check, done for the shipment)
+//   + one record · { action: 'undo', id, why } → the boxes back to "scan it again" · { action: 'shipped', id, note } → shipped on a later shipment.
+async function awdNotShipTable(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_notship (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, shipment TEXT, sku TEXT, part TEXT, asin TEXT, name TEXT,
+    ssccs TEXT, seqs TEXT, boxes INTEGER, units REAL, pcs REAL, why TEXT, status TEXT DEFAULT 'open', closed_at TEXT, closed_by TEXT, close_note TEXT)`).run();
+}
+async function awdNotShip(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await awdNotShipTable(env);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_box_scan (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, sscc TEXT, shipment TEXT, seq TEXT, part TEXT,
+    product_part TEXT, kind TEXT, pallet INTEGER, note TEXT)`).run();
+  await env.DB.prepare('ALTER TABLE awd_label_map ADD COLUMN kind TEXT').run().catch(() => {});
+  const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), now = new Date().toISOString(), who = t((session && (session.displayName || session.username)) || '?', 40);
+  const K = x => String(x || '').trim().toUpperCase().replace(/\s+/g, '').replace(/-+$/, '').replace(/=([^=]*)$/, (m, q) => '=' + q.replace(/-+/g, '')), PAR = x => K(x).split('=')[0];
+  const pcsOf = (part, units) => { const m = K(part).split('=').pop().match(/^(\d+)/); return (+units || 0) * (m && K(part).includes('=') ? +m[1] || 1 : 1); };
+  const lastOf = async ssccs => { const by = {}; for (let i = 0; i < ssccs.length; i += 90) { const c = ssccs.slice(i, i + 90);
+    (await d1All(env, `SELECT sscc, kind, pallet, by_user, at, note FROM awd_box_scan WHERE sscc IN (${c.map(() => '?').join(',')}) ORDER BY id`, c).catch(() => [])).forEach(r => { by[r.sscc] = r; }); } return by; };
+  const skusOfAsin = async a => { const s0 = new Set();
+    for (const tb of ['amazon_fba_inventory', 'fba_catalog', 'amazon_barcode_live']) (await d1All(env, `SELECT sku FROM ${tb} WHERE UPPER(asin) = ?`, [a]).catch(() => [])).forEach(r => s0.add(K(r.sku)));
+    return s0; };
+  const asinOf = async sku => { for (const tb of ['amazon_barcode_live', 'amazon_fba_inventory', 'fba_catalog']) { const r = await env.DB.prepare(`SELECT asin FROM ${tb} WHERE UPPER(TRIM(sku)) = ? AND COALESCE(asin,'') != '' LIMIT 1`).bind(String(sku || '').trim().toUpperCase()).first().catch(() => null); if (r && r.asin) return String(r.asin).toUpperCase(); } return ''; };
+  const roles = (session && session.roles) || [], can = roles.includes('admin') || roles.includes('owner') || roles.includes('mgmt');
+  if (request.method === 'GET') {
+    const find = t(url.searchParams.get('find'), 60), sh = t(url.searchParams.get('shipment'), 80);
+    if (find) { // that shipment's labels of it (ASIN / parent / exact SKU / X0… FNSKU)
+      if (!sh) return J({ ok: false, error: 'Which shipment?' }, 400);
+      const q = K(find), asinSkus = /^B0[0-9A-Z]{8}$/.test(q) ? await skusOfAsin(q) : null;
+      const L = (await d1All(env, 'SELECT sscc, sku, part, seq, units, prev, name, loc, fnsku, kind AS lkind FROM awd_label_map WHERE shipment = ?', [sh]).catch(() => [])).filter(b =>
+        asinSkus ? asinSkus.has(K(b.sku)) || asinSkus.has(K(b.part)) : /^X0[0-9A-Z]{8}$/.test(q) ? K(b.fnsku) === q : q.includes('=') ? K(b.sku) === q || K(b.part) === q : PAR(b.part || b.sku) === q || K(b.sku) === q);
+      const st = await lastOf(L.map(b => b.sscc)), grp = {}, nv = s0 => String(s0 || '').split('-').map(v => parseInt(v, 10) || 0);
+      L.sort((a, b) => nv(a.seq)[0] - nv(b.seq)[0] || nv(a.seq)[1] - nv(b.seq)[1]).forEach(b => { const k = K(b.sku || b.part), g = grp[k] = grp[k] || { sku: b.sku, part: b.part, name: b.name || '', boxes: [] }, r = st[b.sscc];
+        g.boxes.push({ sscc: b.sscc, seq: b.seq, units: b.units, prev: !!b.prev, kind: r ? r.kind : '', pallet: r ? r.pallet : null, by: r ? r.by_user : '', at: r ? r.at : '' }); });
+      return J({ ok: true, shipment: sh, q, asin: asinSkus ? q : '', groups: Object.values(grp), can });
+    }
+    const q = K(t(url.searchParams.get('q'), 60)), all = url.searchParams.get('status') === 'all', shQ = t(url.searchParams.get('shipment'), 80);
+    let rows = await d1All(env, `SELECT * FROM awd_notship${all ? '' : " WHERE status = 'open'"} ORDER BY id DESC LIMIT 500`, []).catch(() => []);
+    if (shQ) rows = rows.filter(r => r.shipment === shQ);
+    if (q) rows = rows.filter(r => K(r.sku) === q || K(r.part) === q || PAR(r.part || r.sku) === q || K(r.asin) === q || K(r.shipment) === q || String(r.seqs || '').toUpperCase().split(',').includes(q));
+    const out = [];
+    for (const r of rows.slice(0, 200)) {
+      // 📍 where it is now: our shelves (SKU Mgr) — the part # and the other pack sizes of the same item
+      const spots = (await d1All(env, "SELECT part_num, location, cases FROM master_list WHERE UPPER(part_num) = ? OR UPPER(part_num) LIKE ? ORDER BY part_num, location LIMIT 40", [K(r.part), PAR(r.part) + '=%']).catch(() => []))
+        .filter(m => (parseFloat(m.cases) || 0) > 0).map(m => ({ part: m.part_num, loc: m.location, cases: parseFloat(m.cases) || 0 }));
+      // 📦 a later shipment with the same SKU again (= ship it out again)
+      const again = await d1All(env, 'SELECT shipment, COUNT(*) AS boxes, MAX(at) AS at FROM awd_label_map WHERE UPPER(sku) = ? AND shipment != ? AND at > ? GROUP BY shipment ORDER BY MAX(at) DESC LIMIT 3', [String(r.sku || '').toUpperCase(), r.shipment, r.at]).catch(() => []);
+      out.push({ id: r.id, at: r.at, by: r.by_user, shipment: r.shipment, sku: r.sku, part: r.part, asin: r.asin, name: r.name, seqs: r.seqs, boxes: r.boxes, units: r.units, pcs: r.pcs, why: r.why,
+        status: r.status, closedAt: r.closed_at, closedBy: r.closed_by, closeNote: r.close_note, spots, again });
+    }
+    return J({ ok: true, rows: out, open: (await env.DB.prepare("SELECT COUNT(*) n FROM awd_notship WHERE status = 'open'").first().catch(() => ({ n: 0 }))).n || 0, can });
+  }
+  if (!can) return J({ ok: false, error: 'Only Admin / Owner / Mgmt can mark a box NOT SHIPPING' }, 403);
+  const b = await request.json().catch(() => ({})), rid = b._requestId ? t(b._requestId, 80) : '';
+  if (rid) { const c = await claimRequestId(env, rid, 'awd/notship'); if (c.isDuplicate) return J(c.cachedResponse || { ok: true, duplicate: true }); }
+  const done = async res => { if (rid) await recordRequestResult(env, rid, res); return J(res); };
+  if (b.action === 'mark') {
+    const sh = t(b.shipment, 80), why = t(b.why, 150) || 'sold out', want = [...new Set((Array.isArray(b.ssccs) ? b.ssccs : []).map(x => awdBoxKey(t(x, 30))).filter(Boolean))].slice(0, 300);
+    if (!sh || !want.length) return done({ ok: false, error: 'Which boxes?' });
+    const L = (await d1All(env, `SELECT sscc, sku, part, seq, units, name FROM awd_label_map WHERE shipment = ? AND sscc IN (${want.map(() => '?').join(',')})`, [sh, ...want]).catch(() => []));
+    const st = await lastOf(L.map(x => x.sscc)), skip = [], use = [];
+    L.forEach(x => { const r = st[x.sscc]; if (r && (r.kind === 'pallet' || r.kind === 'notship')) skip.push('Box ' + x.seq + (r.kind === 'pallet' ? ' is ON PALLET ' + r.pallet : ' is NOT SHIPPING already')); else use.push(x); });
+    if (!use.length) return done({ ok: false, error: skip.join(' · ') || 'Those boxes are not in ' + sh });
+    const bySku = {}; use.forEach(x => { (bySku[K(x.sku || x.part)] = bySku[K(x.sku || x.part)] || []).push(x); });
+    const ids = [];
+    for (const k of Object.keys(bySku)) { const G = bySku[k], f = G[0], units = G.reduce((a, x) => a + (+x.units || 0), 0);
+      for (const x of G) await env.DB.prepare('INSERT INTO awd_box_scan (at, by_user, sscc, shipment, seq, part, product_part, kind, pallet, note) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .bind(now, who, x.sscc, sh, x.seq || '', x.part || '', '', 'notship', null, ('🚫 NOT SHIPPING — ' + why).slice(0, 200)).run();
+      const ins = await env.DB.prepare('INSERT INTO awd_notship (at, by_user, shipment, sku, part, asin, name, ssccs, seqs, boxes, units, pcs, why, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(now, who, sh, f.sku || '', K(f.part || f.sku), await asinOf(f.sku), f.name || '', JSON.stringify(G.map(x => x.sscc)), G.map(x => x.seq).join(','), G.length, units, pcsOf(f.part || f.sku, units), why, 'open').run();
+      ids.push(ins.meta && ins.meta.last_row_id); }
+    return done({ ok: true, ids, boxes: use.length, skipped: skip });
+  }
+  const id = parseInt(b.id, 10) || 0, r = id ? await env.DB.prepare('SELECT * FROM awd_notship WHERE id = ?').bind(id).first().catch(() => null) : null;
+  if (!r) return done({ ok: false, error: 'Not found' });
+  if (r.status !== 'open') return done({ ok: false, error: 'It is ' + r.status + ' already (' + (r.closed_by || '?') + ')' });
+  if (b.action === 'undo') { // the boxes back to "scan it again" (only the ones still NOT SHIPPING)
+    let ss = []; try { ss = JSON.parse(r.ssccs || '[]'); } catch (_) {}
+    const st = await lastOf(ss), why = t(b.why, 150) || 'mistake'; let n = 0;
+    for (const x of ss) { const l = st[x]; if (!l || l.kind !== 'notship') continue; n++;
+      await env.DB.prepare('INSERT INTO awd_box_scan (at, by_user, sscc, shipment, seq, part, product_part, kind, pallet, note) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .bind(now, who, x, r.shipment, '', r.part || '', '', 'off', null, ('↩ NOT SHIPPING cancelled by ' + who + ': ' + why).slice(0, 200)).run(); }
+    await env.DB.prepare("UPDATE awd_notship SET status = 'undone', closed_at = ?, closed_by = ?, close_note = ? WHERE id = ?").bind(now, who, ('↩ ' + why).slice(0, 200), id).run();
+    return done({ ok: true, done: n + ' box(es) back to "scan it again"' });
+  }
+  if (b.action === 'shipped') {
+    await env.DB.prepare("UPDATE awd_notship SET status = 'shipped', closed_at = ?, closed_by = ?, close_note = ? WHERE id = ?").bind(now, who, t(b.note, 200) || 'shipped on a later shipment', id).run();
+    return done({ ok: true, done: 'marked shipped' });
+  }
+  return done({ ok: false, error: 'What to do? (mark / undo / shipped)' });
+}
 async function awdUndo(request, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   const roles = (session && session.roles) || [];

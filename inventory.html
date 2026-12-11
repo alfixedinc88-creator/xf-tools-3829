@@ -168,6 +168,7 @@ function invObPatch(id, fn) { var a = invObRead(); a.forEach(function (x) { if (
 function invObDrop(id) { invObWrite(invObRead().filter(function (x) { return x.id !== id; })); }
 function invObNewId() { try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (e) {} return 'ob-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10); }
 function invObLabel(path, b) {
+  if (path.indexOf('awd/notship') >= 0) return '🚫 Not shipping (sold out): ' + (b.action || '') + ' ' + ((b.ssccs || []).length ? (b.ssccs || []).length + ' box(es) · ' : '') + (b.shipment || '');
   if (path.indexOf('awd/relabel') >= 0) return '♻ Relabel to print: ' + (b.part || '') + ' · Box ' + (b.seq || '') + ' · ' + (b.qty || '?') + ' label(s)';
   if (path.indexOf('stockout-qty') >= 0) return '📋 Stock Out Report ' + (b.where || '') + ': need ' + (b.quantity || '?') + ' cs';
   if (path.indexOf('recount/column-done') >= 0) return '📋 Recount: column ' + (b.location || '') + (b.stopped ? ' stopped (not done)' : ' done') + ' (' + (b.items || 0) + ' item(s))';
@@ -2787,6 +2788,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       // which tab, which box code was scanned) and let them take it off when it is not right (📤, why kept) — then the label can be done again
       if (me.kind === 'pallet') throw { msg: '⛔ Box ' + L.seq + ' is already on PALLET ' + me.pallet + ' (' + (me.by || '?') + ', ' + (me.at ? xfrFmtT(me.at) : '') + ') — nobody can do it again', done: true, L: L,
         why: me.note || '', off: { sscc: ss, pallet: me.pallet, seq: L.seq, shipment: L.shipment, part: L.part } };
+      if (me.kind === 'notship') throw { msg: '🚫 Box ' + L.seq + ' is NOT SHIPPING — sold out (' + (me.by || '?') + ', ' + (me.at ? xfrFmtT(me.at) : '') + '): nothing to grab, set the label aside', done: true, L: L };
       if (m === 'pickrl' && me.kind === 'rebag') throw { msg: '⛔ Box ' + L.seq + ' was already picked for relabeling (' + (me.by || '?') + ', ' + (me.at ? xfrFmtT(me.at) : '') + ') — it is in the packing room', done: true, L: L };
       // the labels of this spot (same part #, shipment, group, spot) not on a pallet / in the packing room yet = the ones in hand
       var grp = (d.boxes || []).filter(function(b) { return !b.prev && (b.loc || '') === L.loc && (!b.lkind || !L.lkind || b.lkind === L.lkind) && b.kind !== 'pallet' && !(m === 'pickrl' && b.kind === 'rebag'); });
@@ -3684,7 +3686,8 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
   function invBxsWaiting(b) { return !b.kind || b.kind === 'mismatch' || b.kind === 'off'; } // 📤 taken off a pallet → scan it again
   var BXS_TXT = { '': ['⬜', 'scan this box', 'var(--text3)'], ok: ['✅', 'whole box — Amazon label on, waiting for a pallet', 'var(--green)'], pallet: ['🟫', 'on PALLET', 'var(--green)'],
     split: ['✂', 'recount, or separate the box', '#ca8a04'], rebag: ['🏷', 'in the packing room — rebag + label', '#ea580c'], mismatch: ['❌', 'not a match — scan the right box', 'var(--red)'],
-    off: ['📤', 'taken OFF the pallet — fix it, reprint its Amazon label if needed, then scan it again', '#0e7490'] };
+    off: ['📤', 'taken OFF the pallet — fix it, reprint its Amazon label if needed, then scan it again', '#0e7490'],
+    notship: ['🚫', 'NOT SHIPPING — sold out (done for this shipment)', '#7f1d1d'] }; // 🚫 owner 2026-12-10
   function invBxsRender(msg) {
     var res = g('inv-bc-res'), st = g('inv-bc-step'); if (!res || !BXS) return;
     var S = BXS, waiting = S.boxes.filter(invBxsWaiting).length, ready = S.boxes.filter(function(b) { return b.kind === 'ok' && b.okHere; }).length; // 🟫 only the ones checked just now (owner 2026-12-08)
@@ -3937,6 +3940,85 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     var sh = BXC.ship; if (!sh) return;
     window.invAwdShipDone(sh, false, function() { BXC.ship = ''; invBcPallets(); });
   };
+  // 🚫 Owner (2026-12-10): "Box check – pallet: search the ASIN, the parent SKU or the exact SKU, click 'we sold out and not going to ship' — report it
+  // to our system (not shipped on this shipment) so next time we have more coming it lets us ship it out again, and find where it is so we can
+  // locate it". Search → that shipment's labels of it → tick the boxes (not on a pallet) → 🚫 Not shipping (why kept). The boxes are done for the
+  // shipment (🚫, not "not on a pallet"); the record stays on 🚫 Not shipped — owed to AWD (this tab + the AWD Planner) until shipped later.
+  function invBcCanNs() { var r = (typeof INV_CRED_USER !== 'undefined' && INV_CRED_USER && INV_CRED_USER.roles) || []; return r.indexOf('admin') >= 0 || r.indexOf('owner') >= 0 || r.indexOf('mgmt') >= 0; }
+  function invBcNotShipHtml(d) {
+    var N = d.notShip || [], can = invBcCanNs();
+    return '<details class="inv-bc-ns" id="inv-bc-ns"' + (BXC.nsOpen ? ' open' : '') + ' ontoggle="BXC_nsOpen(this.open)" style="margin-top:6px;border:2px solid #7f1d1d;border-radius:10px;padding:6px 8px;background:var(--bg2)">'
+      + '<summary style="cursor:pointer;font-weight:800;color:#7f1d1d">🚫 Sold out — NOT shipping' + (N.length ? ' · ' + N.length + ' box' + (N.length === 1 ? '' : 'es') + ' on this shipment' : '') + '</summary>'
+      + (N.length ? '<div style="font-size:12px;margin-top:4px">' + N.map(function(b) { return '<div class="inv-bc-nsb" style="padding:2px 0;border-bottom:1px dashed var(--border)">🚫 <b>Box ' + ckE(b.seq) + '</b> <b style="font-family:var(--mono)">' + ckE(b.part) + '</b> · ' + ckE(b.units) + ' bag(s) · '
+          + ckE(b.by || '?') + ' ' + ckE(b.at ? xfrFmtT(b.at) : '') + (b.note ? ' <span style="color:var(--text3)">(' + ckE(String(b.note).replace(/^🚫 NOT SHIPPING — /, '')) + ')</span>' : '') + '</div>'; }).join('') + '</div>' : '')
+      + (can ? '<div style="display:flex;gap:6px;margin-top:6px"><input id="inv-bc-ns-q" type="text" autocomplete="off" placeholder="ASIN · parent part # · exact SKU · X0…" onkeydown="if(event.key===\'Enter\'){event.preventDefault();invBcNsFind();}"'
+          + ' style="flex:1;min-width:0;padding:9px;border:2px solid var(--border);border-radius:9px;font-size:14px;font-family:var(--mono);background:var(--bg);color:var(--text)">'
+          + '<button type="button" onclick="invBcNsFind()" style="padding:9px 12px;border-radius:9px;border:none;background:#7f1d1d;color:#fff;font-weight:800;cursor:pointer">🔎</button></div>' : '<div style="font-size:12px;color:var(--text3);margin-top:4px">Admin / Owner / Mgmt can mark an item not shipping.</div>')
+      + '<div id="inv-bc-ns-out" style="margin-top:6px;font-size:12.5px"></div>'
+      + '<details style="margin-top:6px" ontoggle="if(this.open)invBcNsList()"><summary style="cursor:pointer;font-weight:700;font-size:12.5px">📋 Not shipped — still owed to AWD (every shipment) · where it is</summary><div id="inv-bc-ns-list" style="font-size:12px;margin-top:4px">Loading…</div></details>'
+      + '</details>';
+  }
+  window.BXC_nsOpen = function(o) { BXC.nsOpen = !!o; };
+  window.invBcNsFind = function() {
+    var q = ((g('inv-bc-ns-q') || {}).value || '').trim(), out = g('inv-bc-ns-out'), sh = BXC.ship; if (!q || !out || !sh) return;
+    out.innerHTML = '<span style="color:var(--text3)">⏳ Looking for ' + ckE(q) + ' in ' + ckE(sh) + '…</span>';
+    wFetch(W + '/awd/notship?shipment=' + encodeURIComponent(sh) + '&find=' + encodeURIComponent(q)).then(function(r) { return r.json(); }).then(function(d) {
+      if (!d || !d.ok) { out.innerHTML = '<span style="color:var(--red)">' + ckE((d && d.error) || 'Not found') + '</span>'; return; }
+      if (!(d.groups || []).length) { out.innerHTML = '<span style="color:var(--red);font-weight:700">Nothing for ' + ckE(q) + ' in ' + ckE(sh) + (d.asin ? ' (no SKU of ASIN ' + ckE(d.asin) + ' is on its labels)' : '') + '</span>'; return; }
+      var K = { pallet: '🟫 ON PALLET', ok: '✅ labeled', split: '✂ recount', rebag: '🏷 packing room', mismatch: '❌ not a match', off: '📤 scan again', notship: '🚫 NOT SHIPPING' };
+      out.innerHTML = d.groups.map(function(G, gi) { var free = G.boxes.filter(function(b) { return b.kind !== 'pallet' && b.kind !== 'notship'; });
+        return '<div class="inv-bc-nsg" style="border:1.5px solid var(--border);border-radius:9px;padding:6px 8px;margin-bottom:6px"><div><b style="font-family:var(--mono)">' + ckE(G.sku || G.part) + '</b> ' + ckE(G.name || '') + ' · <b>' + G.boxes.length + '</b> Amazon box' + (G.boxes.length === 1 ? '' : 'es') + '</div>'
+          + G.boxes.map(function(b) { var off = b.kind === 'pallet' || b.kind === 'notship';
+            return '<label style="display:flex;gap:6px;align-items:center;padding:2px 0;' + (off ? 'opacity:.55' : 'cursor:pointer') + '"><input type="checkbox" class="inv-bc-nsck" data-g="' + gi + '" value="' + ckE(b.sscc) + '"' + (off ? ' disabled' : ' checked') + '>'
+              + '<b>Box ' + ckE(b.seq) + '</b> · ' + ckE(b.units) + ' bag(s) · ' + (b.kind ? (K[b.kind] || b.kind) + (b.kind === 'pallet' ? ' ' + ckE(b.pallet) : '') : '⬜ not scanned yet') + (b.prev ? ' · PREVIOUS PACKED' : '') + '</label>'; }).join('')
+          + (free.length ? '<input type="text" class="inv-bc-nswhy" data-g="' + gi + '" value="sold out" placeholder="why" style="width:100%;box-sizing:border-box;margin-top:4px;padding:7px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)">'
+            + '<button type="button" class="inv-bc-nsgo" onclick="invBcNsMark(' + gi + ', this)" style="margin-top:6px;width:100%;padding:11px;border-radius:9px;border:none;background:#7f1d1d;color:#fff;font-weight:900;cursor:pointer">🚫 We sold out — NOT shipping the ticked boxes</button>'
+            : '<div style="color:var(--text3);margin-top:3px">Every box of it is on a pallet or not shipping already.</div>') + '</div>'; }).join('');
+      BXC.nsFind = d;
+    }).catch(function() { out.innerHTML = '<span style="color:var(--red)">📶 Could not search — WiFi?</span>'; });
+  };
+  window.invBcNsMark = function(gi, btn) {
+    var d = BXC.nsFind; if (!d) return; var G = d.groups[gi]; if (!G) return;
+    var ss = Array.prototype.filter.call(document.querySelectorAll('.inv-bc-nsck[data-g="' + gi + '"]'), function(c) { return c.checked && !c.disabled; }).map(function(c) { return c.value; });
+    if (!ss.length) { invFlash('Tick the boxes first', 'error'); return; }
+    var why = ((document.querySelector('.inv-bc-nswhy[data-g="' + gi + '"]') || {}).value || 'sold out').trim();
+    if (!confirm('🚫 ' + (G.sku || G.part) + ': NOT shipping ' + ss.length + ' box' + (ss.length === 1 ? '' : 'es') + ' on ' + d.shipment + '?\n\nWhy: ' + why + '\n\nKept on record (who / when / why) and on "Not shipped — still owed to AWD" so it ships on a later shipment. ↩ Undo any time.')) return;
+    if (btn) btn.disabled = true;
+    invPost(W + '/awd/notship', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark', shipment: d.shipment, sku: G.sku, ssccs: ss, why: why }) })
+      .then(function(r) { return r && r.json ? r.json() : r; }).catch(function() { return null; }).then(function(x) {
+        if (x && x.ok === false) { if (btn) btn.disabled = false; invFlash('✗ Not saved — ' + (x.error || 'try again'), 'error'); return; }
+        invFlash('🚫 ' + (x && x.queued ? 'Saved on this phone — sends when WiFi is back: ' : '') + ss.length + ' box(es) of ' + (G.sku || G.part) + ' NOT shipping on ' + d.shipment + (x && x.skipped && x.skipped.length ? ' (not: ' + x.skipped.join(', ') + ')' : ''), 'success');
+        var out = g('inv-bc-ns-out'); if (out) out.innerHTML = ''; BXC.nsOpen = true; invBcPallets();
+      });
+  };
+  window.invBcNsList = function(q) {
+    var el = g('inv-bc-ns-list'); if (!el) return; el.innerHTML = '⏳ Loading…';
+    wFetch(W + '/awd/notship?status=all' + (q ? '&q=' + encodeURIComponent(q) : '')).then(function(r) { return r.json(); }).then(function(d) {
+      if (!d || !d.ok) { el.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; return; }
+      el.innerHTML = '<div style="display:flex;gap:6px;margin-bottom:6px"><input id="inv-bc-ns-lq" type="text" placeholder="find: ASIN · part # · SKU · shipment" value="' + ckE(q || '') + '" onkeydown="if(event.key===\'Enter\'){event.preventDefault();invBcNsList(this.value.trim());}" style="flex:1;min-width:0;padding:7px;border:1.5px solid var(--border);border-radius:8px;font-family:var(--mono);background:var(--bg);color:var(--text)">'
+        + '<button type="button" onclick="invBcNsList((document.getElementById(\'inv-bc-ns-lq\')||{}).value.trim())" style="padding:7px 10px;border-radius:8px;border:1.5px solid #7f1d1d;background:var(--bg);color:#7f1d1d;font-weight:800;cursor:pointer">🔎</button></div>'
+        + (!(d.rows || []).length ? '<div style="color:var(--text3)">Nothing' + (q ? ' for ' + ckE(q) : '') + '.</div>' : (d.rows || []).map(function(r) { return invNsRow(r, d.can, 'invBcNsList'); }).join(''));
+    }).catch(function() { el.innerHTML = '<span style="color:var(--red)">Could not load — WiFi?</span>'; });
+  };
+  function invNsRow(r, can, reload) {
+    var st = r.status === 'open' ? '<b style="color:#7f1d1d">🚫 still owed to AWD</b>' : r.status === 'shipped' ? '<b style="color:var(--green)">✅ shipped later</b>' : '<b style="color:var(--text3)">↩ undone</b>';
+    return '<div class="inv-ns-row" style="padding:6px 0;border-top:1px dashed var(--border)' + (r.status === 'open' ? '' : ';opacity:.7') + '"><b style="font-family:var(--mono)">' + ckE(r.sku || r.part) + '</b>' + (r.asin ? ' <span style="color:var(--text3)">' + ckE(r.asin) + '</span>' : '') + ' · ' + st
+      + '<div>' + ckE(r.boxes) + ' Amazon box(es) · ' + ckE(r.units) + ' bag(s) = ' + ckE(r.pcs) + ' pcs · <b>' + ckE(r.shipment) + '</b> Box ' + ckE(r.seqs) + '</div>'
+      + '<div style="color:var(--text2)">' + ckE(r.by || '?') + ' · ' + ckE(r.at ? xfrFmtT(r.at) : '') + ' · ' + ckE(r.why || '') + (r.closedBy ? ' · ' + ckE(r.closedBy) + ' ' + ckE(r.closedAt ? xfrFmtT(r.closedAt) : '') + ' ' + ckE(r.closeNote || '') : '') + '</div>'
+      + '<div style="color:var(--text2)">📍 On our shelves now: ' + ((r.spots || []).length ? r.spots.map(function(x) { return '<span style="font-family:var(--mono)">' + ckE(x.part) + '</span> @ ' + ckE(x.loc) + ' (' + ckE(x.cases) + ' cs)'; }).join(' · ') : '<b>none</b>') + '</div>'
+      + ((r.again || []).length && r.status === 'open' ? '<div style="color:var(--green);font-weight:700">📦 On a later shipment: ' + r.again.map(function(a) { return ckE(a.shipment) + ' (' + a.boxes + ' box' + (a.boxes === 1 ? '' : 'es') + ')'; }).join(', ') + '</div>' : '')
+      + (can && r.status === 'open' ? '<div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="inv-ns-shipped" onclick="invNsAct(' + (+r.id) + ',\'shipped\',\'' + reload + '\')" style="padding:5px 9px;border-radius:7px;border:1.5px solid var(--green);background:var(--bg);color:var(--green);font-weight:800;font-size:12px;cursor:pointer">✅ Shipped on a later shipment</button>'
+        + '<button type="button" class="inv-ns-undo" onclick="invNsAct(' + (+r.id) + ',\'undo\',\'' + reload + '\')" style="padding:5px 9px;border-radius:7px;border:1.5px solid var(--red);background:var(--bg);color:var(--red);font-weight:800;font-size:12px;cursor:pointer">↩ Undo (it ships on ' + ckE(r.shipment) + ')</button></div>' : '')
+      + '</div>';
+  }
+  window.invNsAct = function(id, act, reload) {
+    var v = prompt(act === 'undo' ? '↩ Undo NOT SHIPPING? Its boxes go back to "scan it again" on that shipment. Why?' : '✅ Shipped on a later shipment? Which shipment / note:', act === 'undo' ? 'mistake' : ''); if (v == null) return;
+    invPost(W + '/awd/notship', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: act, id: id, why: v, note: v }) })
+      .then(function(r) { return r && r.json ? r.json() : r; }).catch(function() { return null; }).then(function(x) {
+        if (x && x.ok === false) { invFlash('✗ ' + (x.error || 'not saved'), 'error'); return; }
+        invFlash(act === 'undo' ? '↩ Undone — ' + ((x && x.done) || '') : '✅ Marked shipped', 'success');
+        if (typeof window[reload] === 'function') window[reload](); invBcPallets(); });
+  };
   function invBcPallets() {
     var el = g('inv-bc-pallets'), sh = BXC.ship; if (!el) return;
     wFetch(W + '/awd/box-pallet?' + (sh ? 'shipment=' + encodeURIComponent(sh) : 'latest=1')).then(function(r) { return r.json(); }).then(function(d) {
@@ -3971,7 +4053,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       var panel = function(title, list, color, open) { return '<details class="inv-bc-pallet"' + (open ? ' open' : '') + ' style="margin-top:6px;border:2px solid ' + color + ';border-radius:10px;padding:6px 8px;background:var(--bg2)"><summary style="cursor:pointer;font-weight:800;color:var(--text)">' + title + '</summary>' + tiles(list, color) + '</details>'; };
       var parts = function(l) { var m = {}; l.forEach(function(b) { m[b.part] = 1; }); return Object.keys(m).length; };
       el.innerHTML = '<div style="font-weight:800;color:#7c3aed">📦 ' + ckE(d.shipment) + ': ' + d.onPallets + ' of ' + d.boxes + ' boxes on pallets' + (d.prev ? ' <span style="font-weight:400;color:var(--text3)">(' + d.prev + ' of them PREVIOUS PACKED — scanned onto a pallet too)</span>' : '') + '</div>'
-        + invBcNotPal(d)
+        + invBcNotPal(d) + invBcNotShipHtml(d)
         // 🗂 Owner (2026-10-30): "separate out into two separate sections, we can open whatever one we want" — the labels not on a
         // pallet yet, and the pallets (relabel / recount totals + each PALLET): each opens / closes by itself, remembered on this computer.
         + '<details class="inv-bc-pals"' + (invBcOpen('pals') ? ' open' : '') + ' ontoggle="invBcOpenSet(\'pals\', this.open)" style="margin-top:6px;border:2px solid var(--green);border-radius:10px;padding:6px 8px;background:var(--bg2)">'
@@ -4012,7 +4094,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       + (on1 ? 'outline:3px solid var(--text);outline-offset:2px' : '') + '"><div style="font-size:24px;font-weight:900">' + n + '</div><div style="font-size:12px;font-weight:700">' + t + '</div><div style="font-size:10.5px;opacity:.9">' + (on1 ? '▾ showing — tap to close' : '▸ tap to see') + '</div></div>'; };
     return '<div class="inv-bc-tot" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + tile(on, '🟫 labels ON a pallet', 'var(--green)', 'on') + tile(L.length, '⚠ NOT on a pallet yet', L.length ? '#d97706' : 'var(--text3)', 'not') + tile(all, '📦 labels in all', '#7c3aed', 'all') + '</div>'
       + '<div id="inv-bc-totlist">' + invBcTotList(d) + '</div>'
-      + (on + L.length !== all ? '<div style="color:var(--red);font-weight:700;margin-top:4px">⚠ ' + on + ' + ' + L.length + ' ≠ ' + all + ' — tell the office</div>' : '')
+      + (on + L.length + (d.notShip || []).length !== all ? '<div style="color:var(--red);font-weight:700;margin-top:4px">⚠ ' + on + ' + ' + L.length + ((d.notShip || []).length ? ' + 🚫 ' + d.notShip.length : '') + ' ≠ ' + all + ' — tell the office</div>' : '')
       + (L.length ? '<details class="inv-bc-notpal"' + (invBcOpen('notpal') ? ' open' : '') + ' ontoggle="invBcOpenSet(\'notpal\', this.open)" style="margin-top:6px;border:2px solid #d97706;border-radius:10px;padding:6px 8px;background:var(--bg2)"><summary style="cursor:pointer;font-weight:800;color:#b45309">⚠ Which ' + L.length + ' label' + (L.length === 1 ? ' is' : 's are') + ' not on a pallet yet</summary>'
         + L.map(function(x) { var T = BC_NOTPAL[x.k];
           return '<div class="inv-bc-np" data-k="' + x.k + '" style="display:flex;gap:6px;align-items:baseline;padding:4px 0;border-bottom:1px solid var(--border);font-size:12px"><span>' + T[0] + '</span><div style="flex:1;min-width:0"><b>Box ' + ckE(x.b.seq) + '</b>' + (x.b.prev ? ' <span style="color:#0e7490;font-weight:800">PREVIOUS PACKED</span>' : '') + ' <b style="font-family:var(--mono)">' + ckE(x.b.part) + '</b>'
@@ -19828,6 +19910,6 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
   }
 })();
 </script>
-<script src="xf-access.js?v=20261210a"></script>
+<script src="xf-access.js?v=20261211a"></script>
 </body>
 </html>

@@ -1131,6 +1131,14 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
                 <div id="awd-lbl-out" style="font-size:12px;margin-top:6px"></div>
                 <!-- ⚠ Owner (2026-10-28): "keep track of the labels on a pallet / not on a pallet yet, which ones, and reprint a label if we need to". -->
                 <div id="awd-lbl-pal" style="font-size:12px;margin-top:6px"></div>
+                <!-- 🚫 Owner (2026-12-10): "we sold out and not going to ship — report it, so next time we have more coming it lets us ship it out again,
+                     and find where it is". Marked on the phones (Stock Out Big Company → 🔍 Box check → 🚫 Sold out — NOT shipping). -->
+                <details id="awd-notship" style="margin-top:6px;font-size:12px;border:2px solid #7f1d1d;border-radius:8px;padding:6px 8px" ontoggle="if(this.open)awdNsShow()">
+                  <summary style="cursor:pointer;font-weight:800;color:#7f1d1d">🚫 Not shipped — still owed to AWD <span id="awd-ns-n"></span></summary>
+                  <div style="display:flex;gap:6px;margin:6px 0"><input id="awd-ns-q" type="text" placeholder="find: ASIN · part # · SKU · shipment" onkeydown="if(event.key==='Enter'){event.preventDefault();awdNsShow();}" style="flex:1;min-width:0;padding:6px;border:1.5px solid #CBD5E1;border-radius:6px;font-family:monospace">
+                    <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="awd-ns-all" onchange="awdNsShow()"> all</label><button type="button" class="btn btn-sm btn-secondary" onclick="awdNsShow()">🔎</button></div>
+                  <div id="awd-ns-out">Loading…</div>
+                </details>
                 <!-- 🕘 Owner (2026-10-27): the label sets made before (last 10 on this computer) — Admin / Owner only. -->
                 <details id="awd-lbl-hist" style="display:none;margin-top:6px;font-size:12px" ontoggle="if(this.open)awdLblHistShow()">
                   <summary style="cursor:pointer;font-weight:700">🕘 Earlier box labels <span style="font-weight:400;color:var(--gray-400)">(Admin only · last 10 on this computer)</span></summary>
@@ -3137,6 +3145,31 @@ async function awdLblBringBack(at) {
 // on the pallet, and reprint the label if we need to". From the phones' 🔍 Box check (/awd/box-pallet): ON a pallet + NOT on a pallet = every
 // label of the shipment (PREVIOUS PACKED aside). 🖨 reprints the exact Amazon label (with our template) from the labels saved on this computer.
 const AWD_NOTPAL = { notYet: ['⬜', 'not scanned yet'], ready: ['✅', 'labeled — NO PALLET scanned'], split: ['✂', 'recount / separate'], rebag: ['🏷', 'in the packing room'], mismatch: ['❌', 'not a match'], off: ['📤', 'taken OFF a pallet (a mistake) — fix it, reprint its label'] };
+// 🚫 Not shipped — still owed to AWD (owner 2026-12-10): every item marked "sold out — not shipping" on a shipment, where it is on our shelves now,
+// and a later shipment that has it again; ✅ Shipped later / ↩ Undo (Admin / Owner / Mgmt, kept who / when / why)
+async function awdNsShow() {
+  const out = ge('awd-ns-out'), n = ge('awd-ns-n'); if (!out) return;
+  const h = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const q = ((ge('awd-ns-q') || {}).value || '').trim(), all = !!(ge('awd-ns-all') || {}).checked;
+  let d; try { d = await wFetch(W + '/awd/notship?' + (all ? 'status=all&' : '') + (q ? 'q=' + encodeURIComponent(q) : '')).then(r => r.json()); } catch (e) { out.innerHTML = '<span style="color:#DC2626">📶 Not loaded (no WiFi?)</span>'; return; }
+  if (!d || !d.ok) { out.innerHTML = '<span style="color:#DC2626">' + h((d && d.error) || 'Not loaded') + '</span>'; return; }
+  if (n) n.textContent = d.open ? '(' + d.open + ' open)' : '';
+  const T = v => v ? new Date(v).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  out.innerHTML = !(d.rows || []).length ? '<div style="color:#15803D;font-weight:700">✓ Nothing' + (q ? ' for ' + h(q) : ' owed') + '</div>' : d.rows.map(r => '<div class="awd-ns-row" style="padding:5px 0;border-top:1px dashed #E2E8F0' + (r.status === 'open' ? '' : ';opacity:.65') + '">'
+    + '<b style="font-family:monospace">' + h(r.sku || r.part) + '</b>' + (r.asin ? ' <span style="color:#64748B">' + h(r.asin) + '</span>' : '') + ' · ' + (r.status === 'open' ? '<b style="color:#7f1d1d">🚫 still owed</b>' : r.status === 'shipped' ? '<b style="color:#15803D">✅ shipped later</b>' : '↩ undone')
+    + '<div>' + h(r.boxes) + ' Amazon box(es) · ' + h(r.units) + ' bag(s) = <b>' + h(r.pcs) + ' pcs</b> · not shipped on <b>' + h(r.shipment) + '</b> (Box ' + h(r.seqs) + ')</div>'
+    + '<div style="color:#475569">' + h(r.by) + ' ' + h(T(r.at)) + ' · ' + h(r.why) + (r.closedBy ? ' · ' + h(r.closedBy) + ' ' + h(T(r.closedAt)) + ' ' + h(r.closeNote || '') : '') + '</div>'
+    + '<div style="color:#475569">📍 On our shelves now: ' + ((r.spots || []).length ? r.spots.map(x => '<span style="font-family:monospace">' + h(x.part) + '</span> @ ' + h(x.loc) + ' (' + h(x.cases) + ' cs)').join(' · ') : '<b>none</b>') + '</div>'
+    + ((r.again || []).length && r.status === 'open' ? '<div style="color:#15803D;font-weight:700">📦 On a later shipment: ' + r.again.map(a => h(a.shipment) + ' (' + a.boxes + ')').join(', ') + '</div>' : '')
+    + (d.can && r.status === 'open' ? '<button type="button" class="btn btn-sm btn-secondary" style="margin:3px 4px 0 0" onclick="awdNsAct(' + (+r.id) + ',\'shipped\')">✅ Shipped on a later shipment</button><button type="button" class="btn btn-sm btn-secondary" style="margin-top:3px" onclick="awdNsAct(' + (+r.id) + ',\'undo\')">↩ Undo</button>' : '')
+    + '</div>').join('');
+}
+async function awdNsAct(id, act) {
+  const v = prompt(act === 'undo' ? '↩ Undo NOT SHIPPING? Its boxes go back to "scan it again" on that shipment. Why?' : '✅ Shipped on a later shipment? Which shipment / note:', act === 'undo' ? 'mistake' : ''); if (v == null) return;
+  try { const d = await wFetch(W + '/awd/notship', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: act, id, why: v, note: v }) }).then(r => r.json());
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; } awd_planner_toast(act === 'undo' ? '↩ Undone' : '✅ Marked shipped', 'success'); awdNsShow(); if (typeof awdPalShow === 'function') awdPalShow();
+  } catch (e) { awd_planner_toast('Not saved — check WiFi', 'error'); }
+}
 let _awdPal = null;
 async function awdPalShow() {
   const el = ge('awd-lbl-pal'), wide = ge('awd-lbl-pal-wide'), ship = window.AWD_LBL_SHIP; if (!el) return;
@@ -3151,7 +3184,8 @@ async function awdPalShow() {
   const b = 'padding:5px 10px;border-radius:7px;border:1.5px solid #B45309;background:#fff;color:#B45309;font-weight:800;font-size:12px;cursor:pointer;margin:3px 4px 0 0';
   const head = '<div style="font-weight:800">🟫 Pallet check — ' + h(d.shipment) + ': <span style="color:#15803D">' + on + ' label' + (on === 1 ? '' : 's') + ' ON a pallet</span> · <span style="color:' + (L.length ? '#B45309' : '#15803D') + '">⚠ ' + L.length + ' NOT on a pallet yet</span> · ' + all + ' labels in all'
     + (d.prev ? ' <span style="font-weight:400;color:#64748B">(' + d.prev + ' of them PREVIOUS PACKED)</span>' : '') + ' <button type="button" style="' + b + '" onclick="awdPalShow()">↻</button></div>'
-    + (on + L.length !== all ? '<div style="color:#DC2626;font-weight:700">⚠ ' + on + ' + ' + L.length + ' ≠ ' + all + ' labels — something is not counted</div>' : '')
+    + ((d.notShip || []).length ? '<div style="color:#7f1d1d;font-weight:700">🚫 ' + d.notShip.length + ' label' + (d.notShip.length === 1 ? '' : 's') + ' NOT shipping (sold out): ' + d.notShip.map(x => h(x.part) + ' Box ' + h(x.seq)).join(', ') + '</div>' : '')
+    + (on + L.length + (d.notShip || []).length !== all ? '<div style="color:#DC2626;font-weight:700">⚠ ' + on + ' + ' + L.length + ((d.notShip || []).length ? ' + 🚫 ' + d.notShip.length : '') + ' ≠ ' + all + ' labels — something is not counted</div>' : '')
     // 🅰 Owner (2026-12-03): "if I forget to tick the Amazon label … check to see anything maybe not done yet" — boxes passed (✅ / on a pallet) whose
     // listing needs Amazon's barcode on the bags, with no bag scanned. The phones' 🔍 Box check now stops them; these were passed before.
     + ((d.amzCheck || []).length ? '<div class="awd-pal-amz" style="margin-top:6px;padding:7px 9px;border-radius:7px;background:#FEE2E2;border:1.5px solid #DC2626;color:#991B1B;font-size:12.5px">'
@@ -8019,6 +8053,6 @@ window.saveNewTemplate = async function() {
 </script>
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261210a"></script>
+<script src="xf-access.js?v=20261211a"></script>
 </body>
 </html>
