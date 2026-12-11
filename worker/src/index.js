@@ -4233,6 +4233,11 @@ async function reorderVendorOrder(env, url) {
     return c.length ? { price: c[0].price, priceAt: c[0].at, priceSrc: c[0].src + ' of ' + c[0].k + ' (same item)' } : { price: null, priceAt: '', priceSrc: '' };
   };
   const fixes = {}; (await all('SELECT * FROM reorder_fix')).forEach(r => { const k = N(r.part); if (!fixes[k] || U(r.part) === k) fixes[k] = r; });
+  // 📝 Owner (2026-12-11, "4-2-3=2 · 3/4 ips gas valve — why don't the SKU and the name match?"): say WHERE each row's description comes from (the same
+  // order the description is picked in), so a wrong one is fixed where it starts (✏️ / the vendor sheet / SKU Mgr)
+  const descSrcOf = (k, b, fx, ct, sm, bo, more) => { for (const [v, src] of [[fx.description, '✏️ saved for ' + k], [(fixes[b] || {}).description, '✏️ saved for ' + b + ' (every pack size)'],
+    [ct.description, (ct.vendor ? ct.vendor + '\'s' : 'the vendor\'s') + ' sheet for ' + k], [sm.name, 'SKU Mgr name of ' + k], [bo.name, 'SKU Mgr name of ' + b]].concat(more || []))
+    if (v != null && String(v).trim() !== '') return src; return ''; };
   // 📦 Owner (2026-10-17): "=100X we sell as a whole case of =10X — don't order =100X, add its quantity to =10X". Saved per part #.
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS reorder_case_of (part TEXT PRIMARY KEY, target TEXT NOT NULL, by_user TEXT, at TEXT)').run().catch(() => {});
   const caseOf = {}; (await all('SELECT part, target FROM reorder_case_of')).forEach(r => { caseOf[N(r.part)] = N(r.target); });
@@ -4682,6 +4687,7 @@ async function reorderVendorOrder(env, url) {
         // 📝 Owner (2026-12-07, 28-2-2 "changed the description to Blue, why does the order sheet still have no Blue?"): a description saved for the
         // PARENT part # (no pack size) is used for every pack size of it that has no description of its own.
         description: pick(fx.description, (fixes[b] || {}).description, ct.description, sm.name, bo.name, prodName[b], t.fbaName, amzName[t.sku]),
+        descSrc: descSrcOf(t.sku, b, fx, ct, sm, bo, [[prodName[b], 'the product name of ' + b], [t.fbaName, 'its FBA listing'], [amzName[t.sku], 'its Amazon listing']]),
         channels: chanUnits[t.sku] || {},
         sameAsin: Object.entries(sameAsin[t.sku] || {}).map(([sku, x]) => ({ sku, units: Math.round(x.units), asin: x.asin })),
         amazonCode: /^[0-9A-Z]{2}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(t.sku),
@@ -4756,7 +4762,7 @@ async function reorderVendorOrder(env, url) {
     if (!caseQty) { const fam = [...((bo.skus) || [])].filter(x => x !== k && bySku[x] && bySku[x].caseQty > 0).map(x => ({ same: pack(x) === ps, pcs: bySku[x].caseQty * pack(x) })).sort((x, y) => (y.same - x.same) || (y.pcs - x.pcs));
       if (fam.length) { casePcs = fam[0].pcs; caseQty = Math.max(1, Math.round(casePcs / ps)); } }
     const ru = roundUp(want, caseQty), incU = Math.round(incUnitsOf(k));
-    rows.push({ sku: k, baseSku: b, fbaSku: false, packSize: ps, src: null, from: [], asin: pk(fx.asin, ct.asin, asinOf[k]), description: pk(fx.description, (fixes[b] || {}).description, ct.description, sm.name, bo.name, prodName[b], amzName[k]),
+    rows.push({ sku: k, baseSku: b, fbaSku: false, packSize: ps, src: null, from: [], asin: pk(fx.asin, ct.asin, asinOf[k]), description: pk(fx.description, (fixes[b] || {}).description, ct.description, sm.name, bo.name, prodName[b], amzName[k]), descSrc: descSrcOf(k, b, fx, ct, sm, bo, [[prodName[b], 'the product name of ' + b], [amzName[k], 'its Amazon listing']]),
       channels: {}, sameAsin: [], amazonCode: false, vendor, vendorSrc: vendor ? 'added by hand' : '', vendors: vendor ? [vendor] : [], lastVendor: lastV[k] ? lastV[k].v : '',
       outsideUpc: pk(u.outside_upc, fx.outside_upc, ct.outside_upc), insideUpc: pk(u.inside_upc, fx.inside_upc, ct.inside_upc), upcWarn: '', caseFrom: [], itemNo: pk(ct.item_no), caseSrc: caseQty ? 'SKU Mgr' : '', fixed: !!fixes[k], descOwn: !!String(fx.description || '').trim(),
       ...(parseFloat(ct.price) > 0 ? { price: parseFloat(ct.price), priceAt: ct.price_at || ct.updated_at || '', priceSrc: 'vendor sheet' } : incPrice[k] ? { price: parseFloat(incPrice[k].price), priceAt: incPrice[k].updated_at || '', priceSrc: 'last order' }
