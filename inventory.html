@@ -2823,7 +2823,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         invPkStep(m, '2️⃣ Go to the spot — scan the BOX there');
         var n = L.group.length;
         invPkShow(m, invPkHead(L) + use.map(function(o) { return invPkBig(m === 'whole' ? '#15803D' : '#B45309', '📍 ' + ckE(o.x.location) + '<div style="font-size:24px">grab ' + ckE(o.x.cases) + ' ' + C.unit + (parseFloat(o.x.cases) === 1 ? '' : C.unit === 'box' ? 'es' : 's') + ' of ' + ckE(o.x.partNum) + '</div>'
-            + '<div style="font-size:13px;font-weight:600">' + (m === 'whole' ? 'whole cases — just the Amazon label on' : ckE(o.x.how || 'another bag of the same item — relabel it in the packing room')) + '</div>'); }).join('')
+            + '<div style="font-size:13px;font-weight:600">' + (o.x.relabel ? '<span class="inv-pk-relabel" style="display:inline-block;margin-top:2px;padding:3px 8px;border-radius:7px;background:#fff;color:#B45309;font-weight:900">' + ckE(o.x.how) + '</span>' : m === 'whole' ? 'whole cases — just the Amazon label on' : ckE(o.x.how || 'another bag of the same item — relabel it in the packing room')) + '</div>'); }).join('')
           + '<div class="inv-pk-labs" style="margin-top:6px;font-size:13px;font-weight:700">for ' + n + ' Amazon label' + (n === 1 ? '' : 's') + ' of this spot: ' + L.group.map(function(b) { return 'Box ' + ckE(b.seq); }).join(', ') + '</div>'
           + (!atHere.length && invPkSpots(L.loc).length ? '<div style="margin-top:4px;color:#b45309;font-weight:700">⚠ The label says ' + ckE(L.loc) + ' — nothing to grab there now; the system says the spot above</div>' : '')
           // ✗ Owner (2026-12-05): "after it gives us the location, we can click None found and it gives us another location — like the Stock Out before"
@@ -3291,7 +3291,9 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
   }
   function invRcnGo(extra) {
     var C = RCN.cur;
-    if (C.step === 'outside') { invRcnStep('2️⃣ Scan the OUTSIDE BOX (our case) — ' + C.items.map(function(o) { return o.x.partNum + ' @ ' + o.x.location; }).join(' or ')); invRcnShow((extra || '') + invRcnSpotBtns()); }
+    if (C.step === 'outside') { invRcnStep('2️⃣ Scan the OUTSIDE BOX (our case) — ' + C.items.map(function(o) { return o.x.partNum + ' @ ' + o.x.location; }).join(' or '));
+      var rl = C.items.filter(function(o) { return o.x.relabel && !o.x.submitted; }); // 🏷 no box of the same part # anywhere → another bag of the same item (owner 2026-12-11)
+      invRcnShow((extra || '') + (rl.length ? '<div class="inv-rcn-relabel" style="margin-top:6px;padding:10px;border-radius:9px;background:#fff7ed;color:#B45309;font-weight:900;font-size:15px">' + rl.map(function(o) { return ckE(o.x.how) + ' (' + ckE(o.x.cases) + ' × ' + ckE(o.x.partNum) + ' @ ' + ckE(o.x.location) + ')'; }).join('<br>') + '</div>' : '') + invRcnSpotBtns()); }
     else if (C.step === 'bag') { invRcnStep('3️⃣ OPEN the box — scan ONE BAG inside'); invRcnShow((extra || '') + (C.amz ? '<div style="margin-top:6px;padding:8px;border-radius:8px;background:#fff7ed;color:#b45309;font-weight:900">🅰 The bags need AMAZON\'s barcode' + (C.amz.fnsku ? ' (' + ckE(C.amz.fnsku) + ')' : '') + ' — scan that one</div>' : '')); }
     else if (C.step === 'seal') { C.count = C.count || 0; invRcnStep('4️⃣ Count ' + C.box.units + ' bags into the NEW box, seal it — scan EACH bag'); invRcnShow((extra || '') + invRcnBig('#CA8A04', 'Put <span style="font-size:30px">' + ckE(C.box.units) + '</span> bag(s) in the new box<div style="font-size:13px;font-weight:600">the rest go back to ' + ckE(C.item ? C.item.x.location : 'the spot') + ' (counted there for the next Stock Out)</div>')); invRcnSealBtns(); }
     else if (C.step === 'pallet') { invRcnStep('5️⃣ Scan the PALLET you put the box on'); invRcnShow(extra); }
@@ -9819,16 +9821,28 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         var k = U(l.partNum) + '|' + U(l.location);
         return !l.isPlaceholder && U(l.location) !== U(it.location) && !tried[k] && avail(l) - (onList[k] || 0) > 0;
       });
-      if (it.dest === 'company') locs = locs.filter(function(l) { return U(l.partNum) === U(it.caseOf || it.forPart || it.partNum); }); // Big Company: the same part # (📦 a whole case of: that part #)
+      // 🏷 Owner (2026-12-11, photo: Scan for Recount "✗ None found — and no other spot has 23-4-3=10"): "if we don't have the exact same sku, but we
+      // do have the parent sku somewhere, don't show 'none found' — give them what we have and tell them to relabel it; the same for the whole box".
+      // The SAME part # first (as before); none anywhere → another bag of the same item (least rebag first, never an FBA bag kept for its own listing),
+      // counted in PIECES (a case of =5 is never a case of =10), marked 🏷 RELABEL.
+      var tgt = it.caseOf || it.forPart || it.partNum, relabel = false;
+      if (it.dest === 'company') { var same = locs.filter(function(l) { return U(l.partNum) === U(it.caseOf || it.forPart || it.partNum); }); // Big Company: the same part # (📦 a whole case of: that part #)
+        if (!same.length && locs.length) { var keep0 = invPart; invPart = d; var fam = [];
+          try { fam = invRankForCompany(locs.slice(), tgt).filter(function(l) { var q = l._pick || {}; return !q.mix && !(q.tier > 1); }); } catch (e) { fam = []; } finally { invPart = keep0; }
+          locs = fam; relabel = !!fam.length; }
+        else locs = same; }
       if (!locs.length) { invNoneFoundNow(i); fin(false); return; }
       var keep = invPart; invPart = d; var ranked;
-      try { ranked = it.dest === 'company' ? invRankForCompany(locs, it.caseOf || it.forPart || it.partNum) : invPickForShelving(locs); } finally { invPart = keep; }
+      try { ranked = relabel ? locs : it.dest === 'company' ? invRankForCompany(locs, tgt) : invPickForShelving(locs); } finally { invPart = keep; }
       var best = ranked[0], k = U(best.partNum) + '|' + U(best.location);
       var left = Math.round((avail(best) - (onList[k] || 0)) * 100) / 100, n = Math.min(parseFloat(it.cases) || 1, left);
+      if (relabel) { var eo = {}; ((d && d.locations) || []).forEach(function(l) { var u = parseFloat(l.eachQty) || 0; if (u > (eo[U(l.partNum)] || 0)) eo[U(l.partNum)] = u; });
+        var uN = parseFloat(it.eachQty) || eo[U(it.partNum)] || 0, uL = eo[U(best.partNum)] || parseFloat(best.eachQty) || 0;
+        if (uN > 0 && uL > 0) n = Math.min(left, Math.ceil((parseFloat(it.cases) || 1) * uN / uL - 1e-9)); }
       // 🚫 Owner (2026-10-30): "after they click None Found, just recommend another spot that has the item — don't ask any questions (the
       // scanners hide the keyboard)": None Found is logged at once (nothing taken off, the spot goes on 🔍 Audit) and the best other spot
       // (same Stock Out rules) goes straight on the Pull List — ✕ takes it off if not wanted.
-      _invNfAlt = { i: i, loc: best, d: d, n: n }; window.invNoneFoundAlt(); fin(true);
+      _invNfAlt = { i: i, loc: best, d: d, n: n, relabel: relabel ? tgt : '' }; window.invNoneFoundAlt(); fin(true);
     }).catch(function() { invNoneFoundNow(i); fin(false); });
   };
   var _invNfAlt = null;
@@ -9842,10 +9856,12 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       addedAt: new Date().toISOString(), sourceStockoutId: it.sourceStockoutId || null, dest: it.dest || 'shelving', forPart: it.forPart, how: it.how, caseOf: it.caseOf,
       awdShipment: it.awdShipment || undefined, awdKind: it.awdKind || undefined, amlNote: it.amlNote || undefined, amlExtra: it.amlExtra || undefined,
       scanNote: '[NONE FOUND AT ' + it.location + ' — grabbed here instead]' };
+    if (a.relabel) { add.relabel = a.relabel; add.how = '🏷 RELABEL: no ' + a.relabel + ' left — this is ' + l.partNum + ' (the same item): relabel it as ' + a.relabel + (l._pick && l._pick.how ? ' — ' + l._pick.how : '');
+      add.scanNote += ' [RELABEL: ' + l.partNum + ' → ' + a.relabel + ' — no ' + a.relabel + ' anywhere]'; }
     invNoneFoundNow(a.i, true);
     invPullList.push(add);
     invSavePullList(); invRenderPullList();
-    invFlash('✗ None Found at ' + it.location + ' (stock NOT taken off — on 🔍 Audit) · 📍 now grab ' + a.n + ' × ' + l.partNum + ' at ' + l.location + ' — added to your Pull List', 'warn');
+    invFlash('✗ None Found at ' + it.location + ' (stock NOT taken off — on 🔍 Audit) · 📍 now grab ' + a.n + ' × ' + l.partNum + ' at ' + l.location + (a.relabel ? ' — 🏷 RELABEL it as ' + a.relabel : '') + ' — added to your Pull List', 'warn');
   };
   // None Found (as before): logged and sent to Review; then "what IS here?".
   window.invNoneFoundNow = function(i, skipCount) {
@@ -9926,8 +9942,9 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       var here0 = ((d && d.locations) || []).filter(function(l) { return DK(l.partNum) === mine && U(l.location) === U(from); })[0];
       var uMine = parseFloat(it.eachQty) || parseFloat(it.boxPcs) || (here0 && parseFloat(here0.eachQty)) || eachOf[mine] || 0, pcsLeft = uMine ? miss * uMine : 0, casesLeft = miss;
       var ok = locs.filter(function(l) { var p = l._pick || {}; if (p.mix || p.tier > 1) return false; // never an FBA bag kept for its own listing / a mixed set case
-        if (!label) return DK(l.partNum) === DK(it.partNum);
+        if (!label && DK(l.partNum) === DK(it.partNum)) return true;
         return DK(l.partNum) === DK(it.partNum) || (uMine > 0 && (eachOf[DK(l.partNum)] || 0) > 0); });
+      if (!label && ok.some(function(l) { return DK(l.partNum) === DK(it.partNum); })) ok = ok.filter(function(l) { return DK(l.partNum) === DK(it.partNum); }); // the same part # whenever we have it
       ok.sort(function(a, b) { var A = a._pick || {}, B = b._pick || {};
         var ga = (A.nf ? 3 : A.gp ? 2 : A.pallet ? 1 : 0), gb = (B.nf ? 3 : B.gp ? 2 : B.pallet ? 1 : 0); if (ga !== gb) return ga - gb; // shelves before pallets / basement / None Found spots
         var na = invNearScore(from, a.location), nb = invNearScore(from, b.location); if (na !== nb) return na - nb; // the closest
@@ -9943,7 +9960,8 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         var x = Object.assign({}, base, { key: l.partNum + '|' + l.location, partNum: l.partNum, sku: (d && d.sku) || l.partNum, location: l.location, cases: String(n),
           systemCases: avail(l), rowIndex: l.rowIndex, isPlaceholder: false, masterRowIndex: l.rowIndex, masterId: l.masterId || null, addedAt: new Date().toISOString(),
           scanNote: '[NOT ENOUGH AT ' + from + ' (' + xfrN(here) + ' of ' + xfrN(want) + ') — grabbed here instead]' });
-        if (!same) { x.awdKind = 'label'; x.how = (l._pick && l._pick.how) || ('another bag of the same item — label it as ' + (it.forPart || it.partNum)); }
+        if (!same && !label) { var tg = it.caseOf || it.forPart || it.partNum; x.relabel = tg; x.how = '🏷 RELABEL: no ' + tg + ' left — this is ' + l.partNum + ' (the same item): relabel it as ' + tg + (l._pick && l._pick.how ? ' — ' + l._pick.how : ''); x.scanNote += ' [RELABEL: ' + l.partNum + ' → ' + tg + ']'; }
+        else if (!same) { x.awdKind = 'label'; x.how = (l._pick && l._pick.how) || ('another bag of the same item — label it as ' + (it.forPart || it.partNum)); }
         if (l.eachQty) x.eachQty = l.eachQty;
         invPullList.push(x); adds.push(x);
       });
