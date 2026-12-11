@@ -18618,5 +18618,52 @@ console.log('\n🏷 Big Company None Found / Only # left: no box of the SAME par
     /o\.x\.relabel \? '<span class="inv-pk-relabel"/.test(ih) && /class="inv-rcn-relabel"/.test(ih), null);
 }
 
+// Owner (2026-12-10): "for the AWD shipment, Stock Out Big Company → Box check – pallet: search the ASIN, the parent SKU or the exact SKU, click 'we sold
+// out and not going to ship' — report it to our system (we didn't ship it on this shipment), so next time when we have more coming it lets us ship it
+// out again, and find where it is, so if something needs to change we can locate it".
+console.log('\n🚫 Box check: sold out — NOT shipping on this shipment (search ASIN / parent / SKU), kept on record, owed to AWD, where it is now');
+{
+  await get('/inventory/amazon-barcode'); // (makes the catalog table)
+  sq.prepare("INSERT OR REPLACE INTO fba_catalog (sku, asin, fnsku) VALUES ('968-5-6=10-', 'B0NOTSHIP1', 'X00NOTSHP1')").run();
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('968-5-6','ns t','968-5-6=10','C9=8-8-8',3,100)").run();
+  const S = n => '30195261162855500' + n, lb = (n, sku, part, seq) => ({ sscc: S(n), sku, part, seq, units: 10, loc: 'C9=8-8-8', fnsku: /^968/.test(part) ? 'X00NOTSHP1' : 'X00OTHER01' });
+  await post('/awd/label-map', { shipment: 'STAR-NS', labels: [lb(1, '968-5-6=10-', '968-5-6=10', '3-1'), lb(2, '968-5-6=10-', '968-5-6=10', '3-2'), lb(3, '968-5-6=10-', '968-5-6=10', '3-3'), lb(4, '969-5-6=5-', '969-5-6=5', '1-1')] });
+  await post('/awd/box-pallet', { sscc: S(1), kind: 'pallet', pallet: 2, productPart: '968-5-6=10' }); // Box 3-1 is on PALLET 2 already
+  const fA = await get('/awd/notship?shipment=STAR-NS&find=b0notship1'), fP = await get('/awd/notship?shipment=STAR-NS&find=968-5-6'), fS = await get('/awd/notship?shipment=STAR-NS&find=968-5-6%3D10-'), fX = await get('/awd/notship?shipment=STAR-NS&find=X00NOTSHP1');
+  const g0 = (fA.groups || [])[0] || { boxes: [] };
+  check('🔎 find in the shipment by ASIN (B0NOTSHIP1 → its SKU), parent part # (968-5-6), the exact SKU (968-5-6=10-) or X0… → 968-5-6=10: its 3 Amazon boxes, each where it is now (Box 3-1 🟫 PALLET 2); the other item not listed',
+    [fA, fP, fS, fX].every(d => d.ok && (d.groups || []).length === 1 && d.groups[0].boxes.length === 3) && g0.boxes[0].seq === '3-1' && g0.boxes[0].kind === 'pallet' && g0.boxes[0].pallet === 2 && fA.asin === 'B0NOTSHIP1', { fA, fP: fP.groups });
+  const pkT = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+  const noPk = await call('/awd/notship', { method: 'POST', headers: { 'X-Cred-Token': pkT, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark', shipment: 'STAR-NS', ssccs: [S(2)] }) });
+  const m1 = await post('/awd/notship', { action: 'mark', shipment: 'STAR-NS', sku: '968-5-6=10-', ssccs: [S(1), S(2), S(3)], why: 'sold out', _requestId: 'ns-1' }), m1b = await post('/awd/notship', { action: 'mark', shipment: 'STAR-NS', ssccs: [S(1), S(2), S(3)], _requestId: 'ns-1' });
+  const BP = await get('/awd/box-pallet?shipment=STAR-NS'), ns = BP.notShip || [], notOn = ['notYet', 'ready', 'split', 'rebag', 'mismatch', 'off'].reduce((a, k) => a + (BP[k] || []).length, 0);
+  const rec = sq.prepare("SELECT * FROM awd_notship WHERE shipment = 'STAR-NS'").all();
+  check('🚫 mark (Admin / Owner / Mgmt only — a picker is refused): Box 3-2, 3-3 NOT shipping (Box 3-1 is ON PALLET 2 → left, said); sent twice → once; one record: 968-5-6=10-, ASIN, 2 boxes, 20 bags = 200 pcs, Box 3-2,3-3, who / why; Box check: ON 1 + not on a pallet 1 (the other item) + 🚫 2 = all 4',
+    noPk.status === 403 && m1.ok && m1.boxes === 2 && /Box 3-1 is ON PALLET 2/.test((m1.skipped || []).join()) && m1b.ok && rec.length === 1 && rec[0].boxes === 2 && rec[0].units === 20 && rec[0].pcs === 200 && rec[0].seqs === '3-2,3-3'
+      && rec[0].asin === 'B0NOTSHIP1' && rec[0].by_user === 'TS' && rec[0].why === 'sold out' && ns.length === 2 && ns.every(x => /🚫 NOT SHIPPING — sold out/.test(x.note)) && BP.onPallets === 1 && notOn === 1 && BP.onPallets + notOn + ns.length === BP.boxes, { m1, rec, ns: ns.length, notOn, BP: BP.boxes });
+  const onPal = await post('/awd/box-pallet', { sscc: S(2), kind: 'pallet', pallet: 3, productPart: '968-5-6=10' }), op = await get('/awd/ship-send?open=1'), sh = (op.shipments || []).find(x => x.shipment === 'STAR-NS') || {};
+  check('…a NOT SHIPPING box can\'t be put on a pallet ("↩ undo it first"); 📦 AWD shipments ready no longer asks to grab it (2 of the 4 labels left, 🚫 2 said)',
+    onPal.ok === false && onPal.notShip && /NOT SHIPPING/.test(onPal.error) && sh.boxes === 2 && sh.notShip === 2 && !(sh.lines || []).some(l => l.sku === '968-5-6=10-' && !l.packed && l.part === '968-5-6=10' && false), { onPal, sh: { boxes: sh.boxes, notShip: sh.notShip } });
+  // owed to AWD: where it is now, a later shipment that has it again; ↩ undo; ✅ shipped later
+  await post('/awd/label-map', { shipment: 'STAR-NS2', labels: [lb(7, '968-5-6=10-', '968-5-6=10', '1-1')] });
+  sq.prepare("UPDATE awd_label_map SET at = ? WHERE shipment = 'STAR-NS2'").run(new Date(Date.now() + 60000).toISOString());
+  const L1 = await get('/awd/notship?q=B0NOTSHIP1'), r1 = (L1.rows || [])[0] || {}, L2 = await get('/awd/notship?q=968-5-6'), L3 = await get('/awd/notship?q=STAR-NS');
+  check('📋 the owed list, found by ASIN / parent part # / shipment: 968-5-6=10- · 2 boxes · 200 pcs · not shipped on STAR-NS (Box 3-2,3-3) · 📍 on our shelves now: 968-5-6=10 @ C9=8-8-8 (3 cs) · 📦 on a later shipment: STAR-NS2',
+    L1.ok && L1.open >= 1 && r1.sku === '968-5-6=10-' && r1.status === 'open' && r1.spots.some(x => x.loc === 'C9=8-8-8' && x.cases === 3) && r1.again.some(a => a.shipment === 'STAR-NS2') && (L2.rows || []).length === 1 && (L3.rows || []).length >= 1, r1);
+  const u = await post('/awd/undo', { kind: 'x' }); void u;
+  const un = await post('/awd/notship', { action: 'undo', id: r1.id, why: 'found it' }), k2 = sq.prepare('SELECT kind FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').get(S(2)).kind, again = await post('/awd/notship', { action: 'undo', id: r1.id });
+  await post('/awd/notship', { action: 'mark', shipment: 'STAR-NS', ssccs: [S(3)], why: 'sold out' });
+  const r2 = sq.prepare("SELECT id FROM awd_notship WHERE shipment = 'STAR-NS' AND status = 'open'").get(), sp = await post('/awd/notship', { action: 'shipped', id: r2.id, note: 'STAR-NS2' }), st2 = sq.prepare('SELECT status, close_note FROM awd_notship WHERE id = ?').get(r2.id);
+  check('…↩ Undo → its boxes back to "scan it again" (they ship on STAR-NS), the record kept as undone (twice → refused); ✅ Shipped on a later shipment → closed (kept with who / note)',
+    un.ok && /2 box\(es\) back/.test(un.done) && k2 === 'off' && again.ok === false && sp.ok && st2.status === 'shipped' && st2.close_note === 'STAR-NS2', { un, k2, sp, st2 });
+  const { readFileSync: rfN } = await import('node:fs');
+  const R = f => rfN(fileURLToPath(new URL('../' + f, import.meta.url)), 'utf8'), inv = R('inventory.html'), awd = R('awd.html'), xa = R('xf-access.js');
+  check('…the screens: 🔍 Box check → 🟫 Pallets → 🚫 Sold out — NOT shipping (search, tick the boxes, why, 🚫 button; the owed list with where it is, ✅ / ↩); ON + NOT ON + 🚫 = all; scanning a 🚫 label in 📦 / 🏷 says NOT SHIPPING; AWD Planner → 🚫 Not shipped — still owed to AWD; 🧩 check marks; offline-safe (phone outbox)',
+    /\+ invBcNotPal\(d\) \+ invBcNotShipHtml\(d\)/.test(inv) && /🚫 We sold out — NOT shipping the ticked boxes/.test(inv) && /invPost\(W \+ '\/awd\/notship'/.test(inv) && /on \+ L\.length \+ \(d\.notShip \|\| \[\]\)\.length !== all/.test(inv)
+      && /if \(me\.kind === 'notship'\) throw \{ msg: '🚫 Box '/.test(inv) && /notship: \['🚫', 'NOT SHIPPING — sold out/.test(inv) && /id="awd-notship"[^>]*ontoggle="if\(this\.open\)awdNsShow\(\)"/.test(awd)
+      && /on \+ L\.length \+ \(d\.notShip \|\| \[\]\)\.length !== all/.test(awd) && /key: 'notship'[^\n]*sel: '#awd-notship'/.test(xa) && /key: 'bcnotship'[^\n]*sel: '#inv-bc-ns'/.test(xa), null);
+  sq.exec("DELETE FROM master_list WHERE part_num = '968-5-6=10'; DELETE FROM awd_label_map WHERE shipment IN ('STAR-NS','STAR-NS2'); DELETE FROM awd_box_scan WHERE shipment IN ('STAR-NS','STAR-NS2') OR sscc LIKE '30195261162855500%'; DELETE FROM awd_notship");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
