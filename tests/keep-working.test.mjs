@@ -17942,8 +17942,12 @@ console.log('\n📝 A description saved for the PARENT part # is used on every p
     sv.ok && a1['943-2-2=1XX'].description === '1/2 push fit ball valve Blue' && a1['943-2-2=2XX'].description === '1/2 push fit ball valve Blue' && !a1['943-2-2=1XX'].descOwn
       && a2['943-2-2=2XX'].description === '1/2 ball valve 2 pack RED' && a2['943-2-2=2XX'].descOwn && a2['943-2-2=1XX'].description === '1/2 push fit ball valve Blue',
     [a1['943-2-2=1XX'] && a1['943-2-2=1XX'].description, a2['943-2-2=2XX'] && a2['943-2-2=2XX'].description]);
+  // Owner (2026-12-11, "4-2-3=2 · 3/4 ips gas valve — why don't the SKU and the name match?"): each row says WHERE its description comes from
   const { readFileSync: rfPD } = await import('node:fs');
   const rh = rfPD(fileURLToPath(new URL('../reorder.html', import.meta.url)), 'utf8');
+  check('📝 …each Reorder row says where its description comes from: "✏️ saved for 943-2-2 (every pack size)" / "✏️ saved for 943-2-2=2XX" (shown under the description: "from …") — a wrong name is fixed where it starts',
+    a1['943-2-2=1XX'].descSrc === '✏️ saved for 943-2-2 (every pack size)' && a2['943-2-2=2XX'].descSrc === '✏️ saved for 943-2-2=2XX' && a2['943-2-2=1XX'].descSrc === '✏️ saved for 943-2-2 (every pack size)'
+      && /class="rvo-desc-src"[^>]*>from ' \+ escHtml\(r\.descSrc\)/.test(rh), [a1['943-2-2=1XX'].descSrc, a2['943-2-2=2XX'].descSrc]);
   check('…the card says so for a parent part # ("used on EVERY pack size of it that has no description of its own"), and 💾 Save puts it straight onto those rows of the calculated list',
     /class="rvo-p-desc-all"/.test(rh) && /r\.baseSku \|\| ''\)\.toUpperCase\(\) === String\(part\)\.toUpperCase\(\) && !r\.descOwn\) r\.description = fields\.description;/.test(rh), null);
   sq.exec("DELETE FROM ebay_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM amazon_sales_weekly WHERE sku LIKE '943-%'; DELETE FROM fba_catalog WHERE sku LIKE '943-%'; DELETE FROM reorder_fix WHERE part LIKE '943-%'");
