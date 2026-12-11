@@ -18428,7 +18428,7 @@ console.log('\n🔢 Scan for Recount: ✗ None found / ⚠ Only some boxes here 
   check('…None found and NO other spot has it → "✗ None found — and no other spot has 30-3-4=5XX · on 🔍 Audit · set Box 1-2\'s label aside, tell the office"; the label is freed (kept in its log)',
     /no other spot has 30-3-4=5XX/.test(r3) && /🔍 Audit/.test(r3) && /Box 1-2/.test(r3) && (!G2.row || G2.row.status !== 'working') && G2.log.some(x => x.step === 'freed' && /NONE FOUND/.test(x.detail)), { r3: r3.slice(0, 400), log: G2.log });
   // the Pull List's ⚠ Not enough here: a ✂ RECOUNT spot gets the SAME part # elsewhere (owner 2026-12-03), never another bag size
-  check('…⚠ Not enough here on a ✂ RECOUNT spot = the same part # at the closest other spot (never another bag size, like 🏷 need labeling)',
+  check('…⚠ Not enough here on a ✂ RECOUNT spot = the same part # at the closest other spot whenever we have it (none anywhere → another bag of the same item, 🏷 RELABEL — owner 2026-12-11)',
     /var label = it\.awdKind === 'label' \|\| \(it\.awdKind !== 'extra' && it\.forPart/.test(inv), null);
 }
 
@@ -18554,6 +18554,68 @@ console.log('\n🖨 Scan to Print labels: the Amazon box label → 💾 Save to 
       && /j\.kind === 'print' \? ' · 🖨 Scan to Print \('/.test(upc) && /key: 'scanprint'[^\n]*sel: '#inv-scanprint-card'/.test(xa)
       && /const sc = extra \|\| m\.amzLbl \? awdScanCode/.test(awd) && /if \(sc && sc\.kind === 'FNSKU' && !m\.prevKey\) I\.outUpc = '🅰 Amazon barcode: ' \+ sc\.code/.test(awd), null);
   sq.exec("DELETE FROM awd_relabel WHERE sscc = '" + SS + "'");
+}
+
+console.log('\n🏷 Big Company None Found / Only # left: no box of the SAME part # anywhere → another bag of the same item (parent part #), 🏷 RELABEL it');
+{
+  // Owner (2026-12-11, photo: 🔢 Scan for Recount "✗ None found — and no other spot has 23-4-3=10 … set Box 9-5's label aside"): "for this 'scan for
+  // recount' if we don't have the 23-4-3=10 exactly same sku, but if we do have the parent sku somewhere, don't showing have 'none found' just give them
+  // we have what we have and tell them to relabel it, do it same thing for the whole box too".
+  const { readFileSync: rfR } = await import('node:fs');
+  const ih = rfR(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const src = ih.slice(ih.indexOf('  window.invMarkNoneFound = function(i) {'), ih.indexOf('  // ── ✕ next to "Cases needed" / "Part# or barcode"'));
+  const AREAS = ['BO', '2FL', 'FRONT', 'BSMT', 'PR', 'GARAGE', 'C1', 'C2', 'BARN', 'C3', 'C4', 'C5'];
+  const mk = (list, d, fba) => {
+    const flash = [];
+    const env = { invPullList: list, invFlash: (m, k) => flash.push([m, k]), invModal() {}, invModalClose() {}, invEsc: v => String(v), xfrN: v => String(Math.round(v * 1000) / 1000),
+      invNoneFoundNow: (i, skip) => { const x = list[i]; x.noneFound = true; x.wanted = parseFloat(x.cases); x.cases = 0; x.grabbed = true; },
+      invAutoResolveStockoutIfNeeded() {}, invSubmitOnePullItem() {}, invPickForShelving: l => l,
+      invSavePullList() {}, invRenderPullList() {}, _invFetchLookupRaw: () => Promise.resolve(d), invParent: p => String(p).split('=')[0], invPart: null,
+      invRankForCompany: (locs, T) => { locs.forEach(l => { l._pick = { tier: l.partNum === T ? -1 : (fba || []).includes(l.partNum) ? 2 : 0, score: 0, how: /=10/.test(l.partNum) ? 'same bag count — just cover the label with ' + T : 'put 2 bags of =5 into one =10 bag' }; });
+        return locs.slice().sort((a, b) => a._pick.tier - b._pick.tier); },
+      invAwdArea: loc => String(loc || '').toUpperCase().split('=')[0], invAwdAreaRank: a => { const i = AREAS.indexOf(a); return i >= 0 ? i : 99; }, window: {} };
+    const W = new Function(...Object.keys(env), src + '; return window;')(...Object.values(env));
+    return { W, flash };
+  };
+  const L = (partNum, location, cases, eachQty) => ({ partNum, location, cases, adjustedCases: cases, eachQty, rowIndex: 1, masterId: 1 });
+  const wait = async t => { for (let i = 0; i < 30 && !/📍|no other spot|could not|None Found/.test((t.flash[t.flash.length - 1] || [''])[0]); i++) await new Promise(r => setTimeout(r, 5)); };
+  // ✂ RECOUNT: 1 × 23-4-3=10 @ C1=2-2-31 — none there, no other 23-4-3=10 anywhere; 23-4-3=10X @ C2=1-1-1 (same item), an FBA bag 23-4-3=10FBA too
+  let list = [{ key: 'k', partNum: '23-4-3=10', location: 'C1=2-2-31', cases: '1', dest: 'company', forPart: '23-4-3=10', awdKind: 'extra', awdShipment: 'STAR-R' }];
+  let d = { sku: '23-4-3', locations: [L('23-4-3=10', 'C1=2-2-31', 1, 200), L('23-4-3=10FBA', 'C1=1-1-1', 9, 200), L('23-4-3=10X', 'C2=1-1-1', 3, 200)] };
+  let t = mk(list, d, ['23-4-3=10FBA']); let got = null; t.W.invMarkNoneFound(0, a => { got = a; }); await wait(t);
+  const r1 = list[1] || {};
+  check('✂ Scan for Recount: None Found at C1=2-2-31, no other 23-4-3=10 anywhere but 23-4-3=10X @ C2=1-1-1 (same item) → NOT "none found": 1 × 23-4-3=10X @ C2=1-1-1 on the list, still ✂ recount for 23-4-3=10, "🏷 RELABEL … relabel it as 23-4-3=10"; never the FBA bag; C1=2-2-31 still on 🔍 Audit',
+    got === true && list[0].noneFound && r1.partNum === '23-4-3=10X' && r1.location === 'C2=1-1-1' && r1.cases === '1' && r1.awdKind === 'extra' && r1.forPart === '23-4-3=10' && r1.relabel === '23-4-3=10'
+      && /🏷 RELABEL: no 23-4-3=10 left — this is 23-4-3=10X \(the same item\): relabel it as 23-4-3=10/.test(r1.how) && /\[RELABEL: 23-4-3=10X → 23-4-3=10/.test(r1.scanNote) && /RELABEL it as 23-4-3=10/.test(t.flash.map(f => f[0]).join(' '))
+      && list.length === 2, { list, flash: t.flash });
+  // 📦 WHOLE BOX: 2 × 23-4-3=10 (200 pcs a case = 400 pcs) — only 23-4-3=5 (100 pcs a case) left → 4 cases of =5 (counted in pieces)
+  list = [{ key: 'k', partNum: '23-4-3=10', location: 'C1=2-2-31', cases: '2', dest: 'company', forPart: '23-4-3=10', awdKind: 'full', awdShipment: 'STAR-W' }];
+  d = { sku: '23-4-3', locations: [L('23-4-3=10', 'C1=2-2-31', 2, 200), L('23-4-3=5', 'C3=1-1-1', 9, 100)] };
+  t = mk(list, d); t.W.invMarkNoneFound(0); await wait(t);
+  const r2 = list[1] || {};
+  check('📦 Scan for Whole Box: None Found, only 23-4-3=5 left (100 pcs a case) → 4 × 23-4-3=5 @ C3=1-1-1 = 400 pcs = the 2 × 200 pcs needed (never a case of =5 as a case of =10), 🏷 RELABEL as 23-4-3=10',
+    r2.partNum === '23-4-3=5' && r2.cases === '4' && r2.awdKind === 'full' && r2.relabel === '23-4-3=10' && 4 * 100 === 2 * 200, { list });
+  // the SAME part # elsewhere → as before (no relabel)
+  list = [{ key: 'k', partNum: '23-4-3=10', location: 'C1=2-2-31', cases: '1', dest: 'company', forPart: '23-4-3=10', awdKind: 'extra', awdShipment: 'STAR-R' }];
+  d = { sku: '23-4-3', locations: [L('23-4-3=10', 'C1=2-2-31', 1, 200), L('23-4-3=10X', 'C1=2-2-30', 3, 200), L('23-4-3=10', 'C5=1-1-1', 2, 200)] };
+  t = mk(list, d); t.W.invMarkNoneFound(0); await wait(t);
+  check('…a box of the SAME part # elsewhere (23-4-3=10 @ C5=1-1-1) is still used first, even when another bag size is closer — no relabel',
+    (list[1] || {}).partNum === '23-4-3=10' && list[1].location === 'C5=1-1-1' && !list[1].relabel, { list });
+  // nothing of the item anywhere → None Found as before
+  list = [{ key: 'k', partNum: '23-4-3=10', location: 'C1=2-2-31', cases: '1', dest: 'company', forPart: '23-4-3=10', awdKind: 'extra', awdShipment: 'STAR-R' }];
+  d = { sku: '23-4-3', locations: [L('23-4-3=10', 'C1=2-2-31', 1, 200)] }; got = null;
+  t = mk(list, d); t.W.invMarkNoneFound(0, a => { got = a; }); for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 5));
+  check('…nothing of 23-4-3 anywhere else → still "✗ None found — no other spot" (on 🔍 Audit)', got === false && list.length === 1 && list[0].noneFound, { list });
+  // ⚠ Only # left on a ✂ recount line: 3 wanted, 1 here, no other 23-4-3=10 → the 2 from 23-4-3=10X, 🏷 RELABEL (still ✂ recount)
+  list = [{ key: 'k', partNum: '23-4-3=10', location: 'C1=2-2-31', cases: '3', dest: 'company', forPart: '23-4-3=10', awdKind: 'extra', awdShipment: 'STAR-R' }];
+  d = { sku: '23-4-3', locations: [L('23-4-3=10', 'C1=2-2-31', 3, 200), L('23-4-3=10X', 'C2=1-1-1', 5, 200)] };
+  t = mk(list, d); t.W.invNotEnough(0); t.W.invNotEnoughPick(1); await wait(t);
+  const ad = list.filter(x => /NOT ENOUGH AT/.test(x.scanNote || ''));
+  check('⚠ Only have # left on ✂ recount: 3 wanted, 1 here, no other 23-4-3=10 → 2 × 23-4-3=10X @ C2=1-1-1, 🏷 RELABEL as 23-4-3=10 (still ✂ recount); 1 + 2 = 3 cases × 200 pcs = 600 pcs ✅',
+    list[0].cases === '1' && ad.length === 1 && ad[0].partNum === '23-4-3=10X' && ad[0].cases === '2' && ad[0].awdKind === 'extra' && ad[0].relabel === '23-4-3=10' && /🏷 RELABEL/.test(ad[0].how)
+      && (1 + 2) * 200 === 600, { list });
+  check('the screens say it: 📦 Scan for Whole Box grab screen shows the 🏷 RELABEL line; 🔢 Scan for Recount step 2 shows it above the buttons',
+    /o\.x\.relabel \? '<span class="inv-pk-relabel"/.test(ih) && /class="inv-rcn-relabel"/.test(ih), null);
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
