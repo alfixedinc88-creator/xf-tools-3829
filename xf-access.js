@@ -264,6 +264,7 @@ document.addEventListener('input', function (e) {
       { key: 'cancellation', label: '🗑️ Cancellation', sel: '#ps-tab-cancellation', parts: [
         { key: 'add', label: '🗑️ Mark an Order for Cancellation', sel: '#ps-panel-cancellation > .ps-card:has(#ps-cancelorder-tracking)' },
         { key: 'history', label: 'History', sel: '#ps-panel-cancellation span[onclick="psShowCancelOrderHistory()"]' },
+        { key: 'cox', label: '✕ Close a card (label not found / already shipped / put here by mistake)', sel: '.ps-co-x' },
         { key: 'autocancel', label: '🤖 Auto-cancelled in Veeqo (cancelled on the market, no label yet)', sel: '#ps-autocancel-card' } ] },
       { key: 'progress', label: '📊 Progress', sel: '#ps-tab-progress', parts: [
         { key: 'stats', label: 'Stat cards', sel: '#ps-panel-progress > .ps-stat-bar' },

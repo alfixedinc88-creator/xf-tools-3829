@@ -18669,5 +18669,49 @@ console.log('\n🚫 Box check: sold out — NOT shipping on this shipment (searc
   sq.exec("DELETE FROM master_list WHERE part_num = '968-5-6=10'; DELETE FROM awd_label_map WHERE shipment IN ('STAR-NS','STAR-NS2'); DELETE FROM awd_box_scan WHERE shipment IN ('STAR-NS','STAR-NS2') OR sscc LIKE '30195261162855500%'; DELETE FROM awd_notship");
 }
 
+console.log('\n🗑️ Cancellation: ✕ on each card — close it without "Mark Canceled" (label not found / already shipped / put here by mistake), why kept');
+{
+  // Owner (2026-12-12): "for the order we put it down as 'cancellation' I want it to have a 'X' on each box, in case I can just close it, instead of only
+  // 'mark canceled anyway' — sometimes if we can't find the label, or if we already shipped I can just close it, or put it over there by mistake".
+  const a1 = await post('/ship/cancel-order', { tracking: '1ZCOX0000000000001', orderNum: '111-0000001-0000001', reason: 'test', requestedBy: 'TS' });
+  const a2 = await post('/ship/cancel-order', { tracking: '1ZCOX0000000000002', orderNum: '111-0000001-0000002', reason: 'test', requestedBy: 'TS' });
+  const id1 = a1.cancelOrder.id, id2 = a2.cancelOrder.id;
+  const noWhy = await post('/ship/cancel-order-close', { id: id1, closedBy: 'TS' }), otherNoNote = await post('/ship/cancel-order-close', { id: id1, closedBy: 'TS', kind: 'other' });
+  const c1 = await post('/ship/cancel-order-close', { id: id1, closedBy: 'mg', kind: 'shipped' });
+  const c2 = await post('/ship/cancel-order-close', { id: id2, closedBy: 'TS', kind: 'notfound' });
+  const open = ((await get('/ship/cancel-order')).cancelOrders || []).map(r => r.tracking), all = ((await get('/ship/cancel-order?status=all')).cancelOrders || []);
+  const r1 = all.find(r => r.id === id1) || {}, r2 = all.find(r => r.id === id2) || {};
+  const unauth = (await call('/ship/cancel-order-close', { method: 'POST', body: JSON.stringify({ id: id2, closedBy: 'TS', kind: 'mistake' }), headers: { 'Content-Type': 'application/json' } })).status;
+  check('server: ✕ close needs a WHY (label not found / already shipped / put by mistake / other + a note) → off the open list (Picking / Packing stop warning), who / when / why kept in History; needs a sign-in',
+    !noWhy.ok && !otherNoNote.ok && c1.ok && c2.ok && !open.includes('1ZCOX0000000000001') && !open.includes('1ZCOX0000000000002')
+      && r1.status === 'done' && r1.doneBy === 'MG' && r1.closeWhy === '[NOT CANCELED] Already shipped' && r2.closeWhy === '[STILL CANCELED] Could not find the label' && unauth === 401,
+    { noWhy, otherNoNote, r1, r2, unauth });
+  // eBay / Amazon tracking upload: a ✕ "already shipped" is NOT a cancelled order (its tracking still goes); "label not found" still is
+  const { readFileSync: rfC } = await import('node:fs');
+  const ws = rfC(fileURLToPath(new URL('../worker/src/index.js', import.meta.url)), 'utf8'), ps = rfC(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  const sql0 = (/const CANCEL_ORDER_TRACK_SQL = \[`([^`]+)`/.exec(ws) || [])[1] || 'x';
+  const tr = sq.prepare(sql0).all().map(r => r.tracking);
+  check('…eBay / Amazon tracking upload: the ✕ "already shipped" tracking is NOT counted as cancelled (it still gets sent); the ✕ "label not found" one still is; both uploads use it',
+    !tr.includes('1ZCOX0000000000001') && tr.includes('1ZCOX0000000000002') && (ws.match(/\(await cancelOrderTrackings\(env\)\)\.forEach/g) || []).length === 2, { tr: tr.filter(t => /COX/.test(t)) });
+  // the page: the ✕ on each card, the WHY buttons, the POST, the card gone
+  const src = ps.slice(ps.indexOf('window.psCancelOrderClose = function(id) {'), ps.indexOf('window.psShowCancelOrderHistory = function() {'));
+  const ov = { style: {}, innerHTML: '' }, sent = [], toast = [];
+  const doc = { getElementById: id => id === 'ps-co-close-ov' ? ov : null, createElement: () => ov, body: { appendChild() {} } };
+  const env = { document: doc, _psCancelOrderOpenList: [{ id: 7, tracking: '1ZCOX7', orderNum: '111-7' }, { id: 8, tracking: '1ZCOX8' }], _psCancelOrderStatusInfo: { 7: 1 }, _psCancelOrderLookupInfo: { 7: 1 },
+    PS_WORKER: '', psCredToken: 't', psInitials: 'TS', prompt: () => 'customer changed mind', _psToast: (m, k) => toast.push(m),
+    fetch: (u, o) => { sent.push([u, JSON.parse(o.body)]); return Promise.resolve({ json: async () => ({ ok: true }) }); } };
+  const F = new Function(...Object.keys(env), 'var window = {}; var _psRenderCancelOrderList = function(){ window.rendered = true; }, _psRebuildCancelOrderCache = function(){ window.rebuilt = true; };\n' + src
+    + '\n; return { open: window.psCancelOrderClose, go: window.psCancelOrderCloseGo, list: function() { return _psCancelOrderOpenList; }, w: window };')(...Object.values(env));
+  F.open(7); const html = ov.innerHTML;
+  F.go(7, 'shipped'); for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  F.go(8, 'other'); for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  check('page: every Cancellation card has a ✕ (top right); ✕ asks WHY with big buttons (🔍 Can\'t find the label · 🚚 Already shipped · ↩ Put here by mistake · ✏️ Other — type why) or "Keep it on the list"; a choice → POST /ship/cancel-order-close (who = me), the card comes off, Picking / Packing stop warning; History says "✕ Closed by … — why"; in 🧩 Pages & Tabs',
+    /class="ps-co-x"[^>]*onclick="psCancelOrderClose\(' \+ r\.id \+ '\)"/.test(ps) && /Can't find the label/.test(html) && /Already shipped/.test(html) && /Put here by mistake/.test(html) && /Other — type why/.test(html) && /Keep it on the list/.test(html)
+      && sent.length === 2 && sent[0][0] === '/ship/cancel-order-close' && sent[0][1].id === 7 && sent[0][1].kind === 'shipped' && sent[0][1].closedBy === 'TS' && sent[1][1].kind === 'other' && sent[1][1].note === 'customer changed mind'
+      && F.list().length === 0 && F.w.rendered && F.w.rebuilt && /✕ Closed — kept in History/.test(toast.join()) && /'✕ Closed by ' : 'Marked canceled by '/.test(ps)
+      && /key: 'cox'[^\n]*sel: '\.ps-co-x'/.test(rfC(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), { html: html.slice(0, 300), sent, toast });
+  sq.exec("DELETE FROM ship_order_cancel_log WHERE tracking LIKE '1ZCOX%'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

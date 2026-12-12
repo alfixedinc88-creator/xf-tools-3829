@@ -7996,7 +7996,9 @@ function _psRenderCancelOrderCard(r) {
     : '<span style="color:var(--orange);font-weight:700">⏳ Waiting</span>';
   var doneBtnLabel = r.status === 'confirmed' ? '✓ Mark Canceled' : 'Mark Canceled anyway';
   var openDetail = 'psShowTrackingDetail(\'' + r.tracking + '\',{bigPhotos:true})';
-  return '<div class="ps-card" style="margin-top:8px;padding:10px 12px;display:flex;gap:10px;align-items:flex-start">'
+  return '<div class="ps-card" style="position:relative;margin-top:8px;padding:10px 34px 10px 12px;display:flex;gap:10px;align-items:flex-start">'
+    // ✕ Owner (2026-12-12): close it without "Mark Canceled" — label not found / already shipped / put here by mistake (why kept in History)
+    +   '<button type="button" class="ps-co-x" title="Close — label not found / already shipped / put here by mistake" onclick="psCancelOrderClose(' + r.id + ')" style="position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--border);background:var(--bg);color:var(--text2);font-size:14px;font-weight:800;line-height:1;cursor:pointer">✕</button>'
     +   _psRenderCancelOrderThumb(r, openDetail)
     +   '<div style="flex:1;min-width:0">'
     +     '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline">'
@@ -8094,6 +8096,39 @@ window.psCancelOrderMarkDone = function(id, btnEl) {
   });
 };
 
+// ✕ close a card (owner 2026-12-12): WHY first (big buttons), then off the list — who / when / why kept (🗑 History, the tracking's notes).
+// Already shipped / put here by mistake = NOT cancelled (its tracking still goes to eBay / Amazon); label not found / other = still cancelled.
+window.psCancelOrderClose = function(id) {
+  var r = _psCancelOrderOpenList.filter(function(x) { return x.id === id; })[0]; if (!r) return;
+  var ov = document.getElementById('ps-co-close-ov');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'ps-co-close-ov'; ov.className = 'ps-person-modal-overlay'; ov.onclick = function(e) { if (e.target === ov) ov.style.display = 'none'; }; document.body.appendChild(ov); }
+  var B = function(k, t, c) { return '<button type="button" class="ps-co-why" onclick="psCancelOrderCloseGo(' + id + ',\'' + k + '\',this)" style="display:block;width:100%;margin-top:8px;padding:12px;border-radius:10px;border:2px solid ' + c + ';background:var(--bg);color:' + c + ';font-size:15px;font-weight:800;cursor:pointer;text-align:left">' + t + '</button>'; };
+  ov.innerHTML = '<div class="ps-person-modal" style="max-width:420px;padding:16px"><div style="font-size:16px;font-weight:800">✕ Close this cancellation — why?</div>'
+    + '<div style="font-family:var(--mono);font-size:12.5px;margin-top:4px">' + r.tracking + (r.orderNum ? ' · Order ' + r.orderNum : '') + '</div>'
+    + '<div style="font-size:12px;color:var(--text3);margin-top:4px">It comes off the list and Picking / Packing stop warning for it. Who, when and why are kept in History.</div>'
+    + B('notfound', '🔍 Can\'t find the label <span style="font-size:11px;font-weight:600">(the order stays cancelled)</span>', 'var(--orange)')
+    + B('shipped', '🚚 Already shipped <span style="font-size:11px;font-weight:600">(not cancelled — tracking still sent)</span>', 'var(--blue,#1D4ED8)')
+    + B('mistake', '↩ Put here by mistake <span style="font-size:11px;font-weight:600">(not cancelled)</span>', 'var(--green)')
+    + B('other', '✏️ Other — type why', 'var(--text2)')
+    + '<button type="button" onclick="document.getElementById(\'ps-co-close-ov\').style.display=\'none\'" style="display:block;width:100%;margin-top:10px;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg3);color:var(--text2);font-size:14px;cursor:pointer">Keep it on the list</button></div>';
+  ov.style.display = 'flex';
+};
+window.psCancelOrderCloseGo = function(id, kind, btn) {
+  var note = '';
+  if (kind === 'other') { note = prompt('Why is it closed?', ''); if (note == null) return; note = String(note).trim(); if (!note) { _psToast('Type why it is closed', 'err'); return; } }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  fetch(PS_WORKER + '/ship/cancel-order-close', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cred-Token': psCredToken },
+    body: JSON.stringify({ id: id, kind: kind, note: note, closedBy: psInitials }) })
+    .then(function(r) { return r.json(); }).then(function(d) {
+      if (!d || !d.ok) throw new Error((d && d.error) || 'Request failed');
+      var ov = document.getElementById('ps-co-close-ov'); if (ov) ov.style.display = 'none';
+      _psCancelOrderOpenList = _psCancelOrderOpenList.filter(function(r) { return r.id !== id; });
+      delete _psCancelOrderStatusInfo[id]; delete _psCancelOrderLookupInfo[id];
+      _psRenderCancelOrderList(); _psRebuildCancelOrderCache();
+      _psToast('✕ Closed — kept in History');
+    }).catch(function(e) { if (btn) { btn.disabled = false; btn.textContent = 'Try again'; } _psToast('Could not close it — ' + e.message, 'err'); });
+};
+
 window.psShowCancelOrderHistory = function() {
   document.getElementById('ps-cancelorder-history-modal-sub').textContent = 'Loading…';
   document.getElementById('ps-cancelorder-history-modal-body').innerHTML = '<div class="ps-person-modal-empty">Loading…</div>';
@@ -8122,7 +8157,9 @@ window.psCloseCancelOrderHistory = function() {
 };
 
 function _psRenderCancelOrderHistoryRow(r) {
-  var statusBadge = r.status === 'done'
+  var statusBadge = r.status === 'done' && r.closeWhy
+    ? '<span style="color:var(--text2);font-weight:700">✕ Closed' + (/^\[NOT CANCELED\]/.test(r.closeWhy) ? ' — NOT canceled' : '') + '</span>'
+    : r.status === 'done'
     ? '<span style="color:var(--green);font-weight:700">✓ Canceled</span>'
     : r.status === 'confirmed'
       ? '<span style="color:var(--purple);font-weight:700">✂️ Label Torn</span>'
@@ -8135,7 +8172,8 @@ function _psRenderCancelOrderHistoryRow(r) {
   }
   if (r.doneBy) {
     timeline += '<div style="font-size:11px;color:var(--text3);margin-top:2px">'
-      + (r.confirmedBy ? '3' : '2') + '. Marked canceled by ' + r.doneBy + ' · ' + psFmtDateTime(r.doneAt) + '</div>';
+      + (r.confirmedBy ? '3' : '2') + '. ' + (r.closeWhy ? '✕ Closed by ' : 'Marked canceled by ') + r.doneBy + ' · ' + psFmtDateTime(r.doneAt)
+      + (r.closeWhy ? ' — <b>' + String(r.closeWhy).replace(/^\[(NOT|STILL) CANCELED\] /, '').replace(/</g, '&lt;') + '</b>' : '') + '</div>';
   }
   return '<div style="border-bottom:1px solid var(--border);padding:10px 0">'
     + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap">'

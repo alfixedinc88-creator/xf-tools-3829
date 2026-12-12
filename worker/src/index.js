@@ -25472,8 +25472,8 @@ async function shipOrderLookupLabels(env, qS, isTracking, results) {
     if (label) n.push(`🤖 Label bought ${ny(label.created_at)} (Auto Label)` + (label.printed_at ? ` · 🖨 printed ${ny(label.printed_at)}${label.printed_by ? ' by ' + label.printed_by : ''}` : label.cancel_hold ? ` · 🛑 NOT printed — ${label.cancel_hold}` : ' · ⏳ not printed yet'));
     const log = await all(`SELECT ts, action, reason FROM autolabel_log WHERE (${t ? T + ' = ?' : '0'}${on ? ' OR ' + O + ' = ?' : ''}) ORDER BY id DESC LIMIT 12`, [t, on].filter(Boolean));
     log.reverse().forEach(r => n.push(`📜 ${ny(r.ts)} · ${r.action}${r.reason ? ' — ' + String(r.reason).slice(0, 160) : ''}`));
-    const cl = t ? await all(`SELECT timestamp, requested_by, reason, status FROM ship_order_cancel_log WHERE ${T} = ? ORDER BY id`, [t]) : [];
-    cl.forEach(r => n.push(`🗑 On the Cancellation list ${ny(r.timestamp)} by ${r.requested_by || '?'} — ${r.status || ''}${r.reason ? ': ' + String(r.reason).slice(0, 120) : ''}`));
+    const cl = t ? await all(`SELECT * FROM ship_order_cancel_log WHERE ${T} = ? ORDER BY id`, [t]) : [];
+    cl.forEach(r => n.push(`🗑 On the Cancellation list ${ny(r.timestamp)} by ${r.requested_by || '?'} — ${r.status || ''}${r.reason ? ': ' + String(r.reason).slice(0, 120) : ''}${r.close_why ? ` · ✕ closed by ${r.done_by || '?'} ${ny(r.done_at)}: ${String(r.close_why).slice(0, 160)}` : ''}`));
     const seen = on ? await seenByOrder(orderNum) : [];
     const H = { added_to_cancel_list: 'put on the 🗑 Cancellation list', not_printed: 'no label at that time', already_shipped: 'already shipped then — NOT stopped', not_in_veeqo: 'not found in Veeqo then' };
     seen.forEach(r => n.push(`❗ ${r.channel} says cancelled (${r.state}) — first seen ${ny(r.first_seen)} — ${H[r.handled] || r.handled || ''}`));
@@ -26034,6 +26034,7 @@ async function handleShipRoute(url, method, request, env, session, ctx) {
     if (path === '/ship/cancel-order-lookup'  && method === 'GET')  return await shipCancelOrderLookup(url, env);
     if (path === '/ship/cancel-order-confirm' && method === 'POST') return await shipCancelOrderConfirm(request, env);
     if (path === '/ship/cancel-order-done'    && method === 'POST') return await shipCancelOrderDone(request, env);
+    if (path === '/ship/cancel-order-close'   && method === 'POST') return await shipCancelOrderClose(request, env);
     if (path === '/ship/batch-close'  && method === 'POST') return await shipBatchClose(request, env);
     if (path === '/ship/lookup'       && method === 'GET')  return await shipLookup(url, env);
     if (path === '/ship/order-lookup' && method === 'GET')  return await shipOrderLookup(url, env);
@@ -26310,6 +26311,8 @@ async function _ensureShipD1TablesRun(env) {
     )
   `).run().catch(()=>{});
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_order_cancel_status ON ship_order_cancel_log(status)`).run().catch(()=>{});
+  // ✕ Owner (2026-12-12): close a card without "Mark Canceled" — why kept ([NOT CANCELED] … = it was shipped / put there by mistake)
+  await env.DB.prepare(`ALTER TABLE ship_order_cancel_log ADD COLUMN close_why TEXT`).run().catch(()=>{});
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_order_cancel_tracking ON ship_order_cancel_log(tracking)`).run().catch(()=>{});
   // shipCancelOrderLookup and the new shipTrackingHistory both query this
   // table with UPPER(tracking) = ?, not a plain column match, so they can't
@@ -27748,7 +27751,7 @@ function _cancelOrderRowOut(r) {
     requestedBy: r.requested_by || '', requestedAt: r.requested_at || '',
     status: r.status || 'pending',
     confirmedBy: r.confirmed_by || '', confirmedAt: r.confirmed_at || '', confirmedFrom: r.confirmed_from || '',
-    doneBy: r.done_by || '', doneAt: r.done_at || '',
+    doneBy: r.done_by || '', doneAt: r.done_at || '', closeWhy: r.close_why || '',
   };
 }
 
@@ -27856,6 +27859,37 @@ async function shipCancelOrderDone(request, env) {
     `UPDATE ship_order_cancel_log SET status = 'done', done_by = ?, done_at = ? WHERE id = ?`
   ).bind(doneBy.toUpperCase(), ts, id).run();
   return cors(new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } }));
+}
+
+// ── POST /ship/cancel-order-close ────────────────────────────────────────
+// ✕ Owner (2026-12-12): "for the order we put down as cancellation I want an X on each box, so I can just close it instead of only 'mark canceled
+// anyway' — sometimes we can't find the label, or we already shipped, or it was put there by mistake". Closes the card (off the list, Picking /
+// Packing stop alerting) with who / when / WHY kept. Already shipped / put there by mistake = [NOT CANCELED]: its tracking still goes to eBay /
+// Amazon. Label not found / other = still a cancelled order (as Mark Canceled).
+const CANCEL_CLOSE_WHY = { notfound: '[STILL CANCELED] Could not find the label', shipped: '[NOT CANCELED] Already shipped', mistake: '[NOT CANCELED] Put on the list by mistake', other: '[STILL CANCELED] Other' };
+async function shipCancelOrderClose(request, env) {
+  await ensureShipD1Tables(env);
+  const b = await request.json().catch(() => ({}));
+  const id = parseInt(b.id, 10), by = String(b.closedBy || '').trim().toUpperCase().slice(0, 40), kind = String(b.kind || ''), note = String(b.note || '').trim().slice(0, 200);
+  const bad = m => cors(new Response(JSON.stringify({ ok: false, error: m }), { status: 400, headers: { 'Content-Type': 'application/json' } }));
+  if (!id) return bad('id required');
+  if (!by) return bad('closedBy required');
+  if (!CANCEL_CLOSE_WHY[kind]) return bad('Why? (label not found / already shipped / put by mistake / other)');
+  if (kind === 'other' && !note) return bad('Say why it is closed');
+  const row = await d1First(env, `SELECT * FROM ship_order_cancel_log WHERE id = ?`, [id]);
+  if (!row) return bad('Not on the Cancellation list');
+  if (row.status === 'done') return cors(new Response(JSON.stringify({ ok: true, already: true, cancelOrder: _cancelOrderRowOut(row) }), { headers: { 'Content-Type': 'application/json' } }));
+  const why = CANCEL_CLOSE_WHY[kind] + (note ? ' — ' + note : '');
+  await env.DB.prepare(`UPDATE ship_order_cancel_log SET status = 'done', done_by = ?, done_at = ?, close_why = ? WHERE id = ? AND status != 'done'`)
+    .bind(by, new Date().toISOString(), why, id).run();
+  const out = await d1First(env, `SELECT * FROM ship_order_cancel_log WHERE id = ?`, [id]);
+  return cors(new Response(JSON.stringify({ ok: true, cancelOrder: out ? _cancelOrderRowOut(out) : null }), { headers: { 'Content-Type': 'application/json' } }));
+}
+// a tracking on the Cancellation list counts as cancelled (no tracking sent to eBay / Amazon) — except one ✕ closed as [NOT CANCELED]
+const CANCEL_ORDER_TRACK_SQL = [`SELECT tracking FROM ship_order_cancel_log WHERE COALESCE(close_why, '') NOT LIKE '[NOT CANCELED]%'`, 'SELECT tracking FROM ship_order_cancel_log'];
+async function cancelOrderTrackings(env) {
+  for (const sql of CANCEL_ORDER_TRACK_SQL) { try { return await d1All(env, sql); } catch (_) {} } // the old table (no close_why yet) → every one, as before
+  return [];
 }
 
 // ── GET /ship/nostock?date=&status=open ──────────────────────────────────────
@@ -33409,9 +33443,8 @@ async function ebayOurLabels(env, since) {
 }
 async function ebayCancelledTrackings(env) {
   const cancelled = new Set();
-  for (const sql of ['SELECT tracking FROM ship_cancel_label_log', 'SELECT tracking FROM ship_order_cancel_log']) {
-    try { (await d1All(env, sql)).forEach(r => r.tracking && cancelled.add(String(r.tracking).trim().toUpperCase())); } catch (_) {}
-  }
+  try { (await d1All(env, 'SELECT tracking FROM ship_cancel_label_log')).forEach(r => r.tracking && cancelled.add(String(r.tracking).trim().toUpperCase())); } catch (_) {}
+  (await cancelOrderTrackings(env)).forEach(r => r.tracking && cancelled.add(String(r.tracking).trim().toUpperCase())); // ✕ closed "already shipped / by mistake" = not cancelled
   return cancelled;
 }
 function ebayGuessCarrier(t) {
@@ -33629,9 +33662,8 @@ async function amazonTrackingFix(env, opts = {}) {
   const ours = await amzOurLabels(env, new Date(now.getTime() - (one ? 30 : cfg.days) * 86400000).toISOString(), one || null);
   if (one && !ours.size) return { ...res, ok: false, error: `${one}: no label bought or merged by our Auto Label for it (last 30 days) — nothing to send` };
   const cancelled = new Set();
-  for (const sql of ['SELECT tracking FROM ship_cancel_label_log', 'SELECT tracking FROM ship_order_cancel_log']) {
-    try { (await d1All(env, sql)).forEach(r => r.tracking && cancelled.add(String(r.tracking).trim().toUpperCase())); } catch (_) {}
-  }
+  try { (await d1All(env, 'SELECT tracking FROM ship_cancel_label_log')).forEach(r => r.tracking && cancelled.add(String(r.tracking).trim().toUpperCase())); } catch (_) {}
+  (await cancelOrderTrackings(env)).forEach(r => r.tracking && cancelled.add(String(r.tracking).trim().toUpperCase())); // ✕ closed "already shipped / by mistake" = not cancelled
   let budget = one ? 1 : cfg.maxPerRun;
   for (const [num, row] of ours) {
     const label = { orderNumber: num, tracking: row.tracking, carrier: row.carrier, service: row.service, boughtAt: row.ts, merged: row.action !== 'bought' };
