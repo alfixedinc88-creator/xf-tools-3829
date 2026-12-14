@@ -18713,5 +18713,45 @@ console.log('\n🗑️ Cancellation: ✕ on each card — close it without "Mark
   sq.exec("DELETE FROM ship_order_cancel_log WHERE tracking LIKE '1ZCOX%'");
 }
 
+console.log('\n📤 Scan for Recount: "already on PALLET 8" but the label is in hand → take ONLY that label off, then recount it');
+{
+  // Owner (2026-12-14, photo: Scan for Recount "⛔ Box 3-2 is already on PALLET 8 (YM, …) — nothing to recount"): "we still have that label on hand,
+  // how can I remove that from pallet 8 and move it to other pallet? only that label, not other".
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('78-4-4', 'tee', '78-4-4=50', 'C5=8-8-8', 3, 50)").run();
+  const ins = sq.prepare('INSERT OR REPLACE INTO awd_label_map (sscc, shipment, sku, part, seq, units, loc, prev, fnsku, at, by_user) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  const A = '301952611628588801', B2 = '301952611628588802';
+  ins.run(A, 'STAR-OFF', '78-4-4=5XX-', '78-4-4=5XX', '3-2', 10, 'C5=8-8-8', 0, '', '2026-12-12T10:00:00Z', 'TS');
+  ins.run(B2, 'STAR-OFF', '78-4-4=5XX-', '78-4-4=5XX', '3-3', 10, 'C5=8-8-8', 0, '', '2026-12-12T10:00:00Z', 'TS');
+  for (const ss of [A, B2]) await post('/awd/box-pallet', { sscc: ss, kind: 'pallet', pallet: 8, productPart: '78-4-4=50' });
+  const st = await post('/awd/recount', { action: 'start', sscc: A, loc: 'C5=8-8-8', casePart: '78-4-4=50', caseParts: ['78-4-4=50'] });
+  check('server: recount start on a label already on PALLET 8 → refused as before, now with what to take off (only that label: its SSCC, pallet 8, Box 3-2)',
+    st.ok === false && st.done && /already on PALLET 8/.test(st.error) && st.off && st.off.sscc === A && String(st.off.pallet) === '8' && st.off.seq === '3-2', st);
+  const { readFileSync: rfO } = await import('node:fs'); const ih = rfO(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const a = ih.indexOf('  // 🔢 Scan for Recount (owner 2026-12-04)'), z = ih.indexOf('  window.invBoxCheckScan = function(v) {');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', value: '', focus() {}, insertAdjacentHTML(w, h) { this.innerHTML += h; } });
+  const toW = (u, o) => call(String(u).replace('https://w', ''), Object.assign({}, o || {}, { headers: H })), flash = [];
+  const pull = [{ partNum: '78-4-4=50', location: 'C5=8-8-8', cases: '1', dest: 'company', forPart: '78-4-4=5XX', awdShipment: 'STAR-OFF', awdKind: 'extra', name: 'tee' }];
+  const WW = {}, BXC = { codes: {} };
+  new Function('window', 'g', 'ckE', 'invDashFix', 'invPullList', 'invPullIsRecount', 'wFetch', 'W', 'invPost', 'invBcSscc', 'invBxsPart', 'BXC', 'invAutoResolveStockoutIfNeeded', 'invSavePullList',
+    'invSubmitOnePullItem', 'invMarkNoneFound', 'invRemoveFromPullList', 'invFlash', 'invBcPalletNo', 'navigator', 'INV_CRED_USER', 'prompt', ih.slice(a, z))(
+    WW, el, v => String(v), p => String(p || '').toUpperCase().replace(/-+$/, ''), pull, x => !!(x && x.dest === 'company' && x.awdKind === 'extra' && !x.noneFound), toW, 'https://w',
+    (u, o) => { const b = JSON.parse(o.body); b._requestId = 'off-' + Math.random(); return toW(u, Object.assign({}, o, { body: JSON.stringify(b) })); },
+    c => /^\d{18}$/.test(c) ? c : '', c => Promise.resolve(c === '78-4-4=50' ? { part: '78-4-4=50' } : null), BXC, () => {}, () => {},
+    () => {}, () => {}, () => {}, (m, k) => flash.push(m), () => 0, {}, { displayName: 'TS' }, () => 'label still in my hand');
+  const tick = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 0)); };
+  WW.invAwdShipAdd = () => {};
+  await WW.invRcnScan(A); await tick(); const r0 = el('inv-rcn-res').innerHTML;
+  const o = JSON.parse((/invRcnOff\(([^)]*)\)/.exec(r0) || [, '{}'])[1].replace(/&quot;/g, '"'));
+  await WW.invRcnOff(o); await tick(); const s1 = el('inv-rcn-step').textContent;
+  const last = ss => sq.prepare('SELECT kind, pallet, note FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').get(ss) || {};
+  const G = await get('/awd/recount?sscc=' + A);
+  check('page: "⛔ already on PALLET 8" now has "📤 Not on PALLET 8 — the label is in my hand: take ONLY this label off, recount it" → why asked and kept → Box 3-2 OFF pallet 8, Box 3-3 (same SKU) STAYS on pallet 8 → the recount starts (2️⃣ scan the OUTSIDE BOX); in 🧩 Pages & Tabs',
+    /already on PALLET 8/.test(r0) && /class="inv-rcn-off"[^>]*>📤 Not on PALLET 8/.test(r0) && o.sscc === A && /\[SCAN FOR RECOUNT\] label still in my hand/.test((sq.prepare("SELECT note FROM awd_box_scan WHERE sscc = ? AND kind = 'off' ORDER BY id DESC LIMIT 1").get(A) || {}).note || '') && last(A).kind !== 'pallet'
+      && last(B2).kind === 'pallet' && String(last(B2).pallet) === '8' && /2️⃣/.test(s1) && G.row && G.row.status === 'working'
+      && /key: 'rcnoff'[^\n]*sel: '\.inv-rcn-off'/.test(rfO(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8')), { r0: r0.slice(0, 600), s1, A: last(A), B: last(B2), flash });
+  await post('/awd/recount', { action: 'release', sscc: A });
+  sq.exec("DELETE FROM master_list WHERE part_num = '78-4-4=50'; DELETE FROM awd_label_map WHERE shipment = 'STAR-OFF'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

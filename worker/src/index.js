@@ -23746,7 +23746,7 @@ async function awdRecount(request, url, env, session) {
   await awdRecountTables(env);
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), who = t((session && (session.displayName || session.username)) || '?', 40), now = new Date().toISOString();
   const U = x => String(x || '').trim().toUpperCase().replace(/\s+/g, '').replace(/-+$/, '');
-  const lastScan = async ss => env.DB.prepare('SELECT kind, pallet, by_user, at FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
+  const lastScan = async ss => env.DB.prepare('SELECT * FROM awd_box_scan WHERE sscc = ? ORDER BY id DESC LIMIT 1').bind(ss).first().catch(() => null);
   if (request.method === 'GET' && url.searchParams.get('history')) { // 🕘 who / when / what / how long (owner 2026-12-05)
     const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14)), since = new Date(Date.now() - days * 86400000).toISOString();
     const rows = await d1All(env, `SELECT sscc, shipment, seq, part, units, status, by_user AS by, started_at AS startedAt, done_at AS doneAt, case_part AS casePart,
@@ -23791,7 +23791,10 @@ async function awdRecount(request, url, env, session) {
   if (act === 'start') {
     if (row && row.status === 'done') return no({ done: true, error: 'Box ' + lm.seq + ' is already DONE — recounted by ' + row.by_user + ', on PALLET ' + row.pallet + ' (' + row.done_at + '). Nobody can redo it.', row }, 409);
     const sc = await lastScan(ss);
-    if (sc && sc.kind === 'pallet') return no({ done: true, error: 'Box ' + lm.seq + ' is already on PALLET ' + sc.pallet + ' (' + sc.by_user + ', ' + sc.at + ') — nothing to recount.' }, 409);
+    // 📤 Owner (2026-12-14, photo: "Box 3-2 is already on PALLET 8 — nothing to recount", the label still in hand): say how it got there and let
+    // them take ONLY this label off (the same 📤 as 🔍 Box check / Scan for Whole Box, per Amazon label) — then the recount starts fresh
+    if (sc && sc.kind === 'pallet') return no({ done: true, error: 'Box ' + lm.seq + ' is already on PALLET ' + sc.pallet + ' (' + sc.by_user + ', ' + sc.at + ') — nothing to recount.',
+      why: t(sc.note, 300), off: { sscc: ss, pallet: sc.pallet, seq: lm.seq || '', shipment: lm.shipment || '', part } }, 409);
     const fresh = row && row.status === 'working' && Date.now() - Date.parse(row.last_at || row.started_at || 0) < AWD_RECOUNT_STALE_MS;
     if (row && row.status === 'working' && row.by_user !== who && fresh) return no({ busy: true, error: 'Box ' + lm.seq + ' is being recounted by ' + row.by_user + ' right now (since ' + row.started_at + ') — scan another label.', row }, 409);
     if (row && row.by_user === who && row.status === 'working') { // the same person again (phone closed, WiFi) → carry on where they were

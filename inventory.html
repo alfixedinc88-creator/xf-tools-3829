@@ -3277,7 +3277,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       return wFetch(W + '/awd/recount', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'start', sscc: ss, loc: it.x.location || '', casePart: it.x.partNum, caseParts: items.map(function(o) { return o.x.partNum; }) }) })
         .then(function(r) { return r.json(); }).then(function(s) {
-          if (!s || !s.ok) throw { msg: (s && s.done ? '⛔ ' : '⛔ ') + ((s && s.error) || 'Could not start it — WiFi?'), done: s && s.done };
+          if (!s || !s.ok) throw { msg: (s && s.done ? '⛔ ' : '⛔ ') + ((s && s.error) || 'Could not start it — WiFi?'), done: s && s.done, off: s && s.off, why: s && s.why };
           Object.keys(s.codes || {}).forEach(function(z) { BXC.codes[z] = { part: s.codes[z], name: (s.box && s.box.name) || '' }; });
           var row = s.row || {};
           RCN.cur = { sscc: ss, box: s.box, amz: s.amz && s.amz.need ? s.amz : null, items: items, item: row.case_part ? (items.filter(function(o) { return invRcnU(o.x.partNum) === invRcnU(row.case_part); })[0] || it) : null,
@@ -3287,7 +3287,10 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     }).catch(function(e) {
       RCN.cur = null; if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
       if (res) res.innerHTML = invRcnBig('var(--red)', ckE((e && e.msg) || 'Could not read the label — WiFi? Try again')) + (e && e.help ? e.help : '')
-        + (e && e.wrong && RCN.lastL && RCN.lastL.ss === ss ? invRcnAltBtns() : ''); // 📍 / ✗ even when the app has no spot for it
+        + (e && e.wrong && RCN.lastL && RCN.lastL.ss === ss ? invRcnAltBtns() : '') // 📍 / ✗ even when the app has no spot for it
+        // 📤 on a pallet but the label is still in hand (owner 2026-12-14) → take ONLY this label off that pallet, then it starts again
+        + (e && e.off && e.off.sscc ? '<div class="inv-rcn-why" style="margin-top:6px;padding:8px;border-radius:9px;background:var(--bg3);font-size:13px">🔎 How it got there: <b>' + ckE(e.why || 'no note kept') + '</b></div>'
+          + '<button type="button" class="inv-rcn-off" onclick="invRcnOff(' + JSON.stringify(e.off).replace(/"/g, '&quot;') + ')" style="margin-top:8px;width:100%;padding:12px;border-radius:10px;border:2px solid #0e7490;background:var(--bg);color:#0e7490;font-weight:900;font-size:15px;cursor:pointer">📤 Not on PALLET ' + ckE(e.off.pallet) + ' — the label is in my hand: take ONLY this label off, recount it</button>' : '');
       invRcnStep('1️⃣ Scan the AMAZON BOX LABEL you have in your hand');
     }).then(function() { RCN.busy = false; invRcnRender(); });
   }
@@ -3387,6 +3390,17 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       }).catch(function() { sh(invRcnBig('var(--red)', '📶 Could not read the spot — WiFi? Scan the SPOT label again')); });
     }
   }
+  // 📤 take ONLY this Amazon label off its pallet (per SSCC — the other labels of the same SKU stay), why kept, then the same label again
+  window.invRcnOff = function(o) {
+    if (!o || !o.sscc) return;
+    var why = prompt('📤 Take Box ' + o.seq + ' OFF PALLET ' + o.pallet + '?\n\nOnly THIS label — the other boxes stay on the pallet. Why? (kept in the record)', 'label still in my hand — not on that pallet'); if (why == null) return;
+    return invPost(W + '/awd/box-pallet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sscc: o.sscc, shipment: o.shipment, seq: o.seq, part: o.part, kind: 'off', note: '[SCAN FOR RECOUNT] ' + why, at: new Date().toISOString() }) })
+      .then(function(r) { return r && r.json ? r.json() : r; }).then(function(d) {
+        if (d && d.ok === false) { invFlash('Not taken off: ' + (d.error || 'try again'), 'error'); return; }
+        invFlash('📤 Box ' + o.seq + ' taken off PALLET ' + o.pallet + ' — recount it, then scan the pallet it goes on', 'success');
+        return window.invRcnScan(o.sscc);
+      }).catch(function() { invFlash('Not taken off — WiFi?', 'error'); });
+  };
   function invRcnAgain(C, msg) { // the same Amazon label again → its spot(s) now
     if (RCN.cur !== C) return;
     if (msg) invFlash(msg, 'warn');

@@ -156,6 +156,7 @@ document.addEventListener('input', function (e) {
         { key: 'pkalt', label: '…📦 / 🏷: 📍 Found it — somewhere else (also when the app has no spot)', sel: '.inv-pk-alt' },
         { key: 'pksome', label: '…📦 / 🏷: ⚠ Only have # left here — get the rest from another spot', sel: '.inv-pk-some' },
         { key: 'pknfspot', label: '…📦 / 🏷: ✗ A spot shows it but it is NOT there (→ 🔍 Audit)', sel: '.inv-pk-nfspot' },
+        { key: 'rcnoff', label: '…🔢 Scan for Recount: 📤 already on a pallet but the label is in hand → take ONLY this label off', sel: '.inv-rcn-off' },
         { key: 'rcnalt', label: '…🔢 Scan for Recount: 📍 Found it — somewhere else / ✗ None Found — NOT there (→ 🔍 Audit)', sel: '.inv-rcn-alt, .inv-rcn-nfspot' },
         { key: 'notpallet', label: '…⚠ Labels not on a pallet yet (which ones)', sel: '.inv-bc-notpal' },
         { key: 'bctotlist', label: '…👆 Tap ON a pallet / NOT on a pallet yet / labels in all → the list', sel: '#inv-bc-totlist' },
