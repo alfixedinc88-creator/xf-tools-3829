@@ -18859,7 +18859,13 @@ async function inventorySkuBulk(request, env, session, ctx) {
     const newPrice = price != null ? price : oldPrice, newUpc = upc != null ? upc : oldUpc;
     const base = { id, partNum: r.part_num, location: r.location, cases: parseFloat(r.cases) || 0, oldPrice, newPrice, oldUpc, newUpc };
     const priceSame = Math.abs(newPrice - oldPrice) < 1e-9, upcSame = Math.abs(newUpc - oldUpc) < 1e-9;
-    if (priceSame && upcSame && !fixShelf) { out.push({ ...base, ok: true, same: true }); continue; }
+    // 🐞 Owner (2026-12-15, 23-6-2 "change all the 1.83 to 0.83, but still not change it"): with "the old price was a mistake" ticked, the
+    // cases on the shelf at ANY other price (or none) get the new price — also on a row whose own price was already changed earlier
+    // (that row used to count as "already" and its shelf stayed at $1.83, shown under the cases as "4 cs @ $1.830").
+    let lay = [];
+    if (fixShelf) { await costTables(env); lay = ((await env.DB.prepare('SELECT id, cases, price FROM cost_layer WHERE part = ? AND location = ?').bind(_costKey(r.part_num), _costKey(r.location)).all()).results || [])
+      .filter(l => !(parseFloat(l.price) > 0) || Math.abs(parseFloat(l.price) - newPrice) > 0.0005); }
+    if (priceSame && upcSame && !lay.length) { out.push({ ...base, ok: true, same: true }); continue; }
     if (!(priceSame && upcSame)) {
       const body = { mode: 'update', d1Id: r.id, sheetRow: r.sheet_row || 0, partNum: r.part_num, location: r.location, cases: parseFloat(r.cases) || 0,
         name: r.name || '', sku: mlParent(r.part_num), unitsPerCase: newUpc, price: newPrice, vendor: r.vendor || '', prevNotes: r.prev_notes || '', editedBy: who };
@@ -18868,16 +18874,18 @@ async function inventorySkuBulk(request, env, session, ctx) {
       if (!d.ok) { out.push({ ...base, ok: false, error: d.error || 'Not saved' }); continue; }
     }
     let shelf = 0;
-    if (fixShelf && oldPrice > 0 && !priceSame) await costSafe(async () => {
-      await costTables(env); await priceLogTables(env);
-      const lay = ((await env.DB.prepare('SELECT id, cases, price FROM cost_layer WHERE part = ? AND location = ?').bind(_costKey(r.part_num), _costKey(r.location)).all()).results || [])
-        .filter(l => Math.abs((parseFloat(l.price) || 0) - oldPrice) <= 0.005);
-      if (!lay.length) return;
-      shelf = Math.round(lay.reduce((t, l) => t + (parseFloat(l.cases) || 0), 0) * 1000) / 1000;
-      const st = lay.map(l => env.DB.prepare('UPDATE cost_layer SET price = ? WHERE id = ?').bind(newPrice, l.id));
+    if (fixShelf) await costSafe(async () => {
+      await priceLogTables(env);
+      // the batches as they are NOW (the save above may have added / settled some), at any price but the new one
+      const now = ((await env.DB.prepare('SELECT id, cases, price FROM cost_layer WHERE part = ? AND location = ?').bind(_costKey(r.part_num), _costKey(r.location)).all()).results || [])
+        .filter(l => !(parseFloat(l.price) > 0) || Math.abs(parseFloat(l.price) - newPrice) > 0.0005);
+      if (!now.length) return;
+      shelf = Math.round(now.reduce((t, l) => t + (parseFloat(l.cases) || 0), 0) * 1000) / 1000;
+      const was = [...new Set(now.map(l => parseFloat(l.price) > 0 ? '$' + (+parseFloat(l.price).toFixed(4)) : 'no price'))].join(' / ');
+      const st = now.map(l => env.DB.prepare('UPDATE cost_layer SET price = ? WHERE id = ?').bind(newPrice, l.id));
       st.push(env.DB.prepare('INSERT INTO part_price_log (part, parent, location, price, old_price, at, source, title, by_user, cases) VALUES (?,?,?,?,?,?,?,?,?,?)')
-        .bind(_costKey(r.part_num), mlParent(r.part_num), _costKey(r.location) || null, newPrice, oldPrice, new Date().toISOString(), 'Wrong price fixed',
-          ('☑ SKU Mgr change all: ' + shelf + ' cs on the shelf $' + oldPrice + ' → $' + newPrice).slice(0, 120), who, shelf));
+        .bind(_costKey(r.part_num), mlParent(r.part_num), _costKey(r.location) || null, newPrice, parseFloat(now[0].price) > 0 ? parseFloat(now[0].price) : null, new Date().toISOString(), 'Wrong price fixed',
+          ('☑ SKU Mgr change all: ' + shelf + ' cs on the shelf ' + was + ' → $' + newPrice).slice(0, 120), who, shelf));
       await env.DB.batch(st);
     });
     out.push({ ...base, ok: true, shelfFixed: shelf });
