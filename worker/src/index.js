@@ -11934,6 +11934,10 @@ const _app = {
     if (url.pathname === '/amazon/price-info' && method === 'POST') return await amazonPriceInfo(request, env, session);
     if (url.pathname === '/amazon/price-ref' && method === 'POST') return await amazonPriceRef(request, env, session);
     if (url.pathname === '/amazon/price-set' && method === 'POST') return await amazonPriceSet(request, env, session);
+    if (url.pathname === '/amazon/sdwa' && method === 'GET') return await amazonSdwa(env, session);
+    if (url.pathname === '/amazon/sdwa-scan' && method === 'POST') return await amazonSdwaScan(request, env, session);
+    if (url.pathname === '/amazon/sdwa-paste' && method === 'POST') return await amazonSdwaPaste(request, env, session);
+    if (url.pathname === '/amazon/sdwa-step' && method === 'POST') return await amazonSdwaStep(request, env, session);
     if (url.pathname === '/inventory/bigco-history' && method === 'GET') return await invBigCoHistory(url, env, session);
     // 📤 Owner (2026-10-25): Shipment Builder → "Send to Stock Out Big Company" — what to grab for this shipment, before any label.
     if (url.pathname === '/awd/ship-send' && (method === 'GET' || method === 'POST')) return await awdShipSend(request, env, session, url);
@@ -24221,6 +24225,115 @@ async function amazonPriceRef(request, env, session) {
     let featured = null; (bd.featuredBuyingOptions || []).forEach(o => (o.segmentedFeaturedOffers || []).forEach(f => { const v = apxNum(f.listingPrice && f.listingPrice.amount); if (v != null && (featured == null || v < featured)) featured = v; }));
     out[a] = { was: ref.WasPrice != null ? ref.WasPrice : null, cpt: ref.CompetitivePriceThreshold != null ? ref.CompetitivePriceThreshold : null, featured, error: bd.errors ? JSON.stringify(bd.errors).slice(0, 160) : null }; });
   return apxJ({ ok: true, ref: out });
+}
+// 🚰 Owner (2026-12-15): Amazon asks documents for "Safe Drinking Water Act: Food and Product Safety Issues" (ps_safedrinkingwateract_us) on 2796
+// listings, and Seller Central has no download — "can we connect to it, find them, group them, and download it? we sell the same product in 1, 2, 5,
+// 10 packs, so we can group them, many are the same product". Where the list comes from (both kept, each row says which):
+//   • 🔎 Amazon check: every listing's issues read from Amazon (SP-API Listings Items getListingsItem), 10 SKUs a call — an issue whose text names
+//     the Safe Drinking Water Act marks the SKU;
+//   • 📋 Pasted: the text copied from Seller Central → Account Health → Product Policy Compliance (ASIN, SKU, at-risk sales, "Address by") — every
+//     SKU of that ASIN on our listings is marked too.
+// Grouped by the parent part # (the part before "=": 23-1-1=10-X → 23-1-1): one product = one certificate for all its pack sizes. Each parent's
+// step (asked the vendor → got it → uploaded to Amazon …) is kept with who / when (amz_sdwa_log). Nothing here changes a listing on Amazon.
+const SDWA_RE = /safe\s*drinking\s*water|drinking\s*water\s*act|safedrinkingwater|\bSDWA\b/i;
+const SDWA_STEPS = { '': 'To do', asked: 'Asked the vendor', got: 'Got the certificate', uploaded: 'Uploaded to Amazon', nonpotable: 'Not for drinking water (listing changed)', done: 'Done — Amazon OK' };
+async function sdwaTables(env) {
+  await apxTables(env);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS amz_sdwa (sku TEXT PRIMARY KEY, asin TEXT, title TEXT, api_hit INTEGER DEFAULT 0, paste_hit INTEGER DEFAULT 0, risk REAL,
+    due TEXT, issues TEXT, api_at TEXT, paste_at TEXT)`).run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_sdwa_grp (parent TEXT PRIMARY KEY, step TEXT, note TEXT, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_sdwa_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, parent TEXT, what TEXT)').run();
+}
+function sdwaWho(session) { return String((session && (session.displayName || session.username)) || '?').slice(0, 40); }
+function sdwaIssues(d) {
+  return (d.issues || []).map(i => ({ hit: SDWA_RE.test((i.message || '') + ' ' + (i.code || '') + ' ' + JSON.stringify(i.enforcements || '')), sev: String(i.severity || ''),
+    code: String(i.code || '').slice(0, 40), msg: String(i.message || '').slice(0, 300) }));
+}
+// GET: every SKU marked (Amazon check or pasted), with its parent part # and vendor (SKU Mgr), each parent's step, and the record
+async function amazonSdwa(env, session) {
+  if (!apxMgmt(session)) return apxJ({ ok: false, error: 'Management access required' }, 403);
+  await sdwaTables(env);
+  const all = async (q, ...a) => ((await env.DB.prepare(q).bind(...a).all()).results || []);
+  const list = await all('SELECT COUNT(*) n, MAX(loaded_at) at FROM amz_price_list');
+  const scan = await all('SELECT COUNT(*) n, MIN(api_at) first, MAX(api_at) last FROM amz_sdwa WHERE api_at IS NOT NULL');
+  const rows = await all(`SELECT s.sku, COALESCE(NULLIF(s.asin, ''), l.asin) asin, COALESCE(NULLIF(s.title, ''), l.title) title, s.api_hit, s.paste_hit, s.risk, s.due, s.issues,
+    s.api_at, s.paste_at, l.channel, l.status FROM amz_sdwa s LEFT JOIN amz_price_list l ON l.sku = s.sku WHERE s.api_hit = 1 OR s.paste_hit = 1`);
+  const vend = {}; (await all("SELECT part_num, vendor FROM master_list WHERE part_num != '' AND vendor IS NOT NULL AND vendor != ''"))
+    .forEach(m => { const p = parentOf(m.part_num); (vend[p] = vend[p] || {})[reorderVendorName(m.vendor)] = 1; }); // jq / WU / #1 = JQ (shown as #1 to everyone but the owner)
+  const steps = {}; (await all('SELECT * FROM amz_sdwa_grp')).forEach(g => { steps[g.parent] = { step: g.step || '', note: g.note || '', by: g.by_user, at: g.at }; });
+  const log = await all('SELECT * FROM amz_sdwa_log ORDER BY id DESC LIMIT 300');
+  return apxJ({ ok: true, steps: SDWA_STEPS, listCount: list[0].n, listAt: list[0].at, scanned: scan[0].n, scanFirst: scan[0].first, scanLast: scan[0].last,
+    rows: rows.map(r => { const p = parentOf(r.sku); return { sku: r.sku, asin: r.asin || '', title: r.title || '', parent: p, pack: r.sku.includes('=') ? r.sku.slice(r.sku.indexOf('=') + 1).replace(/-+$/, '') : '',
+      vendor: Object.keys(vend[p] || {}).join(' / '), api: !!r.api_hit, pasted: !!r.paste_hit, risk: r.risk, due: r.due || '', fba: /AMAZON/i.test(r.channel || ''), status: r.status || '',
+      issues: JSON.parse(r.issues || '[]').filter(i => i.hit).map(i => i.msg) }; }), groups: steps, log });
+}
+// 🔎 Amazon check: up to 10 SKUs a call (the page goes through every listing). test: true → every issue of the SKU back, nothing saved (to see
+// what Amazon says for one SKU).
+async function amazonSdwaScan(request, env, session) {
+  if (!apxMgmt(session)) return apxJ({ ok: false, error: 'Management access required' }, 403);
+  if (!env.AMAZON_SELLER_ID) return apxJ({ ok: false, error: 'AMAZON_SELLER_ID not set' });
+  await sdwaTables(env);
+  const b = await request.json().catch(() => ({})), skus = [...new Set((Array.isArray(b.skus) ? b.skus : []).map(s => String(s || '').trim()).filter(Boolean))].slice(0, 10), out = {};
+  for (const sku of skus) {
+    try {
+      if (!b.test && !b.again) { // checked in the last 3 days → not asked again (a stopped scan goes on where it was)
+        const was = await env.DB.prepare('SELECT api_hit, api_at FROM amz_sdwa WHERE sku = ?').bind(sku).first();
+        if (was && was.api_at && Date.now() - Date.parse(was.api_at) < 3 * 864e5) { out[sku] = { hit: !!was.api_hit, skipped: true }; continue; }
+      }
+      const d = await spApiRetry(() => apxGetItem(env, sku), 2, 1500), iss = sdwaIssues(d), s = (d.summaries || [])[0] || {}, hit = iss.some(i => i.hit);
+      if (b.test) { out[sku] = { hit, asin: s.asin || '', title: s.itemName || '', issues: iss }; continue; }
+      await env.DB.prepare(`INSERT INTO amz_sdwa (sku, asin, title, api_hit, issues, api_at) VALUES (?,?,?,?,?,?) ON CONFLICT(sku) DO UPDATE SET
+        asin = COALESCE(NULLIF(excluded.asin, ''), amz_sdwa.asin), title = COALESCE(NULLIF(excluded.title, ''), amz_sdwa.title), api_hit = excluded.api_hit, issues = excluded.issues, api_at = excluded.api_at`)
+        .bind(sku, s.asin || '', String(s.itemName || '').slice(0, 200), hit ? 1 : 0, JSON.stringify(iss.slice(0, 12)), new Date().toISOString()).run();
+      out[sku] = { hit, n: iss.length };
+    } catch (e) { out[sku] = { error: String(e.message || e).slice(0, 200) }; }
+  }
+  return apxJ({ ok: true, info: out });
+}
+// 📋 Pasted from Seller Central: [{ asin, sku, title, risk, due }] — the ASIN's SKUs on our listings are marked too (the page shows "SKU: 23-1-1=10-X +1").
+// clear: true → the pasted marks are taken off first (paste the whole list again).
+async function amazonSdwaPaste(request, env, session) {
+  if (!apxMgmt(session)) return apxJ({ ok: false, error: 'Management access required' }, 403);
+  await sdwaTables(env);
+  const b = await request.json().catch(() => ({})), who = sdwaWho(session), now = new Date().toISOString();
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 5000).map(x => ({ asin: String(x.asin || '').trim().toUpperCase(), sku: String(x.sku || '').trim(),
+    title: String(x.title || '').trim().slice(0, 200), risk: apxNum(x.risk), due: String(x.due || '').trim().slice(0, 40) })).filter(x => /^[A-Z0-9]{10}$/.test(x.asin) || x.sku);
+  if (b.clear) { await env.DB.prepare('UPDATE amz_sdwa SET paste_hit = 0').run(); await env.DB.prepare('INSERT INTO amz_sdwa_log (at, by_user, parent, what) VALUES (?,?,?,?)').bind(now, who, '', '🧹 Pasted list cleared').run(); }
+  if (!items.length) return apxJ({ ok: true, added: 0, skus: 0 });
+  const bySku = {};
+  const asins = [...new Set(items.map(x => x.asin).filter(Boolean))], ofAsin = {};
+  for (let i = 0; i < asins.length; i += 90) {
+    const part = asins.slice(i, i + 90);
+    ((await env.DB.prepare(`SELECT sku, asin, title FROM amz_price_list WHERE asin IN (${part.map(() => '?').join(',')})`).bind(...part).all()).results || [])
+      .forEach(r => { (ofAsin[r.asin] = ofAsin[r.asin] || []).push(r); });
+  }
+  items.forEach(x => {
+    const skus = new Set((ofAsin[x.asin] || []).map(r => r.sku)); if (x.sku) skus.add(x.sku);
+    skus.forEach(s => { bySku[s] = { sku: s, asin: x.asin, title: x.title || ((ofAsin[x.asin] || [])[0] || {}).title || '', risk: x.risk, due: x.due }; });
+  });
+  const L = Object.values(bySku);
+  for (let i = 0; i < L.length; i += 50) await env.DB.batch(L.slice(i, i + 50).map(r => env.DB.prepare(`INSERT INTO amz_sdwa (sku, asin, title, paste_hit, risk, due, paste_at) VALUES (?,?,?,1,?,?,?)
+    ON CONFLICT(sku) DO UPDATE SET asin = COALESCE(NULLIF(excluded.asin, ''), amz_sdwa.asin), title = COALESCE(NULLIF(excluded.title, ''), amz_sdwa.title), paste_hit = 1,
+    risk = COALESCE(excluded.risk, amz_sdwa.risk), due = COALESCE(NULLIF(excluded.due, ''), amz_sdwa.due), paste_at = excluded.paste_at`).bind(r.sku, r.asin, r.title, r.risk, r.due, now)));
+  await env.DB.prepare('INSERT INTO amz_sdwa_log (at, by_user, parent, what) VALUES (?,?,?,?)').bind(now, who, '', '📋 Pasted from Seller Central: ' + asins.length + ' ASINs → ' + L.length + ' SKUs').run();
+  return apxJ({ ok: true, added: asins.length, skus: L.length, noListing: asins.filter(a => !ofAsin[a]).length });
+}
+// one parent part #'s step + note (who / when kept)
+async function amazonSdwaStep(request, env, session) {
+  if (!apxMgmt(session)) return apxJ({ ok: false, error: 'Management access required' }, 403);
+  await sdwaTables(env);
+  const b = await request.json().catch(() => ({})), parent = String(b.parent || '').trim().toUpperCase().slice(0, 60), step = String(b.step || ''), note = String(b.note == null ? '' : b.note).trim().slice(0, 300);
+  if (!parent) return apxJ({ ok: false, error: 'Which part #?' }, 400);
+  if (!(step in SDWA_STEPS)) return apxJ({ ok: false, error: 'Unknown step' }, 400);
+  const rid = b._requestId ? String(b._requestId).slice(0, 80) : '';
+  if (rid) { const c = await claimRequestId(env, rid, 'amazon/sdwa-step'); if (c.isDuplicate) return apxJ(c.cachedResponse || { ok: true, duplicate: true }); }
+  const who = sdwaWho(session), now = new Date().toISOString(), old = await env.DB.prepare('SELECT step, note FROM amz_sdwa_grp WHERE parent = ?').bind(parent).first() || { step: '', note: '' };
+  await env.DB.prepare('INSERT OR REPLACE INTO amz_sdwa_grp (parent, step, note, by_user, at) VALUES (?,?,?,?,?)').bind(parent, step, note, who, now).run();
+  const what = [(old.step || '') !== step ? SDWA_STEPS[old.step || ''] + ' → ' + SDWA_STEPS[step] : '', (old.note || '') !== note ? 'note: ' + (note || '(cleared)') : ''].filter(Boolean).join(' · ') || 'no change';
+  await env.DB.prepare('INSERT INTO amz_sdwa_log (at, by_user, parent, what) VALUES (?,?,?,?)').bind(now, who, parent, what).run();
+  const res = { ok: true, parent, step, note, by: who, at: now };
+  if (rid) await recordRequestResult(env, rid, res);
+  return apxJ(res);
 }
 async function amazonPriceSet(request, env, session) {
   if (!apxCan(session)) return apxJ({ ok: false, error: 'Only Admin / Owner (or the "price" permission) can change prices' }, 403);

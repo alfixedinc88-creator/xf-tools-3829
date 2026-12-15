@@ -136,7 +136,7 @@ tr.px-chg td { background:#fffbea; }
 
   <div class="wrap">
     <!-- 💲 Owner (2026-11-09): "added that to 'profit check' added one more tab for that" -->
-    <div class="pftabs" id="pf-tabs"><button type="button" id="pf-tabbtn-profit" class="on" onclick="pfTab('profit')">📊 Profit</button><button type="button" id="pf-tabbtn-price" onclick="pfTab('price')">💲 Change prices</button></div>
+    <div class="pftabs" id="pf-tabs"><button type="button" id="pf-tabbtn-profit" class="on" onclick="pfTab('profit')">📊 Profit</button><button type="button" id="pf-tabbtn-price" onclick="pfTab('price')">💲 Change prices</button><button type="button" id="pf-tabbtn-sdwa" onclick="pfTab('sdwa')">🚰 Drinking water (Amazon)</button></div>
     <div id="pf-tab-profit">
     <div class="note blue" style="margin-bottom:14px">
       <b>Do we make or lose money on each listing?</b> Amazon only for now. For every listing: what the buyer paid,
@@ -255,6 +255,49 @@ tr.px-chg td { background:#fffbea; }
         <th class="l">New price</th><th class="l">New business · min</th><th class="l">Check</th></tr></thead><tbody id="px-body"><tr><td colspan="8" class="l muted">Tap ↻ Load Amazon listings.</td></tr></tbody></table></div>
       <div class="controls" style="margin-top:8px"><button class="btn" onclick="pxPage=Math.max(0,pxPage-1);pxRender()">◀</button><span id="px-pageinfo" class="muted"></span><button class="btn" onclick="pxPage++;pxRender()">▶</button></div>
       <div class="panel"><h3>🕘 Price change history</h3><div id="px-log" class="muted">—</div></div>
+    </div>
+    <!-- 🚰 Owner (2026-12-15): Amazon "Safe Drinking Water Act: Food and Product Safety Issues" on 2796 listings, no download in Seller Central —
+         find them, group them by part # (1 / 2 / 5 / 10 packs = one product, one certificate), download. -->
+    <div id="pf-tab-sdwa" style="display:none">
+      <div class="note blue" style="margin-bottom:12px">
+        <b>🚰 Safe Drinking Water Act (Amazon wants documents).</b> The listings Amazon asks about, grouped by <b>part #</b> (the part before "=": 23-1-1=10-X → <b>23-1-1</b>):
+        the 1 / 2 / 5 / 10 packs of one product need <b>one</b> certificate (NSF/ANSI 372 or NSF/ANSI/CAN 61) for all their ASINs. Upload the same certificate to each ASIN in Seller Central — never merge pack sizes into one ASIN.
+        Two ways to find them: <b>🔎 Check every listing on Amazon</b> (reads each listing's issues), or <b>📋 Paste</b> the text copied from Seller Central → Account Health → Product Policy Compliance.
+        Each row says where it came from. Every step change is kept (who, when). Nothing here changes a listing on Amazon.
+      </div>
+      <div class="cards" id="sd-cards"></div>
+      <div class="panel" id="sd-find" style="margin-top:0;margin-bottom:14px">
+        <h3>1 · Find them</h3>
+        <div class="controls" style="margin-bottom:6px">
+          <button class="btn" onclick="sdLoadListings()" id="sd-load">↻ Load Amazon listings</button>
+          <button class="btn btn-primary" id="sd-scan" onclick="sdScan(false)">🔎 Check every listing on Amazon</button>
+          <button class="btn" id="sd-stop" onclick="SD_STOP=true" style="display:none">⏹ Stop</button>
+          <span id="sd-scanmsg" class="muted"></span>
+        </div>
+        <div class="controls" style="margin-bottom:6px" id="sd-testrow">
+          <input type="text" id="sd-test-sku" placeholder="Test one SKU, e.g. 23-1-1=10-X" style="width:240px">
+          <button class="btn" onclick="sdTest()">🧪 What does Amazon say for this SKU?</button>
+          <span id="sd-test-out" class="muted" style="white-space:normal"></span>
+        </div>
+        <details id="sd-paste"><summary style="cursor:pointer;font-weight:600">📋 Paste from Seller Central (if the Amazon check does not find them)</summary>
+          <div class="muted" style="margin:6px 0">In Seller Central → Account Health → Product Policy Compliance: show the most rows per page, select the table (Ctrl+A), copy (Ctrl+C), paste here, ➕ Add. Do it for each page — rows already added are not counted twice.</div>
+          <textarea id="sd-paste-text" style="width:100%;height:120px;font-family:var(--mono);font-size:12px;padding:8px;border:1px solid var(--border);border-radius:8px"></textarea>
+          <div class="controls" style="margin-top:6px"><button class="btn btn-primary" onclick="sdPaste(false)">➕ Add</button>
+            <button class="btn" onclick="sdPaste(true)" title="Take off every pasted mark first, then add this">🧹 Replace the pasted list with this</button><span id="sd-paste-msg" class="muted"></span></div>
+        </details>
+      </div>
+      <div class="controls">
+        <input type="text" id="sd-search" placeholder="Search part #, ASIN, SKU or title…" oninput="sdRender()" style="width:260px">
+        <select id="sd-fstep" onchange="sdRender()"><option value="*">Every step</option></select>
+        <select id="sd-fvendor" onchange="sdRender()"><option value="">Every vendor</option></select>
+        <button class="btn" id="sd-dl-parts" onclick="sdDownload('parts')">⬇ Download by part # (Excel)</button>
+        <button class="btn" id="sd-dl-asins" onclick="sdDownload('asins')">⬇ Download every ASIN (Excel)</button>
+        <span id="sd-shown" class="muted"></span>
+      </div>
+      <div class="pxwrap"><table id="sd-table"><thead><tr>
+        <th class="l">Part #</th><th class="l">Vendor</th><th class="l">Product · pack sizes</th><th>ASINs</th><th>SKUs</th><th>At-risk sales</th><th class="l">Step</th><th class="l">Note · last change</th>
+      </tr></thead><tbody id="sd-body"><tr><td colspan="8" class="l muted">Loading…</td></tr></tbody></table></div>
+      <div class="panel" id="sd-hist"><h3>🕘 History</h3><div id="sd-log" class="muted">—</div></div>
     </div>
   </div>
 </div>
@@ -552,8 +595,10 @@ function renderSync() {
 // checks every number again before anything is sent, and keeps who / when / old → new.
 window.pfTab = function (t) {
   document.getElementById('pf-app').classList.toggle('pf-wide', t === 'price');
-  ['profit', 'price'].forEach(function (k) { document.getElementById('pf-tab-' + k).style.display = k === t ? '' : 'none'; document.getElementById('pf-tabbtn-' + k).classList.toggle('on', k === t); });
+  if (t === 'sdwa') document.getElementById('pf-app').classList.add('pf-wide'); // 🚰 the drinking-water tab uses the full width too
+  ['profit', 'price', 'sdwa'].forEach(function (k) { document.getElementById('pf-tab-' + k).style.display = k === t ? '' : 'none'; document.getElementById('pf-tabbtn-' + k).classList.toggle('on', k === t); });
   if (t === 'price' && !PX) pxGet();
+  if (t === 'sdwa' && !SD) sdGet();
 };
 async function wapi(path, opts) {
   opts = opts || {}; opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {}, { 'X-Cred-Token': TOKEN || '' });
@@ -841,8 +886,170 @@ window.pfSync = async function (restart) {
   // Saved sign-in: open right away; every request is checked by the server, and xf-access.js re-checks the sign-in in the background.
   openApp();
 })();
+// ── 🚰 Safe Drinking Water Act (owner 2026-12-15): Amazon asks documents on 2796 listings; Seller Central has no download. Find them (🔎 Amazon
+// check of every listing, or 📋 pasted from Seller Central), group them by part # (one product = one certificate for every pack size), keep each
+// part #'s step (who / when), ⬇ download. Reads / writes through the main worker; nothing changes a listing on Amazon.
+var SD = null, SD_STOP = false, SD_RUNNING = false;
+function sdMoney(v) { return v == null ? '—' : '$' + Math.round(v).toLocaleString(); }
+function sdIsPart(p) { return /^\d+(?:-\d+)+(?:&\d+)?$/.test(p); }
+async function sdGet() {
+  var d = await wapi('/amazon/sdwa');
+  if (!d.ok) { document.getElementById('sd-body').innerHTML = '<tr><td colspan="8" class="l neg">⚠ ' + esc(d.error || 'Could not load') + '</td></tr>'; return; }
+  SD = d; SD.parts = sdGroups(d.rows, d.groups);
+  var fs = document.getElementById('sd-fstep'), fv = document.getElementById('sd-fvendor'), sv = fs.value, vv = fv.value;
+  fs.innerHTML = '<option value="*">Every step</option>' + Object.keys(d.steps).map(function (k) { return '<option value="' + esc(k) + '">' + esc(d.steps[k]) + '</option>'; }).join('');
+  var vs = {}; SD.parts.forEach(function (g) { vs[g.vendor || '(no vendor in SKU Mgr)'] = 1; });
+  fv.innerHTML = '<option value="">Every vendor</option>' + Object.keys(vs).sort().map(function (v) { return '<option>' + esc(v) + '</option>'; }).join('');
+  fs.value = sv || '*'; fv.value = vv || ''; if (fs.value === '') fs.value = sv;
+  sdRender(); sdLog();
+}
+// one row per parent part #: its ASINs, SKUs, pack sizes; at-risk sales counted once per ASIN (Amazon gives it per ASIN, every SKU of it repeats it)
+function sdGroups(rows, steps) {
+  var by = {}, out = [], asinParents = {};
+  (rows || []).forEach(function (r) {
+    var g = by[r.parent]; if (!g) { g = by[r.parent] = { parent: r.parent, vendor: r.vendor || '', rows: [], asins: {}, packs: {}, titles: {}, api: false, pasted: false, due: '' }; out.push(g); }
+    g.rows.push(r); if (r.asin) { if (!(r.asin in g.asins)) g.asins[r.asin] = r.risk; else if (g.asins[r.asin] == null && r.risk != null) g.asins[r.asin] = r.risk; (asinParents[r.asin] = asinParents[r.asin] || {})[r.parent] = 1; }
+    if (r.pack) g.packs['=' + r.pack] = 1; if (r.title) g.titles[r.title] = 1; if (r.api) g.api = true; if (r.pasted) g.pasted = true; if (r.due && (!g.due || r.due < g.due)) g.due = r.due;
+  });
+  out.forEach(function (g) {
+    var s = (steps || {})[g.parent] || {}; g.step = s.step || ''; g.note = s.note || ''; g.by = s.by || ''; g.at = s.at || '';
+    g.nAsin = Object.keys(g.asins).length; g.risk = Object.keys(g.asins).reduce(function (a, k) { return a + (g.asins[k] || 0); }, 0);
+    g.title = Object.keys(g.titles).sort(function (a, b) { return a.length - b.length; })[0] || '';
+    g.split = Object.keys(g.asins).filter(function (a) { return Object.keys(asinParents[a]).length > 1; });
+  });
+  out.sort(function (a, b) { return b.risk - a.risk || b.nAsin - a.nAsin || (a.parent < b.parent ? -1 : 1); });
+  return out;
+}
+function sdShown() {
+  if (!SD) return [];
+  var q = (document.getElementById('sd-search').value || '').trim().toUpperCase(), st = document.getElementById('sd-fstep').value, ve = document.getElementById('sd-fvendor').value;
+  return SD.parts.filter(function (g) {
+    if (st !== '*' && g.step !== st) return false;
+    if (ve && (g.vendor || '(no vendor in SKU Mgr)') !== ve) return false;
+    if (!q) return true;
+    return g.parent.indexOf(q) >= 0 || g.title.toUpperCase().indexOf(q) >= 0 || g.rows.some(function (r) { return r.sku.toUpperCase().indexOf(q) >= 0 || (r.asin || '').indexOf(q) >= 0; });
+  });
+}
+window.sdRender = function () {
+  if (!SD) return;
+  var P = SD.parts, asins = {}, skus = 0, risk = 0, byStep = {};
+  P.forEach(function (g) { Object.keys(g.asins).forEach(function (a) { asins[a] = 1; }); skus += g.rows.length; risk += g.risk; byStep[g.step] = (byStep[g.step] || 0) + 1; });
+  var nA = Object.keys(asins).length, sumA = P.reduce(function (a, g) { return a + g.nAsin; }, 0);
+  var card = function (l, v, s) { return '<div class="card"><div class="lbl">' + l + '</div><div class="val">' + v + '</div><div class="sub">' + (s || '') + '</div></div>'; };
+  document.getElementById('sd-cards').innerHTML = card('Part #s (one certificate each)', P.length, P.filter(function (g) { return !sdIsPart(g.parent); }).length + ' SKUs that are not a part #')
+    + card('ASINs', nA, sumA === nA ? '✅ every ASIN in one part #' : '⚠ ' + (sumA - nA) + ' ASIN(s) under 2 part #s — see the ⚠ rows')
+    + card('SKUs', skus, '') + card('At-risk sales', sdMoney(risk), 'from the pasted list')
+    + card('Done', (byStep.done || 0) + (byStep.nonpotable || 0), (byStep.uploaded || 0) + ' uploaded · ' + (byStep.got || 0) + ' got · ' + (byStep.asked || 0) + ' asked · ' + (byStep[''] || 0) + ' to do');
+  var m = document.getElementById('sd-scanmsg');
+  if (!SD_RUNNING) m.textContent = 'Amazon listings: ' + (SD.listCount ? SD.listCount + ' (' + new Date(SD.listAt).toLocaleString() + ')' : 'not loaded yet — tap ↻') + ' · checked on Amazon: ' + (SD.scanned || 0)
+    + (SD.scanLast ? ' (last ' + new Date(SD.scanLast).toLocaleString() + ')' : '');
+  var L = sdShown(); document.getElementById('sd-shown').textContent = L.length + ' of ' + P.length + ' part #s shown';
+  var opts = function (cur) { return Object.keys(SD.steps).map(function (k) { return '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(SD.steps[k]) + '</option>'; }).join(''); };
+  document.getElementById('sd-body').innerHTML = L.length ? L.slice(0, 400).map(function (g) {
+    var packs = Object.keys(g.packs).sort(function (a, b) { return (parseFloat(a.slice(1)) || 0) - (parseFloat(b.slice(1)) || 0); });
+    var list = Object.keys(g.asins).map(function (a) { var s = g.rows.filter(function (r) { return r.asin === a; }).map(function (r) { return r.sku + (r.fba ? ' (FBA)' : ''); });
+      return '<div class="mono" style="font-size:11.5px">' + esc(a) + (g.split.indexOf(a) >= 0 ? ' <span class="px-warn" title="This ASIN also has SKUs under another part #">⚠ also another part #</span>' : '') + ' · ' + esc(s.join(', ')) + '</div>'; }).join('');
+    var src = (g.api ? '🔎' : '') + (g.pasted ? '📋' : '');
+    return '<tr><td class="l mono"><b>' + esc(g.parent) + '</b>' + (sdIsPart(g.parent) ? '' : '<div class="px-warn" style="font-size:11px">SKU is not a part #</div>') + '<div class="muted" title="🔎 Amazon check · 📋 pasted">' + src + '</div></td>'
+      + '<td class="l">' + esc(g.vendor || '—') + '</td>'
+      + '<td class="l msg" style="white-space:normal;min-width:320px"><div>' + esc(g.title) + '</div><div class="muted">' + esc(packs.join('  ')) + (g.due ? ' · Amazon: address by ' + esc(g.due) : '') + '</div>'
+      + '<details><summary class="muted" style="cursor:pointer">ASINs / SKUs</summary>' + list + '</details></td>'
+      + '<td class="num">' + g.nAsin + '</td><td class="num">' + g.rows.length + '</td><td class="num">' + sdMoney(g.risk || null) + '</td>'
+      + '<td class="l"><select data-p="' + esc(g.parent) + '" onchange="sdStep(this.dataset.p)">' + opts(g.step) + '</select></td>'
+      + '<td class="l" style="white-space:normal;min-width:220px"><input type="text" data-p="' + esc(g.parent) + '" value="' + esc(g.note) + '" placeholder="Note (certificate #, …)" style="width:100%" onchange="sdStep(this.dataset.p)">'
+      + (g.at ? '<div class="muted" style="font-size:11px">' + esc(g.by) + ' · ' + esc(new Date(g.at).toLocaleString()) + '</div>' : '') + '</td></tr>';
+  }).join('') + (L.length > 400 ? '<tr><td colspan="8" class="l muted">… ' + (L.length - 400) + ' more — search or filter, or ⬇ download them all</td></tr>' : '')
+    : '<tr><td colspan="8" class="l muted">' + (P.length ? 'Nothing matches.' : 'None found yet — tap 🔎 Check every listing on Amazon, or 📋 paste the list from Seller Central.') + '</td></tr>';
+};
+window.sdStep = async function (parent) {
+  var sel = document.querySelector('#sd-body select[data-p="' + parent.replace(/"/g, '') + '"]'), inp = document.querySelector('#sd-body input[data-p="' + parent.replace(/"/g, '') + '"]');
+  var d = await wapi('/amazon/sdwa-step', { method: 'POST', body: JSON.stringify({ parent: parent, step: sel ? sel.value : '', note: inp ? inp.value : '', _requestId: 'sd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) }) });
+  if (!d.ok) { toast('⚠ ' + (d.error || 'Not saved')); return; }
+  toast('✅ ' + parent + ' saved'); await sdGet();
+};
+async function sdLog() {
+  document.getElementById('sd-log').innerHTML = (SD.log || []).length ? SD.log.map(function (x) {
+    return '<div>' + esc(new Date(x.at).toLocaleString()) + ' · <b>' + esc(x.by_user) + '</b> · ' + (x.parent ? '<span class="mono">' + esc(x.parent) + '</span> · ' : '') + esc(x.what) + '</div>'; }).join('') : '—';
+}
+window.sdLoadListings = async function () { await pxLoad(); await sdGet(); };
+// 🔎 every listing's issues from Amazon, 10 SKUs a call; a SKU checked in the last 3 days is not asked again (⏹ Stop, then tap again to go on)
+window.sdScan = async function (again) {
+  if (SD_RUNNING) return;
+  var m = document.getElementById('sd-scanmsg'), b = document.getElementById('sd-scan'), st = document.getElementById('sd-stop');
+  var d = await wapi('/amazon/prices'); if (!d.ok) { m.textContent = '⚠ ' + (d.error || 'Could not read the listings'); return; }
+  var skus = (d.rows || []).map(function (r) { return r.sku; }).filter(Boolean);
+  if (!skus.length) { m.textContent = '⚠ Tap ↻ Load Amazon listings first'; return; }
+  SD_RUNNING = true; SD_STOP = false; b.disabled = true; st.style.display = ''; var hit = 0, err = 0, done = 0, lastErr = '';
+  try {
+    for (var i = 0; i < skus.length && !SD_STOP; i += 10) {
+      var part = skus.slice(i, i + 10), r;
+      try { r = await wapi('/amazon/sdwa-scan', { method: 'POST', body: JSON.stringify({ skus: part, again: !!again }) }); } catch (e) { r = { ok: false, error: e.message }; }
+      if (!r.ok) { err += part.length; lastErr = r.error || ''; await new Promise(function (res) { setTimeout(res, 3000); }); }
+      else Object.keys(r.info).forEach(function (k) { var x = r.info[k]; if (x.error) { err++; lastErr = x.error; } else if (x.hit) hit++; });
+      done = Math.min(i + 10, skus.length);
+      m.textContent = '🔎 ' + done + ' / ' + skus.length + ' checked · 🚰 ' + hit + ' found' + (err ? ' · ⚠ ' + err + ' not read (' + lastErr.slice(0, 80) + ')' : '');
+    }
+  } finally {
+    SD_RUNNING = false; b.disabled = false; st.style.display = 'none';
+    var msg = m.textContent + (SD_STOP ? ' — stopped (tap 🔎 again to go on)' : ' — done');
+    await sdGet(); m.textContent = msg;
+  }
+};
+window.sdTest = async function () {
+  var sku = (document.getElementById('sd-test-sku').value || '').trim(), o = document.getElementById('sd-test-out'); if (!sku) return;
+  o.textContent = 'Asking Amazon…';
+  var d = await wapi('/amazon/sdwa-scan', { method: 'POST', body: JSON.stringify({ skus: [sku], test: true }) }), x = d.ok && d.info[sku];
+  if (!x) { o.textContent = '⚠ ' + (d.error || 'No answer'); return; }
+  if (x.error) { o.textContent = '⚠ ' + x.error; return; }
+  o.innerHTML = (x.hit ? '<b class="px-ok">🚰 Found: Amazon names the Safe Drinking Water Act for this SKU.</b>' : '<b class="px-warn">Amazon\'s listing issues do not name the Safe Drinking Water Act for this SKU — use 📋 Paste instead.</b>')
+    + ' ' + esc(x.asin) + ' · ' + x.issues.length + ' issue(s)' + x.issues.map(function (i) { return '<div style="font-size:12px">' + (i.hit ? '🚰 ' : '· ') + esc(i.sev + ' ' + i.code + ': ' + i.msg) + '</div>'; }).join('');
+};
+// 📋 the text copied from Seller Central → Product Policy Compliance: one block per row, starting at its reason. Kept: the rows whose reason is the
+// Safe Drinking Water Act — the first ASIN after the reason is that row's (ASIN, the SKU shown, title, at-risk sales, "Address by …").
+function sdParse(text) {
+  var t = String(text || ''), out = [], seen = {}, re = /Safe Drinking Water Act[^\n\t]*/g, idx = [], mm;
+  while ((mm = re.exec(t))) idx.push(mm.index);
+  idx.forEach(function (st, k) {
+    var block = t.slice(st, k + 1 < idx.length ? idx[k + 1] : t.length);
+    var a = /ASIN\s*:?\s*([A-Z0-9]{10})\b/.exec(block); if (!a) return;
+    var sku = /SKU\s*:\s*(\S+)/.exec(block), risk = /\$\s?([\d,]+(?:\.\d+)?)/.exec(block.slice(block.indexOf(a[0]))), due = /Address by\s+([A-Z][a-z]{2,8}\.? \d{1,2}, \d{4})/.exec(block);
+    var dm = /\b[A-Z][a-z]{2} \d{1,2}, \d{4}\b/.exec(block), head = block.slice(dm ? dm.index + dm[0].length : 0, block.indexOf(a[0]));
+    var title = head.replace(/Review details|Safe Drinking Water Act[^\n\t]*/g, ' ').replace(/[^\S\n]+/g, ' ').split(/[\n\t]/).map(function (x) { return x.trim(); }).filter(Boolean).pop() || '';
+    if (seen[a[1]]) return; seen[a[1]] = 1;
+    out.push({ asin: a[1], sku: sku ? sku[1] : '', title: title.slice(0, 200), risk: risk ? parseFloat(risk[1].replace(/,/g, '')) : null, due: due ? due[1] : '' });
+  });
+  return out;
+}
+window.sdPaste = async function (clear) {
+  var txt = document.getElementById('sd-paste-text').value, m = document.getElementById('sd-paste-msg'), items = sdParse(txt);
+  if (!items.length && !clear) { m.textContent = '⚠ No "Safe Drinking Water Act" row with an ASIN found in the pasted text'; return; }
+  if (clear && !confirm('Take off every pasted mark first, then add these ' + items.length + ' ASINs?')) return;
+  var d = await wapi('/amazon/sdwa-paste', { method: 'POST', body: JSON.stringify({ items: items, clear: !!clear }) });
+  if (!d.ok) { m.textContent = '⚠ ' + (d.error || 'Not saved'); return; }
+  m.textContent = '✅ ' + d.added + ' ASINs → ' + d.skus + ' SKUs marked' + (d.noListing ? ' · ' + d.noListing + ' ASIN(s) not in our loaded listings (only the SKU shown was marked — tap ↻ Load Amazon listings, then paste again)' : '');
+  document.getElementById('sd-paste-text').value = ''; await sdGet();
+};
+// ⬇ CSV (opens in Excel; UTF-8 with BOM): by part # (one row each), or every ASIN / SKU with its part #
+window.sdDownload = function (kind) {
+  if (!SD) return;
+  var q = function (v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }, L = sdShown(), rows;
+  if (kind === 'parts') {
+    rows = [['Part #', 'Vendor', 'Product', 'Pack sizes', 'ASINs', 'SKUs', 'ASIN list', 'At-risk sales $', 'Address by', 'Step', 'Note', 'Changed by', 'Changed at']];
+    L.forEach(function (g) { rows.push([g.parent, g.vendor, g.title, Object.keys(g.packs).join(' '), g.nAsin, g.rows.length, Object.keys(g.asins).join(' '), g.risk ? Math.round(g.risk) : '', g.due,
+      SD.steps[g.step], g.note, g.by, g.at ? new Date(g.at).toLocaleString() : '']); });
+  } else {
+    rows = [['Part #', 'Vendor', 'ASIN', 'SKU', 'Pack', 'FBA', 'Title', 'At-risk sales $ (per ASIN)', 'Address by', 'Found by', 'Step']];
+    L.forEach(function (g) { g.rows.forEach(function (r) { rows.push([g.parent, g.vendor, r.asin, r.sku, r.pack, r.fba ? 'FBA' : '', r.title, r.risk == null ? '' : r.risk, r.due,
+      (r.api ? 'Amazon check' : '') + (r.api && r.pasted ? ' + ' : '') + (r.pasted ? 'pasted' : ''), SD.steps[g.step]]); }); });
+  }
+  var csv = '﻿' + rows.map(function (r) { return r.map(q).join(','); }).join('\r\n'), a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'safe-drinking-water-' + (kind === 'parts' ? 'by-part' : 'every-asin') + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast('⬇ ' + (rows.length - 1) + ' rows');
+};
 </script>
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261215b"></script>
+<script src="xf-access.js?v=20261215c"></script>
 </body>
 </html>
