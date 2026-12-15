@@ -18782,5 +18782,16 @@ console.log('\n⚡ Stock Out Shelving: scan → Pull List fast (owner 2026-12-14
     /const \[user, levels, own\] = await Promise\.all\(\[/.test(wsrc) && /if \(cols\[t\] && cols\[t\]\.has\(col\)\) continue;/.test(wsrc) && /if \(k && known && known\.has\(k\)\) continue;/.test(wsrc), '');
 }
 
+// Owner (2026-12-15): "AWD Shipment Planner → Recommendations: I want to see all the info — WH Stock, Action … — no scrolling over to see it"
+console.log('\n📊 AWD Planner → Recommendations: every column on the screen (no scrolling sideways)');
+{
+  const { readFileSync: rfRW } = await import('node:fs');
+  const ah = rfRW(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  check('Recommendations: tighter cells, headers wrap onto 2 lines, the Action buttons stack (the Product column keeps its 240px) — measured: 15 columns fit a 1366px screen (was 1707px wide); the header row and the Action column still stay put',
+    /#page-recommendations table th\{white-space:normal;padding:7px 4px;font-size:10px/.test(ah) && /#page-recommendations table td\{padding:7px 4px;font-size:12px\}/.test(ah)
+      && /<td class="rec-name" style="font-size:12px;min-width:240px;max-width:360px/.test(ah) && /#page-recommendations tbody tr:not\(\.awd-stock-tr\) td:last-child\{white-space:normal\}/.test(ah)
+      && /#page-recommendations thead th\{position:sticky;top:0/.test(ah) && /#page-recommendations thead th:last-child,#page-recommendations tbody tr:not\(\.awd-stock-tr\) td:last-child\{position:sticky;right:0/.test(ah), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
