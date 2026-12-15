@@ -11951,6 +11951,7 @@ const _app = {
     if (url.pathname === '/awd/label-printed' && (method === 'GET' || method === 'POST')) return await awdLabelPrinted(request, url, env, session); // 🖨 which Amazon labels were printed // ♻ Scan for relabeling → the UPC page prints
     if (url.pathname === '/awd/recount' && (method === 'GET' || method === 'POST')) return await awdRecount(request, url, env, session);
     if (url.pathname === '/awd/undo' && method === 'POST') return await awdUndo(request, env, session);
+    if (url.pathname === '/awd/listing-cleanup' && (method === 'GET' || method === 'POST')) return await awdListingCleanup(request, url, env, session); // 🔁 one ASIN, 2+ listings: the worklist (owner 2026-12-15)
     if (url.pathname === '/awd/notship' && (method === 'GET' || method === 'POST')) return await awdNotShip(request, url, env, session); // 🚫 sold out — not shipping (owner 2026-12-10) // ↩ Admin / Owner: cancel one step of a scan tab (owner 2026-12-09)
     if (url.pathname === '/awd/pick-log' && (method === 'GET' || method === 'POST')) return await awdPickLog(request, url, env, session); // 📦 / 🏷 every step kept // 🔢 Scan for Recount: every step of one Amazon box, one person
     if (url.pathname === '/awd/brand-block' && (method === 'GET' || method === 'POST')) return await awdBrandBlock(request, env, session); // 🚫 needs brand approval // ✏️ our SKU → Amazon's SKU // 🏷 which Merchant SKUs Amazon really has
@@ -23591,6 +23592,53 @@ async function awdPickLog(request, url, env, session) {
 //   and a later shipment that has it again (to ship it out again)
 // POST { action: 'mark', shipment, sku, ssccs, why } (Admin / Owner / Mgmt) → each box 🚫 NOT SHIPPING (kept in Box check, done for the shipment)
 //   + one record · { action: 'undo', id, why } → the boxes back to "scan it again" · { action: 'shipped', id, note } → shipped on a later shipment.
+// 🔁 Owner (2026-12-15): "can it show when that listing was made? I don't want to work in the download sheet — one more tab listing all of them, so I
+// can work it down". The worklist of the FBA listings that share an ASIN: each listing's decision (🗑 deleted on Amazon / ✓ keep — who / when / note,
+// every change kept in the log) and the date Amazon says the listing was created (Listings API summaries.createdDate, kept here once read).
+// GET → { decisions: { SKU: {...} }, dates: { SKU: { created, updated, status } }, log } · POST { sku, asin, decision: deleted | keep | '' (undo), note }
+// · POST { dates: [sku…] } → reads up to 20 not-yet-known dates from Amazon a call ({ dates, left })
+async function awdListingCleanup(request, url, env, session) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_cleanup (sku TEXT PRIMARY KEY, asin TEXT, decision TEXT, note TEXT, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_cleanup_log (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT, asin TEXT, decision TEXT, note TEXT, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_dates (sku TEXT PRIMARY KEY, created TEXT, updated TEXT, status TEXT, asin TEXT, at TEXT)').run();
+  const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), U = x => t(x, 80).toUpperCase(), now = new Date().toISOString(), who = t((session && (session.displayName || session.username)) || '?', 40);
+  const datesOf = async skus => { const o = {}; for (let i = 0; i < skus.length; i += 90) { const c = skus.slice(i, i + 90);
+    (await d1All(env, `SELECT sku, created, updated, status, at FROM amz_listing_dates WHERE sku IN (${c.map(() => '?').join(',')})`, c).catch(() => [])).forEach(r => { o[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', at: r.at }; }); } return o; };
+  if (request.method === 'GET') {
+    const decisions = {}; (await d1All(env, 'SELECT * FROM amz_listing_cleanup', []).catch(() => [])).forEach(r => { decisions[r.sku] = { decision: r.decision || '', note: r.note || '', by: r.by_user || '', at: r.at || '', asin: r.asin || '' }; });
+    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status FROM amz_listing_dates', []).catch(() => [])).forEach(r => { dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '' }; });
+    return J({ ok: true, decisions, dates, log: await d1All(env, 'SELECT sku, asin, decision, note, by_user AS by, at FROM amz_listing_cleanup_log ORDER BY id DESC LIMIT 200', []).catch(() => []) });
+  }
+  const b = await request.json().catch(() => ({}));
+  if (Array.isArray(b.dates)) { // 📅 when each listing was made — from Amazon, a few a call (its rate limit), kept here
+    const skus = [...new Set(b.dates.map(x => t(x, 80)).filter(Boolean))].slice(0, 2000), have = await datesOf(skus); // the SKU exactly as Amazon has it (case counts)
+    const want = skus.filter(k => !have[k]), take = want.slice(0, 20), mid = env.AMAZON_MARKETPLACE_ID || 'ATVPDKIKX0DER', errors = [];
+    if (take.length) {
+      if (!env.AMAZON_SELLER_ID) return J({ ok: false, error: 'AMAZON_SELLER_ID not set', dates: have, left: want.length });
+      let token = ''; try { token = await getAmazonToken(env); } catch (e) { return J({ ok: false, error: 'Amazon sign-in: ' + String(e.message || e).slice(0, 120), dates: have, left: want.length }); }
+      for (const sku of take) {
+        try {
+          const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(sku)}?marketplaceIds=${mid}&includedData=summaries`, { headers: { 'x-amz-access-token': token } });
+          if (r.status === 429) { errors.push('Amazon busy — try again in a minute'); break; }
+          const it = await r.json().catch(() => ({})), sm = (it.summaries || []).find(x => x.marketplaceId === mid) || (it.summaries || [])[0] || {};
+          const d = { created: t(sm.createdDate, 30), updated: t(sm.lastUpdatedDate, 30), status: r.ok ? (sm.status || []).join(',').slice(0, 60) : r.status === 404 ? 'not found on Amazon' : 'error ' + r.status };
+          await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_dates (sku, created, updated, status, asin, at) VALUES (?,?,?,?,?,?)').bind(sku, d.created, d.updated, d.status, t(sm.asin, 20), now).run();
+          have[sku] = d;
+        } catch (e) { errors.push(sku + ': ' + String(e.message || e).slice(0, 80)); }
+        await new Promise(res => setTimeout(res, 220)); // Amazon allows ~5 a second
+      }
+    }
+    return J({ ok: true, dates: have, left: skus.filter(k => !have[k]).length, errors });
+  }
+  const sku = t(b.sku, 80), dec = ['deleted', 'keep', ''].includes(b.decision) ? b.decision : null;
+  if (!sku || dec == null) return J({ ok: false, error: 'Which listing, and deleted / keep?' }, 400);
+  const note = t(b.note, 200), asin = U(b.asin);
+  if (dec) await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_cleanup (sku, asin, decision, note, by_user, at) VALUES (?,?,?,?,?,?)').bind(sku, asin, dec, note, who, now).run();
+  else await env.DB.prepare('DELETE FROM amz_listing_cleanup WHERE sku = ?').bind(sku).run();
+  await env.DB.prepare('INSERT INTO amz_listing_cleanup_log (sku, asin, decision, note, by_user, at) VALUES (?,?,?,?,?,?)').bind(sku, asin, dec || 'undone', note, who, now).run();
+  return J({ ok: true, sku, decision: dec, by: who, at: now });
+}
 async function awdNotShipTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_notship (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, shipment TEXT, sku TEXT, part TEXT, asin TEXT, name TEXT,
     ssccs TEXT, seqs TEXT, boxes INTEGER, units REAL, pcs REAL, why TEXT, status TEXT DEFAULT 'open', closed_at TEXT, closed_by TEXT, close_note TEXT)`).run();

@@ -18805,7 +18805,39 @@ console.log('\n🔁 AWD Planner → Same ASIN, 2+ listings: every ASIN with more
   const G = new Function('S', src + '; return dupAsinGroups();')(S), g = G[0] || { rows: [] };
   check('B0B9KXBYMK → its 3 listings (one ASIN, 2+ listings only — B0B4X2PWSM / B0C1ABCDEF with one listing are not listed), most sold first: 27-1-6 =10 ⭐ sells most, 27-1-6=1-stickerless (2 units at Amazon — sell / remove first), 27-1-6=1 🗑 no sales, no stock; a tab with its count, search, ⬇ download; 🧩 check mark',
     G.length === 1 && g.asin === 'B0B9KXBYMK' && g.rows.map(x => x.r.sku).join('|') === '27-1-6 =10|27-1-6=1-stickerless|27-1-6=1' && g.rows[0].best && !g.rows[1].best && !g.rows[1].dead && g.rows[2].dead
-      && /id="tab-dupasin"/.test(ah) && /id="page-dupasin"/.test(ah) && /if \(n === 'dupasin'\) renderDupAsin\(\);/.test(ah) && /function dupAsinCsv\(\)/.test(ah) && /key: 'dupasin'[^\n]*sel: '#tab-dupasin'/.test(xa), G);
+      && /id="tab-dupasin"/.test(ah) && /id="page-dupasin"/.test(ah) && /if \(n === 'dupasin'\) \{ renderDupAsin\(\);/.test(ah) && /function dupAsinCsv\(\)/.test(ah) && /key: 'dupasin'[^\n]*sel: '#tab-dupasin'/.test(xa), G);
+}
+
+// Owner (2026-12-15): "can it show when that listing was made? I don't want to work in the download sheet — one more tab listing all of them, so I can
+// work it down"
+console.log('\n🗑 AWD Planner → Listing clean-up worklist: 📅 when each listing was made (Amazon), 🗑 deleted / ✓ keep saved for everyone');
+{
+  const realF = globalThis.fetch, asked = [];
+  globalThis.fetch = async (u, o) => { u = String(u); const Jr = (x, st) => new Response(JSON.stringify(x), { status: st || 200 });
+    if (u.includes('o2/token') || u.includes('oauth2')) return Jr({ access_token: 't', expires_in: 3600 });
+    if (u.includes('/listings/2021-08-01/items/SELLERX/')) { const sku = decodeURIComponent(u.split('/items/SELLERX/')[1].split('?')[0]); asked.push(sku);
+      return sku === '27-1-6=1-stickerless' ? Jr({ summaries: [{ marketplaceId: 'ATVPDKIKX0DER', createdDate: '2022-11-15T09:00:00Z', lastUpdatedDate: '2026-12-01T00:00:00Z', status: ['BUYABLE'] }] }) : Jr({ errors: [] }, 404); }
+    return realF(u, o); };
+  env.AMAZON_SELLER_ID = 'SELLERX'; env.AMAZON_REFRESH_TOKEN = env.AMAZON_REFRESH_TOKEN || 'r';
+  const many = Array.from({ length: 23 }, (_, i) => 'ZZ-SKU-' + i);
+  const d1 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless', '27-1-6 =10'].concat(many) }), n1 = asked.length;
+  const d2 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless', '27-1-6 =10'].concat(many) }), n2 = asked.length;
+  const d3 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless'] }), n3 = asked.length;
+  check('📅 when each listing was made: asked from Amazon (Listings API) with the SKU exactly as it is (lowercase "stickerless", the space in "27-1-6 =10"), 20 a call (its limit) — 25 → 20 then 5 more; kept, so never asked twice: 27-1-6=1-stickerless made 2022-11-15 (BUYABLE); not on Amazon → "not found on Amazon"',
+    d1.ok && n1 === 20 && d1.left === 5 && asked[0] === '27-1-6=1-stickerless' && asked[1] === '27-1-6 =10' && d1.dates['27-1-6=1-stickerless'].created === '2022-11-15T09:00:00Z' && d1.dates['27-1-6=1-stickerless'].status === 'BUYABLE'
+      && d1.dates['27-1-6 =10'].status === 'not found on Amazon' && d2.ok && d2.left === 0 && n2 === 25 && d3.ok && n3 === 25, { d1: { left: d1.left, n1 }, d2: { left: d2.left, n2 }, asked: asked.slice(0, 3) });
+  globalThis.fetch = realF; delete env.AMAZON_SELLER_ID;
+  const s1 = await post('/awd/listing-cleanup', { sku: '27-1-6=1-stickerless', asin: 'B0B9KXBYMK', decision: 'deleted' }), s2 = await post('/awd/listing-cleanup', { sku: '27-1-6 =10', asin: 'B0B9KXBYMK', decision: 'keep', note: 'the one we use' });
+  const s3 = await post('/awd/listing-cleanup', { sku: '27-1-6 =10', decision: '' }), bad = await post('/awd/listing-cleanup', { sku: 'x', decision: 'maybe' }), G = await get('/awd/listing-cleanup');
+  check('🗑 / ✓ saved for everyone with who / when / note (the SKU exactly as Amazon has it); ↩ undo takes it back; every change kept in the log (3); the dates come back with it',
+    s1.ok && s2.ok && s3.ok && bad.ok === false && G.decisions['27-1-6=1-stickerless'].decision === 'deleted' && G.decisions['27-1-6=1-stickerless'].by === 'TS' && !G.decisions['27-1-6 =10']
+      && G.log.length === 3 && G.log[0].decision === 'undone' && G.log[1].note === 'the one we use' && G.dates['27-1-6=1-stickerless'].created === '2022-11-15T09:00:00Z', { s1, G: { d: G.decisions, log: G.log.length } });
+  const { readFileSync: rfDW } = await import('node:fs');
+  const ah = rfDW(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rfDW(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('…the tab: 🗑 Listing clean-up worklist (To do / Done / All, how many decided, ⭐ / 🗑 / ⚠, 📅 Made, 🗑 Deleted on Amazon / ✓ Keep / ↩); 📅 Made + the decision on the Same ASIN tab too; 🧩 check mark',
+    /id="tab-dupwork"/.test(ah) && /id="page-dupwork"/.test(ah) && /<option value="todo">To do<\/option><option value="done">Done<\/option><option value="all">All<\/option>/.test(ah) && /class="btn btn-sm dupw-del"[^>]*>🗑 Deleted on Amazon/.test(ah)
+      && /dupw-keep[^>]*>✓ Keep/.test(ah) && /<th>SKU \(listing\)<\/th><th>📅 Made<\/th>/.test(ah) && /dupwDecTag\(r\.sku\)/.test(ah) && /key: 'dupwork'[^\n]*sel: '#tab-dupwork'/.test(xa), null);
+  sq.exec('DELETE FROM amz_listing_cleanup; DELETE FROM amz_listing_cleanup_log; DELETE FROM amz_listing_dates');
 }
 
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
