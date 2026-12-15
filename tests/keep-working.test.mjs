@@ -18919,5 +18919,31 @@ console.log('\n☑ SKU Mgr: tick many rows → change Price / Ea/Case at once (o
     && /3 ticked/.test(bar2) && /skumgrTickHtml\(row\) \+ \(row\.part_num\|\|''\)/.test(ih2) && /'<div id="skumgr-bulk"/.test(ih2), { bar0, bar1, prev: prev.slice(0, 300), bar2 });
 }
 
+// Owner (2026-12-15, B083579DWQ — "we got hacked, we deleted all its FBA listings"): "go through our live Amazon inventory, only what is still live — the
+// 'not found on Amazon' we deleted already. Each ASIN: if I send it to the Shipment Builder it has to be the one we normally ship — we don't send two
+// FBA listings for the same ASIN; most likely the newest is the one we use; the one that sells the most and was made newest is the one to keep."
+console.log('\n🔁 One ASIN, 2+ listings: only what is live on Amazon; the one we ship = ✓ Keep, else the newest live that sells; Recommendations list only that one');
+{
+  const { readFileSync: rfK } = await import('node:fs');
+  const ah = rfK(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('function renderDupAsin() {'));
+  const m = (sku, asin, tot, s90) => ({ sku, asin, name: 'n', fbaFul: tot, totalNetwork: tot, sold90: s90 });
+  const S = { loaded: true, joined: [m('27-1-6=1', 'B0B9KXBYMK', 0, 0), m('27-1-6 =10', 'B0B9KXBYMK', 2, 2), m('27-1-6=1-stickerless', 'B0B9KXBYMK', 2, 1),
+    m('30-2-3=10-', 'B083579DWQ', 0, 0), m('30-2-3=10--', 'B083579DWQ', 0, 0), m('30-2-3=10---', 'B083579DWQ', 0, 3),
+    m('50-1-1=5', 'B0OLDNEW01', 4, 40), m('50-1-1=5-NEW', 'B0OLDNEW01', 6, 12), m('60-1-1=5', 'B0KEEPIT01', 1, 50), m('60-1-1=5-NEW', 'B0KEEPIT01', 1, 5)] };
+  const D = (real, created) => ({ real, created: created || '', status: real ? 'BUYABLE' : 'not found on Amazon' });
+  const DUPW = { loaded: true, decisions: { '60-1-1=5': { decision: 'keep' } }, dates: { '27-1-6=1': D('27-1-6=1', '2022-08-29'), '27-1-6 =10': D('27-1-6 =10', '2023-03-02'), '27-1-6=1-stickerless': D('27-1-6=1-stickerless', '2022-11-15'),
+    '30-2-3=10-': D(''), '30-2-3=10--': D(''), '30-2-3=10---': D(''), '50-1-1=5': D('50-1-1=5', '2021-01-01'), '50-1-1=5-NEW': D('50-1-1=5-NEW', '2025-06-01'),
+    '60-1-1=5': D('60-1-1=5', '2020-01-01'), '60-1-1=5-NEW': D('60-1-1=5-NEW', '2025-01-01') } };
+  const f = new Function('S', 'DUPW', 'awdH', src + '; return { G: dupAsinGroups(), hide: k => { dupHideSku._m = null; return dupHideSku(k); } };')(S, DUPW, v => String(v));
+  const g = a => f.G.find(x => x.asin === a) || {}, b9 = g('B0B9KXBYMK'), dw = g('B083579DWQ'), on = g('B0OLDNEW01'), kp = g('B0KEEPIT01');
+  const shown = S.joined.filter(r => !f.hide(r.sku)).map(r => r.sku);
+  check('B0B9KXBYMK → 27-1-6 =10 (newest live that sells, Mar 2023); B083579DWQ → all 3 gone from Amazon (not found) = clean, not To do; B0OLDNEW01 → 50-1-1=5-NEW (newest that sells) with "50-1-1=5 sells more but is older"; B0KEEPIT01 → 60-1-1=5 (✓ Keep wins); Recommendations / Add All Visible list ONE listing an ASIN, never a gone one',
+    b9.keeper === '27-1-6 =10' && b9.why === 'newest that sells' && b9.known && b9.liveN === 3 && dw.clean && dw.liveN === 0 && dw.rows.every(x => x.gone) && dw.keeper === ''
+      && on.keeper === '50-1-1=5-NEW' && on.topOlder === '50-1-1=5' && kp.keeper === '60-1-1=5' && kp.why === '✓ Keep (picked)' && !kp.topOlder
+      && shown.join('|') === '27-1-6 =10|50-1-1=5-NEW|60-1-1=5'
+      && /if \(dupHideSku\(r\.sku\)\) return false;/.test(ah) && /if\(typeof dupHideSku==='function'&&dupHideSku\(r\.sku\)\)return false;/.test(ah) && /onclick="dupwRecheck\(\)"/.test(ah), { shown, b9: b9.keeper, on: on.keeper, kp: kp.keeper });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
