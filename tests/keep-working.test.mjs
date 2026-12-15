@@ -18753,5 +18753,34 @@ console.log('\n📤 Scan for Recount: "already on PALLET 8" but the label is in 
   sq.exec("DELETE FROM master_list WHERE part_num = '78-4-4=50'; DELETE FROM awd_label_map WHERE shipment = 'STAR-OFF'");
 }
 
+console.log('\n⚡ Stock Out Shelving: scan → Pull List fast (owner 2026-12-14: "put the cases, then scan the columns, it take while to move it down to the pull list")');
+{
+  // A Worker that just started (the database already has every table): the table set-up used to be ~90 trips one after another
+  // (~2 s) before the first scan's lookup could answer. Now only what is missing is made — here nothing.
+  const { pathToFileURL } = await import('node:url');
+  const ml = sq.prepare('SELECT part_num FROM master_list WHERE cases > 0 AND part_num LIKE \'%=%\' LIMIT 1').get();
+  const code = ml ? String(ml.part_num).split('=')[0] : '30-3-4';
+  const warm = await (await call('/inventory/lookup?code=' + encodeURIComponent(code) + '&sets=1', { headers: H })).json();
+  const wf = (await import(pathToFileURL(workerPath).href + '?just-started=' + Date.now())).default;
+  const callF = (u, o = {}) => wf.fetch(new Request('https://w' + u, o), env, { waitUntil() {} });
+  const realPrep = DB.prepare, seen = [];
+  DB.prepare = function (q) { seen.push(String(q).replace(/\s+/g, ' ').trim()); return realPrep.call(DB, q); };
+  let cold, bad;
+  try {
+    bad = await callF('/inventory/lookup?code=' + encodeURIComponent(code), { headers: { 'X-Cred-Token': 'not-a-real-token' } });
+    seen.length = 0;
+    cold = await (await callF('/inventory/lookup?code=' + encodeURIComponent(code) + '&sets=1', { headers: H })).json();
+  } finally { DB.prepare = realPrep; }
+  const ddl = seen.filter(q => /^(ALTER TABLE \S+ ADD COLUMN|CREATE (UNIQUE )?(TABLE|INDEX|TRIGGER) IF NOT EXISTS)/i.test(q));
+  check('first scan after the Worker starts: no table / column set-up for what is already there (was ~90 trips, ~2 s, one after another) — ' + seen.length + ' trips',
+    ddl.length === 0 && seen.length < 60, ddl.slice(0, 5).join(' | ') + ' · trips ' + seen.length);
+  check('…the lookup answers exactly the same (cases, spots, FBA part #s) as before — ' + code + ': ' + (cold.locations || []).length + ' spot(s)',
+    JSON.stringify(cold) === JSON.stringify(warm) && (cold.locations || []).length > 0, JSON.stringify(cold).slice(0, 200));
+  check('…and a bad sign-in is still refused on a Worker that just started (401)', bad.status === 401, bad.status);
+  const wsrc = (await import('node:fs')).readFileSync(workerPath, 'utf8');
+  check('sign-in reads the user, the levels and the own roles together (one wait, not three); schemaEnsure skips only what exists',
+    /const \[user, levels, own\] = await Promise\.all\(\[/.test(wsrc) && /if \(cols\[t\] && cols\[t\]\.has\(col\)\) continue;/.test(wsrc) && /if \(k && known && known\.has\(k\)\) continue;/.test(wsrc), '');
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

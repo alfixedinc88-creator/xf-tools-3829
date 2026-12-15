@@ -77,9 +77,9 @@ async function fetch(input, init) { // shadows the global fetch for this file on
   }
   return globalThis.fetch(input, init);
 }
-async function xsTables(env) {
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS xs_tab (book TEXT NOT NULL, tab TEXT NOT NULL, copied_at TEXT, by_user TEXT, rows INTEGER, cells INTEGER, chk TEXT, PRIMARY KEY (book, tab))').run();
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS xs_row (book TEXT NOT NULL, tab TEXT NOT NULL, r INTEGER NOT NULL, v TEXT, PRIMARY KEY (book, tab, r))').run();
+async function xsTables(env) { // ⚡ made only when missing (schemaEnsure), not 2 trips every 30 s
+  await schemaEnsure(env, ['CREATE TABLE IF NOT EXISTS xs_tab (book TEXT NOT NULL, tab TEXT NOT NULL, copied_at TEXT, by_user TEXT, rows INTEGER, cells INTEGER, chk TEXT, PRIMARY KEY (book, tab))',
+    'CREATE TABLE IF NOT EXISTS xs_row (book TEXT NOT NULL, tab TEXT NOT NULL, r INTEGER NOT NULL, v TEXT, PRIMARY KEY (book, tab, r))']);
 }
 async function xsMoved(env, book) {
   if (!_xsTabs || Date.now() - _xsTabsAt > 30000) {
@@ -492,12 +492,54 @@ const CRED_SESSION_ROLLING_MINUTES = 60;
 const LOGIN_MAX_FAILED_ATTEMPTS = 10;
 const LOGIN_LOCKOUT_WINDOW_MINUTES = 15;
 
+// ⚡ Table set-up in a few trips (owner 2026-12-14, Stock Out Shelving: "when we put the cases, then scan the columns, it take while to
+// move it down to the pull list"). Every CREATE … IF NOT EXISTS / ALTER … ADD COLUMN used to be its own trip to the database, one after
+// another — ~100 trips (~2 s) on the first scan after the Worker starts, even though every table and column is already there. Now: one
+// read of what is there (sqlite_master, and the columns of the tables an ALTER is for), then only what is MISSING runs, in the same
+// order as before. Same tables, same columns, same errors; if that read fails, every statement runs exactly as before.
+// soft = true: a failed CREATE is ignored too (where the old code had .catch on it). An ALTER … ADD COLUMN is always soft (as before).
+let _schemaP = null; const _schemaColsP = {};
+const _SCHEMA_CREATE = /^\s*CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+["`]?(\w+)/i;
+const _SCHEMA_ALTER = /^\s*ALTER\s+TABLE\s+["`]?(\w+)["`]?\s+ADD\s+COLUMN\s+["`]?(\w+)/i;
+function _schemaKnown(env) {
+  if (!_schemaP) _schemaP = env.DB.prepare('SELECT type, name FROM sqlite_master').all()
+    .then(r => new Set((r.results || []).map(x => String(x.type).toLowerCase() + ':' + String(x.name).toLowerCase())))
+    .catch(() => { _schemaP = null; return null; });
+  return _schemaP;
+}
+function _schemaCols(env, t) {
+  if (!_schemaColsP[t]) _schemaColsP[t] = env.DB.prepare(`PRAGMA table_info("${t}")`).all()
+    .then(r => { const c = new Set((r.results || []).map(x => String(x.name).toLowerCase())); if (!c.size) delete _schemaColsP[t]; return c.size ? c : null; })
+    .catch(() => { delete _schemaColsP[t]; return null; });
+  return _schemaColsP[t];
+}
+async function schemaEnsure(env, stmts, soft) {
+  const tabs = [...new Set(stmts.map(q => (_SCHEMA_ALTER.exec(q) || [])[1]).filter(Boolean).map(t => t.toLowerCase()))];
+  const [known, ...cl] = await Promise.all([_schemaKnown(env), ...tabs.map(t => _schemaCols(env, t))]);
+  const cols = {}; tabs.forEach((t, i) => { cols[t] = cl[i]; });
+  for (const q of stmts) {
+    const c = _SCHEMA_CREATE.exec(q), a = _SCHEMA_ALTER.exec(q);
+    if (a) {
+      const t = a[1].toLowerCase(), col = a[2].toLowerCase();
+      if (cols[t] && cols[t].has(col)) continue;
+      await env.DB.prepare(q).run().catch(() => {});
+      if (cols[t]) cols[t].add(col);
+      continue;
+    }
+    const k = c ? c[1].toLowerCase() + ':' + c[2].toLowerCase() : null;
+    if (k && known && known.has(k)) continue;
+    if (soft) await env.DB.prepare(q).run().catch(() => {}); else await env.DB.prepare(q).run();
+    if (k && known) known.add(k);
+  }
+}
+
 // Owner 2026-10-13 "packing super slow for the order items to pop up": every request
 // signs in through here, so the 5 CREATE TABLE steps run once per server start, not on every scan.
 let _credAuthTablesReady = false;
 async function ensureCredAuthTables(env) {
   if (_credAuthTablesReady) return;
-  await env.DB.prepare(`
+  await schemaEnsure(env, [
+  `
     CREATE TABLE IF NOT EXISTS cred_users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
@@ -507,34 +549,35 @@ async function ensureCredAuthTables(env) {
       created_at TEXT NOT NULL,
       last_login TEXT
     )
-  `).run().catch(()=>{});
-  await env.DB.prepare(`
+  `,
+  `
     CREATE TABLE IF NOT EXISTS cred_user_roles (
       user_id INTEGER NOT NULL,
       role TEXT NOT NULL,
       PRIMARY KEY (user_id, role)
     )
-  `).run().catch(()=>{});
-  await env.DB.prepare(`
+  `,
+  `
     CREATE TABLE IF NOT EXISTS cred_sessions (
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL,
       created_at TEXT NOT NULL,
       last_active TEXT NOT NULL
     )
-  `).run().catch(()=>{});
-  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_cred_sessions_user ON cred_sessions(user_id)`).run().catch(()=>{});
+  `,
+  `CREATE INDEX IF NOT EXISTS idx_cred_sessions_user ON cred_sessions(user_id)`,
   // Login rate limiting - tracks failed attempts per username to slow
   // brute-force guessing. Not IP-based: Workers don't reliably expose a
   // stable client IP, and username-based limiting still protects each
   // individual account regardless of where attempts come from.
-  await env.DB.prepare(`
+  `
     CREATE TABLE IF NOT EXISTS cred_login_attempts (
       username TEXT PRIMARY KEY,
       fail_count INTEGER NOT NULL DEFAULT 0,
       first_fail_at TEXT NOT NULL
     )
-  `).run().catch(()=>{});
+  `,
+  ], true);
   _credAuthTablesReady = true;
 }
 
@@ -558,24 +601,24 @@ const CRED_LEVEL_DEFAULTS = [
 let _credLevelTablesReady = false;
 async function ensureCredLevelTables(env) {
   if (_credLevelTablesReady) return;
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS cred_levels (
-    key TEXT PRIMARY KEY, name TEXT NOT NULL, rank INTEGER NOT NULL, roles TEXT NOT NULL)`).run().catch(()=>{});
-  for (const l of CRED_LEVEL_DEFAULTS) {
-    await env.DB.prepare(`INSERT OR IGNORE INTO cred_levels (key, name, rank, roles) VALUES (?, ?, ?, ?)`)
-      .bind(l.key, l.name, l.rank, JSON.stringify(l.roles)).run().catch(()=>{});
-  }
-  await env.DB.prepare(`ALTER TABLE cred_users ADD COLUMN level TEXT`).run().catch(()=>{});
+  await schemaEnsure(env, [`CREATE TABLE IF NOT EXISTS cred_levels (
+    key TEXT PRIMARY KEY, name TEXT NOT NULL, rank INTEGER NOT NULL, roles TEXT NOT NULL)`], true);
+  // the 4 default levels (INSERT OR IGNORE: one already there is never changed) — sent together, not one after another
+  await Promise.all(CRED_LEVEL_DEFAULTS.map(l => env.DB.prepare(`INSERT OR IGNORE INTO cred_levels (key, name, rank, roles) VALUES (?, ?, ?, ?)`)
+      .bind(l.key, l.name, l.rank, JSON.stringify(l.roles)).run().catch(()=>{})));
+  await schemaEnsure(env, [
+  `ALTER TABLE cred_users ADD COLUMN level TEXT`,
   // Removed users (Admin → Users → Remove): the row stays so old History /
   // logs still show who did what; deleted_at hides it from the Users list.
-  await env.DB.prepare(`ALTER TABLE cred_users ADD COLUMN deleted_at TEXT`).run().catch(()=>{});
-  await env.DB.prepare(`ALTER TABLE cred_users ADD COLUMN deleted_by TEXT`).run().catch(()=>{});
+  `ALTER TABLE cred_users ADD COLUMN deleted_at TEXT`,
+  `ALTER TABLE cred_users ADD COLUMN deleted_by TEXT`,
   // 🕘 Sign-in hours per person (owner: "they can sign in only from what
   // time to what time; if they work late I change it for them") and every
   // sign-in / refused sign-in / hours change, for the owner's 🔔 notice.
-  await env.DB.prepare(`ALTER TABLE cred_users ADD COLUMN login_hours TEXT`).run().catch(()=>{});
-  await env.DB.prepare(`ALTER TABLE cred_users ADD COLUMN late_until TEXT`).run().catch(()=>{});
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS cred_login_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL,
-    user_id INTEGER, username TEXT, display_name TEXT, detail TEXT, ip TEXT, place TEXT, device TEXT)`).run().catch(()=>{});
+  `ALTER TABLE cred_users ADD COLUMN login_hours TEXT`,
+  `ALTER TABLE cred_users ADD COLUMN late_until TEXT`,
+  `CREATE TABLE IF NOT EXISTS cred_login_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL,
+    user_id INTEGER, username TEXT, display_name TEXT, detail TEXT, ip TEXT, place TEXT, device TEXT)`], true);
   _credLevelTablesReady = true;
 }
 
@@ -593,9 +636,10 @@ async function credGetLevels(env) {
 }
 
 // Everything a person can do: level roles + their own extra roles.
-async function credEffectiveRoles(env, user, levels) {
+// ⚡ own = the person's own roles, already read (verifyCredSession reads it together with the user and the levels: one trip, not three).
+async function credEffectiveRoles(env, user, levels, own) {
   levels = levels || await credGetLevels(env);
-  const own = ((await env.DB.prepare(`SELECT role FROM cred_user_roles WHERE user_id = ?`).bind(user.id).all()).results || []).map(r => r.role);
+  own = own || ((await env.DB.prepare(`SELECT role FROM cred_user_roles WHERE user_id = ?`).bind(user.id).all()).results || []).map(r => r.role);
   const lvl = user.level && levels[user.level];
   const set = new Set([...(lvl ? lvl.roles : []), ...own]);
   if (user.level === 'owner') { set.add('admin'); set.add('owner'); }
@@ -975,10 +1019,14 @@ async function verifyCredSession(token, env) {
     await env.DB.prepare(`DELETE FROM cred_sessions WHERE token = ?`).bind(token).run(); // expired - clean up
     return null;
   }
-  const user = await env.DB.prepare(`SELECT * FROM cred_users WHERE id = ? AND active = 1`).bind(session.user_id).first();
+  // ⚡ the user, the levels and the person's own roles are read together (one wait, not three, on every request). Same checks below.
+  const [user, levels, own] = await Promise.all([
+    env.DB.prepare(`SELECT * FROM cred_users WHERE id = ? AND active = 1`).bind(session.user_id).first(),
+    credGetLevels(env),
+    env.DB.prepare(`SELECT role FROM cred_user_roles WHERE user_id = ?`).bind(session.user_id).all().then(r => (r.results || []).map(x => x.role))]);
   if (!user) return null;
   if (!credHoursOk(user, null, CRED_HOURS_GRACE_MIN).ok) return null; // 🕘 their time is over (30 min to finish)
-  const roles = await credEffectiveRoles(env, user);
+  const roles = await credEffectiveRoles(env, user, levels, own);
 
   // rolling extension — at most once a minute (the window is 60 min), so a scan doesn't wait on a write every time
   if (!(Date.now() - lastActive < 60000)) await env.DB.prepare(`UPDATE cred_sessions SET last_active = ? WHERE token = ?`).bind(new Date().toISOString(), token).run();
@@ -2009,9 +2057,9 @@ async function awdAmzBagNeedFn(env) {
   };
 }
 async function awdLockTable(env) {
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS awd_lock (shipment TEXT PRIMARY KEY, at TEXT, by_user TEXT, lines TEXT, status TEXT DEFAULT 'locked',
-    unlocked_at TEXT, unlocked_by TEXT)`).run();
-  await env.DB.prepare('ALTER TABLE awd_lock ADD COLUMN source TEXT').run().catch(() => {}); // 'send' = locked by 📤 Send (owner 2026-11-18)
+  await schemaEnsure(env, [`CREATE TABLE IF NOT EXISTS awd_lock (shipment TEXT PRIMARY KEY, at TEXT, by_user TEXT, lines TEXT, status TEXT DEFAULT 'locked',
+    unlocked_at TEXT, unlocked_by TEXT)`,
+    'ALTER TABLE awd_lock ADD COLUMN source TEXT']); // 'send' = locked by 📤 Send (owner 2026-11-18)
 }
 let _awdHeldCache = null;
 // what the open locked shipments still need at each part # + spot → { 'PART|SPOT': { cases, ships: [...] } } (kept 20 s)
@@ -2953,105 +3001,108 @@ let _reorderFixReady = false;
 async function reorderFixTables(env) {
   if (_reorderFixReady) return;
   await invLogEnsureColumns(env); // ⚡ the History indexes Container here reads with
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_vendor_catalog (vendor TEXT NOT NULL, part TEXT NOT NULL, item_no TEXT, description TEXT,
-    outside_upc TEXT, inside_upc TEXT, asin TEXT, inner_pcs REAL, case_pcs REAL, raw_part TEXT, updated_at TEXT, PRIMARY KEY (vendor, part))`).run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_alias (raw TEXT PRIMARY KEY, part TEXT NOT NULL, by_user TEXT, updated_at TEXT)`).run();
+  // ⚡ only the tables / columns not there yet are made (schemaEnsure) — not ~45 trips one after another on every Worker start
+  await schemaEnsure(env, [
+  `CREATE TABLE IF NOT EXISTS reorder_vendor_catalog (vendor TEXT NOT NULL, part TEXT NOT NULL, item_no TEXT, description TEXT,
+    outside_upc TEXT, inside_upc TEXT, asin TEXT, inner_pcs REAL, case_pcs REAL, raw_part TEXT, updated_at TEXT, PRIMARY KEY (vendor, part))`,
+  `CREATE TABLE IF NOT EXISTS reorder_alias (raw TEXT PRIMARY KEY, part TEXT NOT NULL, by_user TEXT, updated_at TEXT)`,
   // Vendor each part # was last ordered from (recorded when a vendor order
   // CSV is downloaded) — the default vendor for a part # several vendors sell.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_last_vendor (part TEXT PRIMARY KEY, vendor TEXT NOT NULL, at TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS reorder_last_vendor (part TEXT PRIMARY KEY, vendor TEXT NOT NULL, at TEXT)`,
   // Stage of an on-the-way title: 'production' (ordered — vendor still
   // making it, no pallets yet) or 'shipped' (container on the water, with
   // its packing list's pallets).
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_title (title TEXT PRIMARY KEY, stage TEXT, updated_at TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS reorder_title (title TEXT PRIMARY KEY, stage TEXT, updated_at TEXT)`,
   // Units a shipped container took over from the order it was made for, so
   // the same boxes are never on the way twice (order 100, 60 shipped →
   // order keeps 40, container has 60).
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_take (from_title TEXT NOT NULL, to_title TEXT NOT NULL, part TEXT NOT NULL,
-    units REAL NOT NULL, PRIMARY KEY (from_title, to_title, part))`).run();
-  await env.DB.prepare('ALTER TABLE reorder_take ADD COLUMN cases REAL').run().catch(() => {});
+  `CREATE TABLE IF NOT EXISTS reorder_take (from_title TEXT NOT NULL, to_title TEXT NOT NULL, part TEXT NOT NULL,
+    units REAL NOT NULL, PRIMARY KEY (from_title, to_title, part))`,
+  'ALTER TABLE reorder_take ADD COLUMN cases REAL',
   // ✗ Cleared off an order (owner 2026-12-04): a line the vendor's sheet of what they still have does NOT list — taken off
   // "still owed" so our list matches the manufacturer. One row per clear (kept for the record); undone_at set by ↩ Put back.
   // An order sheet imported again keeps ordered − shipped − cleared, so a cleared line never comes back by itself.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_cleared (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, part TEXT NOT NULL,
-    units REAL NOT NULL, cases REAL, file TEXT, reason TEXT, by_user TEXT, at TEXT, undone_at TEXT, undone_by TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS reorder_cleared (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, part TEXT NOT NULL,
+    units REAL NOT NULL, cases REAL, file TEXT, reason TEXT, by_user TEXT, at TEXT, undone_at TEXT, undone_by TEXT)`,
   // When an order was first imported (never moves on re-import) — its place in line for FIFO.
-  await env.DB.prepare('ALTER TABLE reorder_title ADD COLUMN created_at TEXT').run().catch(() => {});
-  await env.DB.prepare('UPDATE reorder_title SET created_at = updated_at WHERE created_at IS NULL').run().catch(() => {});
+  'ALTER TABLE reorder_title ADD COLUMN created_at TEXT',
   // Which pallet every box of a shipped container is on (vendor packing
   // list) — Inventory → Transfer → 🚢 Container here. One row per pallet ×
   // part #; cases = boxes (cartons).
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_pallet (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, vendor TEXT NOT NULL,
+  `CREATE TABLE IF NOT EXISTS reorder_pallet (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, vendor TEXT NOT NULL,
     file TEXT, pallet TEXT NOT NULL, po TEXT, part TEXT NOT NULL, raw_part TEXT, description TEXT, cases REAL NOT NULL, pcs REAL, units REAL,
-    pcs_per_ctn REAL, src_row TEXT, updated_at TEXT)`).run();
-  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS ux_reorder_pallet ON reorder_pallet(title, vendor, pallet, part)').run();
+    pcs_per_ctn REAL, src_row TEXT, updated_at TEXT)`,
+  'CREATE UNIQUE INDEX IF NOT EXISTS ux_reorder_pallet ON reorder_pallet(title, vendor, pallet, part)',
   // Boxes taken off a pallet: one row per transfer, tied to the transfer's
   // OUT log row — a transfer rejected in Review stops counting.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_move (id INTEGER PRIMARY KEY AUTOINCREMENT, pallet_id INTEGER NOT NULL, cases REAL NOT NULL,
-    to_location TEXT, out_log_id INTEGER, transfer_id TEXT, by_user TEXT, at TEXT)`).run();
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pallet_move_pid ON pallet_move(pallet_id)').run();
+  `CREATE TABLE IF NOT EXISTS pallet_move (id INTEGER PRIMARY KEY AUTOINCREMENT, pallet_id INTEGER NOT NULL, cases REAL NOT NULL,
+    to_location TEXT, out_log_id INTEGER, transfer_id TEXT, by_user TEXT, at TEXT)`,
+  'CREATE INDEX IF NOT EXISTS idx_pallet_move_pid ON pallet_move(pallet_id)',
   // kind: '' = moved in 🚢 Container here; 'stockout' / 'transfer' = boxes
   // taken off the pallet by a Stock Out / a Transfer from the spot the
   // container was stocked into (palletTakeOut).
-  await env.DB.prepare('ALTER TABLE pallet_move ADD COLUMN kind TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN cancelled_at TEXT').run().catch(() => {});
+  'ALTER TABLE pallet_move ADD COLUMN kind TEXT',
+  'ALTER TABLE inventory_log ADD COLUMN cancelled_at TEXT',
   // When someone opened a pallet in 🚢 Container here — the start of "how long
   // that pallet took" (open → its last box moved) in History's report.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_open (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT, by_user TEXT, at TEXT)`).run();
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pallet_open_k ON pallet_open(title, vendor, pallet)').run();
+  `CREATE TABLE IF NOT EXISTS pallet_open (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT, by_user TEXT, at TEXT)`,
+  'CREATE INDEX IF NOT EXISTS idx_pallet_open_k ON pallet_open(title, vendor, pallet)',
   // 🚢 Container here: box count confirmed before starting a pallet (owner 2026-10-10) — is it opened, our record vs counted.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_count (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT, opened INTEGER, expected REAL, counted REAL, by_user TEXT, at TEXT)`).run();
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pallet_count_k ON pallet_count(title, vendor, pallet)').run();
-  await env.DB.prepare('ALTER TABLE pallet_count ADD COLUMN how TEXT').run().catch(() => {}); // the sum they typed (🧮 4×6+3)
+  `CREATE TABLE IF NOT EXISTS pallet_count (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT, opened INTEGER, expected REAL, counted REAL, by_user TEXT, at TEXT)`,
+  'CREATE INDEX IF NOT EXISTS idx_pallet_count_k ON pallet_count(title, vendor, pallet)',
+  'ALTER TABLE pallet_count ADD COLUMN how TEXT', // the sum they typed (🧮 4×6+3)
   // 📦 Container here: pieces in the box checked when SKU Mgr's Each/Case and the packing list differ (owner 2026-10-10).
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_pcs_check (id INTEGER PRIMARY KEY AUTOINCREMENT, line_id INTEGER, title TEXT, vendor TEXT, pallet TEXT, part TEXT, pcs REAL, list_pcs REAL, sku_pcs REAL, sku_loc TEXT, by_user TEXT, at TEXT)`).run();
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_pallet_pcs_check_k ON pallet_pcs_check(title, vendor, pallet)').run();
+  `CREATE TABLE IF NOT EXISTS pallet_pcs_check (id INTEGER PRIMARY KEY AUTOINCREMENT, line_id INTEGER, title TEXT, vendor TEXT, pallet TEXT, part TEXT, pcs REAL, list_pcs REAL, sku_pcs REAL, sku_loc TEXT, by_user TEXT, at TEXT)`,
+  'CREATE INDEX IF NOT EXISTS idx_pallet_pcs_check_k ON pallet_pcs_check(title, vendor, pallet)',
   // Extra boxes found on a pallet (not on its packing list): a Stock In at
   // the spot they went to (log_id), kept with the pallet they came off.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_extra (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT, part TEXT,
-    boxes REAL, pcs_per_box REAL, cases REAL, to_location TEXT, log_id INTEGER, by_user TEXT, at TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS pallet_extra (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT, part TEXT,
+    boxes REAL, pcs_per_box REAL, cases REAL, to_location TEXT, log_id INTEGER, by_user TEXT, at TEXT)`,
   // ⚠ A box whose UPC doesn't match the part # it scanned as (owner): the
   // worker confirms it on the pallet; the office sees it on the container
   // (who / when / what was scanned) until someone marks it fixed.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_upc_issue (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT,
-    line_id INTEGER, part TEXT, code TEXT, note TEXT, by_user TEXT, at TEXT, fixed_by TEXT, fixed_at TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS pallet_upc_issue (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT,
+    line_id INTEGER, part TEXT, code TEXT, note TEXT, by_user TEXT, at TEXT, fixed_by TEXT, fixed_at TEXT)`,
   // A box scanned again after every box of its line was moved (owner): the
   // worker checked the spot it was counted at and put the box there — no
   // count changes (it was already counted there); who / when / where kept.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_recheck (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT,
-    line_id INTEGER, part TEXT, code TEXT, location TEXT, by_user TEXT, at TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS pallet_recheck (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT,
+    line_id INTEGER, part TEXT, code TEXT, location TEXT, by_user TEXT, at TEXT)`,
   // ✅ This pallet is done (owner): a box the pallet list has but nobody can
   // find on the pallet — the worker checked and confirmed it's short. Only a
   // record (who / when / how many / what was moved where): no count changes;
   // the office checks it (Audit) and marks it ✓ Fixed.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pallet_short (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT,
-    line_id INTEGER, part TEXT, cases REAL, moved REAL, short REAL, note TEXT, by_user TEXT, at TEXT, fixed_by TEXT, fixed_at TEXT)`).run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_fix (part TEXT PRIMARY KEY, description TEXT, outside_upc TEXT, inside_upc TEXT,
-    vendor TEXT, asin TEXT, case_qty REAL, by_user TEXT, updated_at TEXT)`).run();
+  `CREATE TABLE IF NOT EXISTS pallet_short (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, vendor TEXT, pallet TEXT,
+    line_id INTEGER, part TEXT, cases REAL, moved REAL, short REAL, note TEXT, by_user TEXT, at TEXT, fixed_by TEXT, fixed_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS reorder_fix (part TEXT PRIMARY KEY, description TEXT, outside_upc TEXT, inside_upc TEXT,
+    vendor TEXT, asin TEXT, case_qty REAL, by_user TEXT, updated_at TEXT)`,
   // History of everything done on the tab (fixes, part # corrections,
   // imports, CSV downloads) — shown under 🕘 History.
   // On the way: quantities per imported shipment / order "title" (a
   // container next week, one just shipped…). Same title again = merged into
   // that title; a new title = its own column. Subtracted from what to order.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_incoming (title TEXT NOT NULL, part TEXT NOT NULL, qty REAL NOT NULL,
-    vendor TEXT, updated_at TEXT, PRIMARY KEY (title, part))`).run();
+  `CREATE TABLE IF NOT EXISTS reorder_incoming (title TEXT NOT NULL, part TEXT NOT NULL, qty REAL NOT NULL,
+    vendor TEXT, updated_at TEXT, PRIMARY KEY (title, part))`,
   // Where each on-the-way line came from (file row, part # as written, cases shipped) — for the 📋 Import check.
-  for (const col of ['raw_part TEXT', 'src_rows TEXT', 'cases REAL', 'price REAL', 'price_src TEXT'])
-    await env.DB.prepare(`ALTER TABLE reorder_incoming ADD COLUMN ${col}`).run().catch(() => {});
+  ...['raw_part TEXT', 'src_rows TEXT', 'cases REAL', 'price REAL', 'price_src TEXT'].map(col => `ALTER TABLE reorder_incoming ADD COLUMN ${col}`),
   // 💲 Vendor price per piece: latest on the vendor sheet (catalog), every change in history.
-  for (const col of ['price REAL', 'price_at TEXT', 'price_title TEXT'])
-    await env.DB.prepare(`ALTER TABLE reorder_vendor_catalog ADD COLUMN ${col}`).run().catch(() => {});
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_price_history (id INTEGER PRIMARY KEY AUTOINCREMENT, vendor TEXT, part TEXT,
-    old_price REAL, price REAL, title TEXT, file TEXT, at TEXT)`).run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS reorder_history (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,
-    by_user TEXT, action TEXT, part TEXT, detail TEXT)`).run();
+  ...['price REAL', 'price_at TEXT', 'price_title TEXT'].map(col => `ALTER TABLE reorder_vendor_catalog ADD COLUMN ${col}`),
+  `CREATE TABLE IF NOT EXISTS reorder_price_history (id INTEGER PRIMARY KEY AUTOINCREMENT, vendor TEXT, part TEXT,
+    old_price REAL, price REAL, title TEXT, file TEXT, at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS reorder_history (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,
+    by_user TEXT, action TEXT, part TEXT, detail TEXT)`,
+  ]);
+  // An order first imported before created_at existed gets its updated_at; sent together with the "+" clean-up below.
+  const fixes = [env.DB.prepare('UPDATE reorder_title SET created_at = updated_at WHERE created_at IS NULL').run().catch(() => {})];
   // "+" at the end means nothing (owner 2026-10-13): saved ✏️ mappings / fixes / vendor sheet lines written with it are put
   // under the part # without it (a row already there for that part # is kept — the "+" one stays as it was, not lost).
-  for (const [tb, col] of [['reorder_alias', 'part'], ['reorder_fix', 'part'], ['reorder_vendor_catalog', 'part'], ['reorder_last_vendor', 'part']]) {
+  for (const [tb, col] of [['reorder_alias', 'part'], ['reorder_fix', 'part'], ['reorder_vendor_catalog', 'part'], ['reorder_last_vendor', 'part']]) fixes.push((async () => {
     const r = await env.DB.prepare(`UPDATE OR IGNORE ${tb} SET ${col} = RTRIM(${col}, '+') WHERE ${col} LIKE '%+'`).run().catch(() => null);
     const n = r && r.meta ? r.meta.changes || 0 : 0;
     if (n) await env.DB.prepare('INSERT INTO reorder_history (ts, by_user, action, part, detail) VALUES (?,?,?,?,?)')
       .bind(new Date().toISOString(), 'system', 'part', '+', `"+" at the end means nothing: ${n} ${tb} line(s) now under the part # without "+"`).run().catch(() => {});
-  }
+  })());
+  await Promise.all(fixes);
   _reorderFixReady = true;
 }
 // "4-2-3==2" → "4-2-3=2", "24-4-7=1__" → "24-4-7=1", "201-2-9=10-" → "201-2-9=10".
@@ -5457,13 +5508,13 @@ async function buildPendingMap(env) {
 // product_catalog.image_url_1.
 let _photoColsOk = false;
 async function productPhotoTable(env) {
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS product_photo (base_sku TEXT PRIMARY KEY, url TEXT, source TEXT, set_by TEXT, updated_at TEXT)').run();
   if (_photoColsOk) return;
+  await schemaEnsure(env, ['CREATE TABLE IF NOT EXISTS product_photo (base_sku TEXT PRIMARY KEY, url TEXT, source TEXT, set_by TEXT, updated_at TEXT)']);
   // ✓ Confirmed photos (Location Plan → 🖼 Photos): kept forever, never
   // replaced automatically. Every photo change is kept in product_photo_log.
-  for (const c of ['confirmed_by TEXT', 'confirmed_at TEXT']) await env.DB.prepare('ALTER TABLE product_photo ADD COLUMN ' + c).run().catch(() => {});
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS product_photo_log (id INTEGER PRIMARY KEY AUTOINCREMENT, base_sku TEXT, old_url TEXT, new_url TEXT,
-    action TEXT, by_user TEXT, at TEXT)`).run();
+  await schemaEnsure(env, ['confirmed_by TEXT', 'confirmed_at TEXT'].map(c => 'ALTER TABLE product_photo ADD COLUMN ' + c).concat(
+    [`CREATE TABLE IF NOT EXISTS product_photo_log (id INTEGER PRIMARY KEY AUTOINCREMENT, base_sku TEXT, old_url TEXT, new_url TEXT,
+    action TEXT, by_user TEXT, at TEXT)`]));
   _photoColsOk = true;
 }
 async function productPhotoLog(env, base, oldUrl, newUrl, action, by) {
@@ -5794,7 +5845,7 @@ const upcZ = v => String(v == null ? '' : v).replace(/\D/g, '').replace(/^0+/, '
 async function upcEditMap(env) {
   const byPart = new Map(), byUpc = new Map();
   try {
-    await env.DB.prepare('CREATE TABLE IF NOT EXISTS upc_edit (part TEXT PRIMARY KEY, inside_upc TEXT, outside_upc TEXT, by_user TEXT, at TEXT)').run();
+    await schemaEnsure(env, ['CREATE TABLE IF NOT EXISTS upc_edit (part TEXT PRIMARY KEY, inside_upc TEXT, outside_upc TEXT, by_user TEXT, at TEXT)']); // ⚡ once, not every scan
     ((await env.DB.prepare('SELECT part, inside_upc, outside_upc, by_user, at FROM upc_edit').all()).results || []).forEach(r => {
       const P = String(r.part).toUpperCase(), z = [upcZ(r.inside_upc), upcZ(r.outside_upc)].filter(Boolean);
       byPart.set(P, { inside: r.inside_upc || '', outside: r.outside_upc || '', by: r.by_user || '', at: r.at || '', z });
@@ -6259,13 +6310,14 @@ async function inventoryLookup(url, env) {
       // Only this item's listings: SKUs starting with the parent, plus any SKU corrected to one of its part #s (was: every listing).
       const likeF = B.replace(/[\\%_]/g, '\\$&') + '%', rawsAll = Object.keys(alias).filter(k => reorderGetBaseSku(alias[k]) === B);
       const raws0 = rawsAll.length > 90 ? [] : rawsAll, inRaw = raws0.length ? ` OR UPPER(TRIM(sku)) IN (${raws0.map(() => '?').join(',')})` : '';
-      const rows = rawsAll.length > 90 ? [ // very many corrected SKUs → the full read, as before
-        ...(((await env.DB.prepare('SELECT sku, available FROM fba_catalog').all().catch(() => ({ results: [] }))).results) || []),
-        ...(((await env.DB.prepare(`SELECT sku, NULL AS available FROM amazon_fba_inventory WHERE afn_listing_exists = 'Yes'`).all().catch(() => ({ results: [] }))).results) || []),
+      // ⚡ both reads are sent together (were one after another); the rows come back in the same order as before.
+      const rows = [].concat(...(await Promise.all((rawsAll.length > 90 ? [ // very many corrected SKUs → the full read, as before
+        env.DB.prepare('SELECT sku, available FROM fba_catalog'),
+        env.DB.prepare(`SELECT sku, NULL AS available FROM amazon_fba_inventory WHERE afn_listing_exists = 'Yes'`),
       ] : [
-        ...(((await env.DB.prepare(`SELECT sku, available FROM fba_catalog WHERE UPPER(TRIM(sku)) LIKE ? ESCAPE '\\'${inRaw}`).bind(likeF, ...raws0).all().catch(() => ({ results: [] }))).results) || []),
-        ...(((await env.DB.prepare(`SELECT sku, NULL AS available FROM amazon_fba_inventory WHERE afn_listing_exists = 'Yes' AND (UPPER(TRIM(sku)) LIKE ? ESCAPE '\\'${inRaw})`).bind(likeF, ...raws0).all().catch(() => ({ results: [] }))).results) || []),
-      ];
+        env.DB.prepare(`SELECT sku, available FROM fba_catalog WHERE UPPER(TRIM(sku)) LIKE ? ESCAPE '\\'${inRaw}`).bind(likeF, ...raws0),
+        env.DB.prepare(`SELECT sku, NULL AS available FROM amazon_fba_inventory WHERE afn_listing_exists = 'Yes' AND (UPPER(TRIM(sku)) LIKE ? ESCAPE '\\'${inRaw})`).bind(likeF, ...raws0),
+      ]).map(st => st.all().then(r => (r && r.results) || []).catch(() => [])))));
       const seen = {};
       for (const r of rows) {
         const raw = String(r.sku || '').trim().toUpperCase(); if (!raw) continue;
@@ -6818,24 +6870,11 @@ async function inventoryLog(request, env) {
 let _totColsReady = false;
 async function ensureTotalTrackingColumns(env) {
   if (_totColsReady) return;
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN total_before REAL').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN total_after REAL').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN total_warning TEXT').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN total_scope TEXT').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN wh_before REAL').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN wh_after REAL').run().catch(()=>{});
-  // 📍 the one SPOT's cases before → after (owner 2026-11-05: "on that aisle at that time what we have before and after")
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN spot_before REAL').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN spot_after REAL').run().catch(()=>{});
-  // Pieces too (owner): the Each/Case of the box this entry moved, and the
-  // whole inventory in pieces before → after it.
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN pcs_each REAL').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN wh_pcs_before REAL').run().catch(()=>{});
-  await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN wh_pcs_after REAL').run().catch(()=>{});
-  // 💲 Value (Owner only): the part #'s and the whole inventory's value at
-  // vendor price before → after this entry (same count as SKU Mgr's total).
-  for (const c of ['val_before', 'val_after', 'wval_before', 'wval_after'])
-    await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN ' + c + ' REAL').run().catch(()=>{});
+  // total / whole-inventory before → after; 📍 the one SPOT's cases before → after (owner 2026-11-05: "on that aisle at that time what we
+  // have before and after"); pieces too (owner): the Each/Case of the box this entry moved, and the whole inventory in pieces before →
+  // after it; 💲 Value (Owner only): the part #'s and the whole inventory's value at vendor price before → after this entry.
+  await schemaEnsure(env, ['total_before REAL', 'total_after REAL', 'total_warning TEXT', 'total_scope TEXT', 'wh_before REAL', 'wh_after REAL', 'spot_before REAL', 'spot_after REAL', 'pcs_each REAL', 'wh_pcs_before REAL', 'wh_pcs_after REAL',
+    'val_before REAL', 'val_after REAL', 'wval_before REAL', 'wval_after REAL'].map(c => 'ALTER TABLE inventory_log ADD COLUMN ' + c));
   _totColsReady = true;
 }
 // History's "before → after" check, per PART # (every shelf of that part,
@@ -10204,7 +10243,7 @@ async function recountAutoFix(env, onlyLoc, tag, who) {
   return { fixed, left };
 }
 async function recountAutoFixThrottled(env) {
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT)').run().catch(() => {});
+  await schemaEnsure(env, ['CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT)'], true); // ⚡ once, not every scan
   const last = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'recount_autofix_at'").first().catch(() => null);
   if (last && Date.now() - Date.parse(last.value) < 10 * 60 * 1000) return;
   await env.DB.prepare("INSERT OR REPLACE INTO app_config (key, value) VALUES ('recount_autofix_at', ?)").bind(new Date().toISOString()).run();
@@ -19793,14 +19832,13 @@ async function d1Strict(env, sql, params, first) {
 let _invLogReady = false;
 async function invLogEnsureColumns(env) {
   if (_invLogReady || !env.DB) return;
-  for (const c of ['spot_before REAL', 'spot_after REAL', 'added_at TEXT', 'grabbed_at TEXT', 'total_before REAL', 'total_after REAL', 'total_warning TEXT', 'total_scope TEXT', 'cancelled_at TEXT', 'cancelled_by TEXT', 'wh_before REAL', 'wh_after REAL', 'pcs_each REAL', 'wh_pcs_before REAL', 'wh_pcs_after REAL'])
-    await env.DB.prepare('ALTER TABLE inventory_log ADD COLUMN ' + c).run().catch(() => {});
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_inventory_log_timestamp ON inventory_log(timestamp)').run().catch(() => {});
+  await schemaEnsure(env, ['spot_before REAL', 'spot_after REAL', 'added_at TEXT', 'grabbed_at TEXT', 'total_before REAL', 'total_after REAL', 'total_warning TEXT', 'total_scope TEXT', 'cancelled_at TEXT', 'cancelled_by TEXT', 'wh_before REAL', 'wh_after REAL', 'pcs_each REAL', 'wh_pcs_before REAL', 'wh_pcs_after REAL']
+    .map(c => 'ALTER TABLE inventory_log ADD COLUMN ' + c).concat(['CREATE INDEX IF NOT EXISTS idx_inventory_log_timestamp ON inventory_log(timestamp)',
   // ⚡ Owner (2026-11-03, before the container transfer: "make sure all at fast speed, sometime it was slow"): two partial indexes —
   // the "[RECEIVED] <container> — …" Stock Ins (read on every 🚢 Container here scan / pallet open, a whole-History read before) and the
   // rows waiting for approval (read on every scan / move). Same answers, only found without reading all of History.
-  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_invlog_in_notes ON inventory_log(notes COLLATE NOCASE) WHERE type = 'IN'").run().catch(() => {});
-  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_invlog_pending ON inventory_log(type) WHERE status = 'Pending'").run().catch(() => {});
+  "CREATE INDEX IF NOT EXISTS idx_invlog_in_notes ON inventory_log(notes COLLATE NOCASE) WHERE type = 'IN'",
+  "CREATE INDEX IF NOT EXISTS idx_invlog_pending ON inventory_log(type) WHERE status = 'Pending'"]), true);
   _invLogReady = true;
 }
 
