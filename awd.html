@@ -1009,7 +1009,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
       </div>
       <div class="fbar">
         <div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="rec-q" placeholder="Search SKU, ASIN, product…" oninput="renderRecs()"></div>
-        <select class="fsel" id="rec-f" onchange="renderRecs()"><option value="all">All</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option><option value="soldout">❌ Sold out at Amazon (nothing in FBA)</option></select>
+        <select class="fsel" id="rec-f" onchange="renderRecs()"><option value="all">All</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option><option value="soldout">❌ Sold out at Amazon (nothing in FBA)</option><option value="brand">🚫 Brand approval needed (hidden from the list)</option></select>
         <!-- 🔥 Owner (2026-11-30): "for all the sold out, I can arrange by the sales on Amazon too … pick the ones that sell most, because AWD only
              takes 150 each shipment" -->
         <select class="fsel" id="rec-sort" onchange="renderRecs()" title="Order of the list"><option value="days">Order: fewest Net Days first</option><option value="sales">🔥 Order: sells most on Amazon first (a day)</option><option value="sold90">🔥 Order: Sold 90d most first</option><option value="sold90asc">Order: Sold 90d least first</option></select>
@@ -1720,7 +1720,8 @@ function renderDupAsin() {
 var DUPW = { decisions: {}, dates: {}, loaded: false, busy: false, datesBusy: false };
 function dupwMade(sku) { const d = DUPW.dates[sku]; if (!d) return DUPW.datesBusy ? '<span style="color:var(--gray-400)">⏳</span>' : '<span style="color:var(--gray-400)">—</span>';
   if (!d.created) return '<span style="color:var(--gray-400)" title="' + awdH(d.status || '') + '">' + awdH(d.status || '—') + '</span>';
-  const t = new Date(d.created); return '<span title="Made ' + awdH(d.created) + (d.updated ? ' · last changed ' + awdH(d.updated) : '') + (d.status ? ' · ' + awdH(d.status) : '') + '">' + t.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) + '</span>'; }
+  const t = new Date(d.created); return '<span title="Made ' + awdH(d.created) + (d.updated ? ' · last changed ' + awdH(d.updated) : '') + (d.status ? ' · ' + awdH(d.status) : '') + '">' + t.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) + '</span>'
+    + (d.real && d.real !== sku ? '<div style="font-size:10px;color:#B45309;font-weight:700">on Amazon as <span style="font-family:monospace">' + awdH(d.real) + '</span></div>' : ''); }
 function dupwDecTag(sku) { const x = DUPW.decisions[sku]; if (!x) return '';
   return '<div style="font-size:10.5px;font-weight:800;color:' + (x.decision === 'deleted' ? '#DC2626' : '#15803D') + '">' + (x.decision === 'deleted' ? '🗑 deleted on Amazon' : '✓ keep') + ' · ' + awdH(x.by) + '</div>'; }
 async function dupwLoad(force) {
@@ -1754,18 +1755,45 @@ function renderDupWork() {
   const nAll = all.reduce((a, g) => a + g.rows.length, 0), nDone = all.reduce((a, g) => a + g.rows.filter(x => D[x.r.sku]).length, 0), nDel = all.reduce((a, g) => a + g.rows.filter(x => (D[x.r.sku] || {}).decision === 'deleted').length, 0);
   const c = ge('dupw-count'); if (c) c.textContent = (DUPW.loaded ? nDone + ' of ' + nAll + ' listings decided (🗑 ' + nDel + ' deleted) · ' + todoN + ' ASIN' + (todoN === 1 ? '' : 's') + ' to do' : '⏳ loading…');
   if (!G.length) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">✅</div><h3>' + (f === 'todo' && !q ? 'All done — every listing is decided' : 'Nothing here') + '</h3></div>'; return; }
-  const h = awdH;
-  out.innerHTML = G.map(g => '<div class="card dupw-card" style="padding:10px 12px;margin-bottom:10px">'
+  const h = awdH, adm = typeof awdLblIsAdmin === 'function' && awdLblIsAdmin();
+  out.innerHTML = G.map(g => { const as0 = JSON.stringify(g.asin).replace(/"/g, '&quot;'), r0 = g.rows[0].r, bb = typeof awdBrandOf === 'function' && awdBrandOf(r0.sku, r0);
+    return '<div class="card dupw-card" data-asin="' + h(g.asin) + '" style="padding:10px 12px;margin-bottom:10px">'
     + '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b class="asin" style="font-size:13px">' + h(g.asin) + '</b><span style="font-size:12.5px;color:var(--gray-700)">' + h(g.name) + '</span>'
-    + '<span style="font-size:11px;font-weight:700;color:#7C3AED">' + g.rows.length + ' listings · ' + g.rows.filter(x => D[x.r.sku]).length + ' decided</span></div>'
-    + '<table style="margin-top:6px"><thead><tr><th>SKU (listing)</th><th>📅 Made</th><th class="r">FBA</th><th class="r">Total at Amazon</th><th class="r">Sold 90d</th><th>What it looks like</th><th>Done?</th></tr></thead><tbody>'
+    + '<span style="font-size:11px;font-weight:700;color:#7C3AED">' + g.rows.length + ' listings · ' + g.rows.filter(x => D[x.r.sku]).length + ' decided</span>'
+    // 🚫 brand approval needed for this ASIN (the listing got hacked) — the same mark as Recommendations: hidden there, left out of every export
+    + (bb ? '<span class="dupw-brand" style="padding:2px 7px;border-radius:6px;background:#7C2D12;color:#fff;font-size:11px;font-weight:800">🚫 brand approval needed · ' + h(bb.by || '') + '</span> <a href="#" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ', true);setTimeout(renderDupWork,800);return false" style="font-size:11px">↩ Approved now</a>'
+      : '<button class="btn btn-sm btn-secondary dupw-brandbtn" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ');setTimeout(renderDupWork,1500)" title="The listing got hacked (brand changed) — we can\'t send it in: hidden from Recommendations, left out of every export">🚫 Brand approval needed</button>')
+    + (adm ? '<span class="mla" style="margin-left:auto"><button class="btn btn-sm dupw-amzdel" style="background:#991B1B;color:#fff" onclick="dupwDelete(' + as0 + ')">🗑 Delete the ticked on Amazon</button></span>' : '') + '</div>'
+    + '<table style="margin-top:6px"><thead><tr>' + (adm ? '<th style="width:26px"></th>' : '') + '<th>SKU (listing)</th><th>📅 Made</th><th class="r">FBA</th><th class="r">Total at Amazon</th><th class="r">Sold 90d</th><th>What it looks like</th><th>Done?</th></tr></thead><tbody>'
     + g.rows.map(x => { const r = x.r, d = D[r.sku], sk = JSON.stringify(r.sku).replace(/"/g, '&quot;'), as = JSON.stringify(g.asin).replace(/"/g, '&quot;');
       const tag = x.best ? '<span class="badge bg">⭐ sells most</span>' : x.dead ? '<span class="badge br">🗑 no sales, no stock</span>' : (r.totalNetwork || 0) > 0 ? '<span class="badge bo">⚠ ' + fn(r.totalNetwork) + ' at Amazon — sell / remove first</span>' : '<span class="badge by">no stock</span>';
+      // 🗑 tick only a listing Amazon confirmed under EXACTLY this SKU, with no units at Amazon (another spelling could be the one we keep)
+      const dz = DUPW.dates[r.sku] || {}, units = (r.totalNetwork || 0) + (r.fbaInb || 0), exact = dz.real === r.sku, canDel = adm && !d && exact && !(units > 0);
+      const why = !adm ? '' : d ? '' : units > 0 ? 'units at Amazon' : !DUPW.dates[r.sku] ? '📅 not checked yet' : !dz.real ? 'not found on Amazon under this SKU — can\'t delete from here' : !exact ? 'Amazon has it as ' + dz.real + ' — another row' : '';
+      const ck = adm ? '<td>' + (canDel ? '<input type="checkbox" class="dupw-ck" data-asin="' + h(g.asin) + '" value="' + h(r.sku) + '" data-units="' + units + '">' : why ? '<span title="' + h(why) + '" style="color:var(--gray-400)">·</span>' : '') + '</td>' : '';
       const act = d ? '<span style="font-weight:800;color:' + (d.decision === 'deleted' ? '#DC2626' : '#15803D') + '">' + (d.decision === 'deleted' ? '🗑 Deleted on Amazon' : '✓ Keep') + '</span> <span style="font-size:11px;color:var(--gray-500)">' + h(d.by) + ' ' + h(new Date(d.at).toLocaleDateString()) + (d.note ? ' · ' + h(d.note) : '') + '</span> <button class="btn btn-sm btn-secondary dupw-undo" onclick="dupwSet(' + sk + ',' + as + ',\'\')">↩</button>'
-        : '<button class="btn btn-sm dupw-del" style="background:#DC2626;color:#fff" onclick="dupwSet(' + sk + ',' + as + ',\'deleted\')">🗑 Deleted on Amazon</button> <button class="btn btn-sm btn-secondary dupw-keep" onclick="dupwSet(' + sk + ',' + as + ',\'keep\')">✓ Keep</button>';
-      return '<tr class="dupw-row"' + (d ? ' style="opacity:.6"' : '') + '><td class="sku">' + h(r.sku) + (S.shipment[r.sku] ? '<div style="font-size:10px;color:#1A56DB;font-weight:700">📦 in the Shipment Builder</div>' : '') + '</td><td style="font-size:12px;white-space:nowrap">' + dupwMade(r.sku) + '</td>'
+        : '<button class="btn btn-sm btn-secondary dupw-keep" onclick="dupwSet(' + sk + ',' + as + ',\'keep\')">✓ Keep</button> <button class="btn btn-sm dupw-del" style="background:#fff;color:#DC2626;border:1px solid #FCA5A5" title="Deleted it in Seller Central yourself — mark it here" onclick="dupwSet(' + sk + ',' + as + ',\'deleted\')">🗑 I deleted it in Seller Central</button>'
+          + (units > 0 ? '<div style="font-size:10.5px;color:#B45309">⚠ ' + fn(units) + ' units at Amazon — sell / remove first (can\'t delete from here)</div>' : '');
+      return '<tr class="dupw-row"' + (d ? ' style="opacity:.6"' : '') + '>' + ck + '<td class="sku">' + h(r.sku) + (S.shipment[r.sku] ? '<div style="font-size:10px;color:#1A56DB;font-weight:700">📦 in the Shipment Builder</div>' : '') + '</td><td style="font-size:12px;white-space:nowrap">' + dupwMade(r.sku) + '</td>'
         + '<td class="r">' + fn(r.fbaFul || 0) + '</td><td class="r"><b>' + fn(r.totalNetwork || 0) + '</b></td><td class="r"><b>' + fn(r.sold90 || 0) + '</b></td><td>' + tag + '</td><td style="white-space:nowrap">' + act + '</td></tr>'; }).join('')
-    + '</tbody></table></div>').join('');
+    + '</tbody></table></div>'; }).join('');
+}
+// 🗑 Owner (2026-12-15): "delete it here and it deletes on Amazon too — tick the ones and click" (Admin / Owner; Amazon's Listings API). Never one
+// with units at Amazon; asked first with the list; each one marked 🗑 only when Amazon accepted it.
+async function dupwDelete(asin) {
+  const ck = [...document.querySelectorAll('.dupw-ck[data-asin="' + asin + '"]')].filter(c => c.checked), L = ck.map(c => ({ sku: c.value, asin, units: +c.dataset.units || 0 }));
+  if (!L.length) { awd_planner_toast('Tick the listings to delete first', 'error'); return; }
+  const left = dupAsinGroups().find(g => g.asin === asin), keepN = left ? left.rows.filter(x => !L.some(y => y.sku === x.r.sku) && (DUPW.dates[x.r.sku] || {}).status !== 'not found on Amazon' && (DUPW.decisions[x.r.sku] || {}).decision !== 'deleted').length : 1;
+  if (!keepN && !confirm('⚠ That is EVERY listing of ' + asin + ' — none left to sell it. Delete them all anyway?')) return;
+  if (!confirm('🗑 DELETE on Amazon (Seller Central) — this cannot be undone from here:\n\n' + L.map(x => '• ' + x.sku).join('\n') + '\n\n' + asin + ' — OK to delete these ' + L.length + ' listing(s)?')) return;
+  const btn = document.querySelector('.dupw-card[data-asin="' + asin + '"] .dupw-amzdel'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Deleting on Amazon…'; }
+  try { const d = await wFetch(W + '/awd/listing-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deleteOnAmazon: L, _requestId: 'amzdel-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) }) }).then(r => r.json());
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not deleted', 'error'); if (btn) { btn.disabled = false; btn.textContent = '🗑 Delete the ticked on Amazon'; } return; }
+    const ok = (d.results || []).filter(x => x.ok), bad = (d.results || []).filter(x => !x.ok);
+    ok.forEach(x => { DUPW.decisions[x.sku] = { decision: 'deleted', note: 'deleted from the app — ' + x.msg, by: d.by, at: d.at, asin }; });
+    renderDupWork(); awd_planner_toast('🗑 ' + ok.length + ' deleted on Amazon' + (bad.length ? ' · ' + bad.length + ' NOT' : ''), bad.length ? 'error' : 'success');
+    if (bad.length) alert('✗ Not deleted:\n' + bad.map(x => x.sku + ' — ' + x.error).join('\n'));
+  } catch (e) { awd_planner_toast('Not deleted — check WiFi', 'error'); if (btn) { btn.disabled = false; btn.textContent = '🗑 Delete the ticked on Amazon'; } }
 }
 async function dupwSet(sku, asin, decision) {
   let note = '';
@@ -1863,6 +1891,7 @@ function visRecs(){
     if(f==='warning'&&(r.netDays<=30||r.netDays>60))return false;
     if(f==='ok'&&(r.netDays<=60||r.netDays>120))return false;
     if(f==='soldout'&&!r.soldOut)return false;
+    {const bb0=typeof awdBrandOf==='function'&&awdBrandOf(r.sku,r);if(f==='brand'?!bb0:bb0)return false;} // 🚫 brand approval needed: not in the list (owner 2026-12-15)
     return true;
   }).sort(awdRecSort);
 }
@@ -4576,6 +4605,10 @@ function renderRecs() {
     if (f === 'warning' && (r.netDays <= 30 || r.netDays > 60)) return false;
     if (f === 'ok' && (r.netDays <= 60 || r.netDays > 120)) return false;
     if (f === 'soldout' && !r.soldOut) return false;
+    // 🚫 Owner (2026-12-15): "brand approval needed — those listings don't have to show in our recommendations any more (the listing got hacked, we
+    // can't send it in)": hidden; the 🚫 filter shows them (↩ Approved now puts one back)
+    const bb0 = typeof awdBrandOf === 'function' && awdBrandOf(r.sku, r);
+    if (f === 'brand') return !!bb0; if (bb0) return false;
     return true;
   }).sort(awdRecSort);
   awdRecSold90Arrow();

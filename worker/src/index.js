@@ -23602,12 +23602,16 @@ async function awdListingCleanup(request, url, env, session) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_cleanup (sku TEXT PRIMARY KEY, asin TEXT, decision TEXT, note TEXT, by_user TEXT, at TEXT)').run();
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_cleanup_log (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT, asin TEXT, decision TEXT, note TEXT, by_user TEXT, at TEXT)').run();
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_dates (sku TEXT PRIMARY KEY, created TEXT, updated TEXT, status TEXT, asin TEXT, at TEXT)').run();
+  await env.DB.prepare('ALTER TABLE amz_listing_dates ADD COLUMN real TEXT').run().catch(() => {}); // the SKU Amazon really has ('' = not found under any spelling)
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), U = x => t(x, 80).toUpperCase(), now = new Date().toISOString(), who = t((session && (session.displayName || session.username)) || '?', 40);
   const datesOf = async skus => { const o = {}; for (let i = 0; i < skus.length; i += 90) { const c = skus.slice(i, i + 90);
-    (await d1All(env, `SELECT sku, created, updated, status, at FROM amz_listing_dates WHERE sku IN (${c.map(() => '?').join(',')})`, c).catch(() => [])).forEach(r => { o[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', at: r.at }; }); } return o; };
+    (await d1All(env, `SELECT sku, created, updated, status, at, real FROM amz_listing_dates WHERE sku IN (${c.map(() => '?').join(',')})`, c).catch(() => [])).forEach(r => {
+      // "not found" is asked again after a day (a listing can come back / a spelling can change)
+      if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5)) return; // null = read before the other spellings were tried → ask again
+      o[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', at: r.at, real: r.real || '' }; }); } return o; };
   if (request.method === 'GET') {
     const decisions = {}; (await d1All(env, 'SELECT * FROM amz_listing_cleanup', []).catch(() => [])).forEach(r => { decisions[r.sku] = { decision: r.decision || '', note: r.note || '', by: r.by_user || '', at: r.at || '', asin: r.asin || '' }; });
-    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status FROM amz_listing_dates', []).catch(() => [])).forEach(r => { dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '' }; });
+    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status, real, at FROM amz_listing_dates', []).catch(() => [])).forEach(r => { if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5)) return; dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', real: r.real || '' }; });
     return J({ ok: true, decisions, dates, log: await d1All(env, 'SELECT sku, asin, decision, note, by_user AS by, at FROM amz_listing_cleanup_log ORDER BY id DESC LIMIT 200', []).catch(() => []) });
   }
   const b = await request.json().catch(() => ({}));
@@ -23617,19 +23621,56 @@ async function awdListingCleanup(request, url, env, session) {
     if (take.length) {
       if (!env.AMAZON_SELLER_ID) return J({ ok: false, error: 'AMAZON_SELLER_ID not set', dates: have, left: want.length });
       let token = ''; try { token = await getAmazonToken(env); } catch (e) { return J({ ok: false, error: 'Amazon sign-in: ' + String(e.message || e).slice(0, 120), dates: have, left: want.length }); }
+      // the report's SKU can differ from Amazon's by trailing dashes (=10 / =10- / =10--- — the same as /awd/amz-sku-check): the exact SKU first, then the
+      // other spellings; real = the SKU Amazon really has (only an EXACT match can be deleted from here)
+      const one = async k => { const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(k)}?marketplaceIds=${mid}&includedData=summaries`, { headers: { 'x-amz-access-token': token } });
+        await new Promise(res => setTimeout(res, 220)); // Amazon allows ~5 a second
+        if (r.status === 429) throw new Error('busy'); const it = await r.json().catch(() => ({})); return { ok: r.ok && (it.summaries || []).length > 0, st: r.status, sm: (it.summaries || []).find(x => x.marketplaceId === mid) || (it.summaries || [])[0] || {} }; };
       for (const sku of take) {
         try {
-          const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(sku)}?marketplaceIds=${mid}&includedData=summaries`, { headers: { 'x-amz-access-token': token } });
-          if (r.status === 429) { errors.push('Amazon busy — try again in a minute'); break; }
-          const it = await r.json().catch(() => ({})), sm = (it.summaries || []).find(x => x.marketplaceId === mid) || (it.summaries || [])[0] || {};
-          const d = { created: t(sm.createdDate, 30), updated: t(sm.lastUpdatedDate, 30), status: r.ok ? (sm.status || []).join(',').slice(0, 60) : r.status === 404 ? 'not found on Amazon' : 'error ' + r.status };
-          await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_dates (sku, created, updated, status, asin, at) VALUES (?,?,?,?,?,?)').bind(sku, d.created, d.updated, d.status, t(sm.asin, 20), now).run();
+          let a = await one(sku), real = a.ok ? sku : '';
+          if (!a.ok && a.st === 404) { const base = sku.replace(/-+$/, ''); for (const v of [base, base + '-', base + '--', base + '---']) { if (v === sku) continue; const b2 = await one(v); if (b2.ok) { a = b2; real = v; break; } } }
+          const sm = a.sm, d = { created: real ? t(sm.createdDate, 30) : '', updated: real ? t(sm.lastUpdatedDate, 30) : '', real,
+            status: real ? (real !== sku ? 'on Amazon as ' + real + ' · ' : '') + (sm.status || []).join(',').slice(0, 60) : a.st === 404 ? 'not found on Amazon' : 'error ' + a.st };
+          if (!real && a.st !== 404) { errors.push(sku + ': Amazon error ' + a.st); continue; }
+          await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_dates (sku, created, updated, status, asin, at, real) VALUES (?,?,?,?,?,?,?)').bind(sku, d.created, d.updated, d.status, t(sm.asin, 20), now, real).run();
           have[sku] = d;
-        } catch (e) { errors.push(sku + ': ' + String(e.message || e).slice(0, 80)); }
-        await new Promise(res => setTimeout(res, 220)); // Amazon allows ~5 a second
+        } catch (e) { errors.push(/busy/.test(e.message) ? 'Amazon busy — try again in a minute' : sku + ': ' + String(e.message || e).slice(0, 80)); if (/busy/.test(e.message)) break; }
       }
     }
     return J({ ok: true, dates: have, left: skus.filter(k => !have[k]).length, errors });
+  }
+  // 🗑 Owner (2026-12-15): "can we just delete it here and it deletes on Amazon too — tick the ones, click, instead of deleting by hand in Seller Central
+  // and clicking 'deleted on Amazon' here?" → Amazon's Listings API deleteListingsItem, Admin / Owner only, a few a call; each one kept (who / when /
+  // Amazon's answer) and marked 🗑 deleted only when Amazon ACCEPTED it. A listing with units at Amazon is refused (sell / remove them first).
+  if (Array.isArray(b.deleteOnAmazon)) {
+    const roles = (session && session.roles) || [];
+    if (!(roles.includes('admin') || roles.includes('owner'))) return J({ ok: false, error: 'Only Admin / Owner can delete a listing on Amazon' }, 403);
+    const rid = b._requestId ? t(b._requestId, 80) : '';
+    if (rid) { const c = await claimRequestId(env, rid, 'awd/listing-cleanup'); if (c.isDuplicate) return J(c.cachedResponse || { ok: true, duplicate: true }); }
+    const list = b.deleteOnAmazon.map(x => ({ sku: t(x && x.sku, 80), asin: U(x && x.asin), units: parseFloat(x && x.units) || 0 })).filter(x => x.sku).slice(0, 25), mid = env.AMAZON_MARKETPLACE_ID || 'ATVPDKIKX0DER', res = [];
+    if (!list.length) return J({ ok: false, error: 'Tick the listings first' }, 400);
+    if (!env.AMAZON_SELLER_ID) return J({ ok: false, error: 'AMAZON_SELLER_ID not set' });
+    const units = {}; list.forEach(x => { units[x.sku] = x.units; }); // units at Amazon (the planner's reports) → not deleted
+    let token = ''; try { token = await getAmazonToken(env); } catch (e) { return J({ ok: false, error: 'Amazon sign-in: ' + String(e.message || e).slice(0, 120) }); }
+    for (const x of list) {
+      if (units[x.sku] > 0) { res.push({ sku: x.sku, ok: false, error: units[x.sku] + ' units at Amazon — sell / remove them first' }); continue; }
+      // only a listing Amazon confirmed under EXACTLY this SKU (never another spelling — it could be the one we keep)
+      const dz = await env.DB.prepare('SELECT real FROM amz_listing_dates WHERE sku = ?').bind(x.sku).first().catch(() => null);
+      if (!dz || dz.real !== x.sku) { res.push({ sku: x.sku, ok: false, error: dz && dz.real ? 'Amazon has it as ' + dz.real + ' (another row) — not deleted' : 'not confirmed on Amazon under this exact SKU — not deleted' }); continue; }
+      let ok = false, msg = '';
+      try {
+        const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(x.sku)}?marketplaceIds=${mid}`, { method: 'DELETE', headers: { 'x-amz-access-token': token } });
+        const d = await r.json().catch(() => ({}));
+        ok = r.ok && /ACCEPTED/i.test(d.status || ''); msg = ok ? 'Amazon ACCEPTED' + (d.submissionId ? ' (' + d.submissionId + ')' : '') : r.status === 404 ? 'not on Amazon any more' : 'Amazon: ' + JSON.stringify(d.issues || d.errors || d).slice(0, 160);
+      } catch (e) { msg = String(e.message || e).slice(0, 120); }
+      if (ok) { const note = ('deleted from the app — ' + msg).slice(0, 200);
+        await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_cleanup (sku, asin, decision, note, by_user, at) VALUES (?,?,?,?,?,?)').bind(x.sku, x.asin, 'deleted', note, who, now).run(); }
+      await env.DB.prepare('INSERT INTO amz_listing_cleanup_log (sku, asin, decision, note, by_user, at) VALUES (?,?,?,?,?,?)').bind(x.sku, x.asin, ok ? 'deleted' : 'delete failed', ('🗑 on Amazon: ' + msg).slice(0, 200), who, now).run();
+      res.push({ sku: x.sku, ok, msg: ok ? msg : '', error: ok ? '' : msg });
+      await new Promise(r0 => setTimeout(r0, 220)); // Amazon allows ~5 a second
+    }
+    const out = { ok: true, results: res, by: who, at: now }; if (rid) await recordRequestResult(env, rid, out); return J(out);
   }
   const sku = t(b.sku, 80), dec = ['deleted', 'keep', ''].includes(b.decision) ? b.decision : null;
   if (!sku || dec == null) return J({ ok: false, error: 'Which listing, and deleted / keep?' }, 400);
