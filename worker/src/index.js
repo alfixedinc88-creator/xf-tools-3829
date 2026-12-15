@@ -18832,14 +18832,17 @@ async function inventorySkuRow(request, env, session, opts, ctx) {
 // total before → after), the 💲 price record and price batches. Part #, spot, name, vendor and CASES are read fresh from the row
 // and never changed here, so a Stock In / Out that landed after the search is never undone. fixShelf (Owner only, price only):
 // the price was a MISTAKE — the cases already on that shelf at the old price get the new one too (like ✏️ Fix a wrong price),
-// kept in 💲 Price history. At most 25 rows a call (the page sends bigger lists 25 at a time).
+// kept in 💲 Price history. At most 5 rows a call (the page sends bigger lists 5 at a time).
+// 🐞 Owner (2026-12-15, "tick all 42 rows … 23-6-2 from 1.83 to 0.83, only few listing change, some still stay at 1.83"): 25 rows a
+// call was ~750+ database trips plus the Sheet copies — over Cloudflare's ~1,000 per call, so the rows after that failed (and the
+// list's cache wasn't refreshed). Now 5 a call (~220 trips); each row on its own try, the cache always refreshed.
 async function inventorySkuBulk(request, env, session, ctx) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   if (!env.DB) return J({ ok: false, error: 'No database' }, 500);
   const b = await request.json().catch(() => ({}));
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(x => parseInt(x)).filter(x => x > 0))];
   if (!ids.length) return J({ ok: false, error: 'Tick at least one row' }, 400);
-  if (ids.length > 25) return J({ ok: false, error: 'At most 25 rows at a time' }, 400);
+  if (ids.length > 5) return J({ ok: false, error: 'At most 5 rows at a time' }, 400);
   const has = k => b[k] !== undefined && b[k] !== null && String(b[k]).trim() !== '';
   const price = has('price') ? parseFloat(b.price) : null, upc = has('unitsPerCase') ? parseFloat(b.unitsPerCase) : null;
   if (price == null && upc == null) return J({ ok: false, error: 'Type the new Price and / or Ea/Case' }, 400);
@@ -18849,7 +18852,7 @@ async function inventorySkuBulk(request, env, session, ctx) {
   if (fixShelf && !owner) return J({ ok: false, error: '"It was a mistake — fix the cases on the shelf too" is Owner only' }, 403);
   const who = String(session.displayName || session.username || 'MGMT').trim().slice(0, 40);
   const out = [];
-  for (const id of ids) {
+  for (const id of ids) { try {
     const r = await d1First(env, 'SELECT * FROM master_list WHERE id=?', [id]).catch(() => null);
     if (!r) { out.push({ id, ok: false, error: 'Row not found — search again' }); continue; }
     const oldPrice = parseFloat(r.price) || 0, oldUpc = parseFloat(r.units_per_case) || 0;
@@ -18878,8 +18881,8 @@ async function inventorySkuBulk(request, env, session, ctx) {
       await env.DB.batch(st);
     });
     out.push({ ...base, ok: true, shelfFixed: shelf });
-  }
-  await invalidateMasterListCache(env);
+  } catch (e) { out.push({ id, ok: false, error: String((e && e.message) || e).slice(0, 160) }); } }
+  await invalidateMasterListCache(env).catch(() => {});
   return J({ ok: true, rows: out, changed: out.filter(x => x.ok && !x.same).length, same: out.filter(x => x.same).length, failed: out.filter(x => !x.ok).length });
 }
 

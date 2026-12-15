@@ -18945,5 +18945,41 @@ console.log('\n🔁 One ASIN, 2+ listings: only what is live on Amazon; the one 
       && /if \(dupHideSku\(r\.sku\)\) return false;/.test(ah) && /if\(typeof dupHideSku==='function'&&dupHideSku\(r\.sku\)\)return false;/.test(ah) && /onclick="dupwRecheck\(\)"/.test(ah), { shown, b9: b9.keeper, on: on.keeper, kp: kp.keeper });
 }
 
+console.log('\n🐞 SKU Mgr ☑ Tick all 42 rows → price 1.83 → 0.83: EVERY row changes (owner 2026-12-15: "only few listing change, some still stay at 1.83")');
+{
+  // 25 rows a call went over Cloudflare's ~1,000 database trips a call → the rows after that failed. Now 5 a call, and a row that
+  // still didn't save is sent again on its own.
+  const ins = sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, price, sheet_row) VALUES ('77-6-2','77-6-2','Pex',?,?,?,100,1.83,0)");
+  const rows = []; for (let i = 0; i < 42; i++) { const pn = '77-6-2=' + [2, 5, 10, 25, 50, 100][i % 6] + (i % 2 ? 'X' : ''), loc = 'C' + (1 + i % 5) + '=7-' + i + '-1', cs = 1 + i % 7;
+    rows.push({ id: Number(ins.run(pn, loc, cs).lastInsertRowid), part_num: pn, location: loc, cases: cs, units_per_case: 100, price: 1.83 }); }
+  const casesB = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE base_sku='77-6-2'").get().t;
+  // one call's database trips (5 rows) — far under the limit
+  let n = 0; const realPrep = DB.prepare; DB.prepare = function (q) { n++; return realPrep.call(DB, q); };
+  const m5 = []; for (let i = 0; i < 5; i++) m5.push(Number(sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, price, sheet_row) VALUES ('78-6-2','78-6-2','Pex',?,?,2,100,1.83,0)").run('78-6-2=' + (i + 1), 'C1=8-' + i + '-1').lastInsertRowid));
+  let one; try { one = await post('/inventory/sku-bulk', { ids: m5, price: 0.83 }); } finally { DB.prepare = realPrep; }
+  const big = await post('/inventory/sku-bulk', { ids: rows.slice(0, 6).map(r => r.id), price: 0.83 });
+  check('the server takes at most 5 rows a call (6 refused, nothing changed); 5 rows changed = ' + n + ' database trips (limit ~1,000)', one.ok && one.changed === 5 && !big.ok && n < 400
+    && sq.prepare("SELECT COUNT(*) n FROM master_list WHERE base_sku='77-6-2' AND price = 0.83").get().n === 0, { n, big });
+  // the page: ☑ Tick all 42 → $0.83 → ✓ Change 42 rows, one call's answer lost (WiFi) → that call's rows are sent again one by one
+  const ih3 = (await import('node:fs')).readFileSync(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const i0 = ih3.indexOf('var _skumgrSel = {}'), i1 = ih3.indexOf('// 📅 Got here (owner 2026-10-17');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', value: '', checked: false, style: {}, disabled: false, textContent: '' });
+  let calls = 0, sizes = [], flash = '', reSearched = 0, finish; const doneP = new Promise(r => { finish = r; });
+  const wF = async (u, o) => { calls++; const b = JSON.parse(o.body); sizes.push(b.ids.length);
+    if (calls === 2) throw new Error('network'); // lost answer
+    return call('/inventory/sku-bulk', { method: 'POST', headers: H, body: o.body }); };
+  const page = new Function('g', 'invEsc', 'INV_CRED_USER', 'document', '_skumgrRows', 'wFetch', 'W', 'invFlash', 'skumgrSearch', ih3.slice(i0, i1) + '; return { skumgrBulkAll: window.skumgrBulkAll, skumgrBulkGo: window.skumgrBulkGo };');
+  globalThis.window = globalThis.window || {};
+  const P = page(el, x => String(x == null ? '' : x), { roles: ['mgmt'] }, { querySelectorAll: () => [] }, rows, wF, '', (t) => { flash = t; finish(); }, () => { reSearched++; });
+  el('skumgr-search-inp').value = '77-6-2';
+  P.skumgrBulkAll(true); el('skumgr-bulk-price').value = '0.83'; P.skumgrBulkGo();
+  await Promise.race([doneP, new Promise(r => setTimeout(r, 20000))]);
+  const at083 = sq.prepare("SELECT COUNT(*) n FROM master_list WHERE base_sku='77-6-2' AND ABS(price - 0.83) < 1e-9").get().n;
+  const hist = sq.prepare("SELECT COUNT(DISTINCT master_row_index) n FROM inventory_log WHERE type='EDIT' AND part_num LIKE '77-6-2%' AND notes LIKE '%Price: 1.83 → 0.83%'").get().n;
+  check('☑ Tick all 42 rows → $0.83 → ✓ Change: all 42 rows at $0.83 (sent 5 at a time; the 5 whose answer was lost sent again one by one), 42 History lines, cases ' + casesB + ' → ' + sq.prepare("SELECT SUM(cases) t FROM master_list WHERE base_sku='77-6-2'").get().t,
+    at083 === 42 && hist === 42 && Math.max(...sizes) === 5 && sizes.filter(x => x === 1).length >= 5 && /✓ 42 rows changed/.test(flash) && !/not saved/.test(flash) && reSearched === 1
+    && sq.prepare("SELECT SUM(cases) t FROM master_list WHERE base_sku='77-6-2'").get().t === casesB, { at083, hist, sizes, flash });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
