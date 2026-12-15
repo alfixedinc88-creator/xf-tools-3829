@@ -19048,5 +19048,29 @@ console.log('\n🚰 Drinking water (Amazon): find the listings, group them by pa
   }
 }
 
+console.log('\n🐞 SKU Mgr ☑ "the old price was a mistake": rows already at $0.83 still get their shelf cases fixed (owner 2026-12-15: "change all the 1.83 to 0.83, but still not change it")');
+{
+  // The first try changed the rows' price; their cases on the shelf stayed "@ $1.830". Trying again counted those rows as "already"
+  // and left the shelf at $1.83. Now: with the box ticked, every case on that shelf at another price (or none) gets the new price.
+  sq.exec("CREATE TABLE IF NOT EXISTS cost_layer (id INTEGER PRIMARY KEY AUTOINCREMENT, part TEXT NOT NULL, location TEXT NOT NULL, cases REAL NOT NULL, price REAL, received_at TEXT NOT NULL, source TEXT, title TEXT)");
+  const ins = sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, price, sheet_row) VALUES ('79-6-2','79-6-2','Pex',?,?,?,100,?,0)");
+  const ids = [], spots = [['79-6-2=10', 'C1=7-9-1', 5, 0.83], ['79-6-2=10X', 'C2=7-9-2', 3, 0.83], ['79-6-2=5', 'C3=7-9-3', 4, 1.83]];
+  for (const [pn, loc, cs, pr] of spots) { ids.push(Number(ins.run(pn, loc, cs, pr).lastInsertRowid));
+    sq.prepare("INSERT INTO cost_layer (part, location, cases, price, received_at, source) VALUES (?,?,?,1.83,'2026-11-01','received')").run(pn, loc, cs); }
+  const uid = sq.prepare("SELECT id FROM cred_users WHERE username='tester'").get().id, had = !!sq.prepare("SELECT 1 x FROM cred_user_roles WHERE user_id=? AND role='owner'").get(uid);
+  if (!had) sq.prepare("INSERT INTO cred_user_roles (user_id, role) VALUES (?, 'owner')").run(uid);
+  let d; try { d = await post('/inventory/sku-bulk', { ids, price: 0.83, fixShelf: true }); } finally { if (!had) sq.prepare("DELETE FROM cred_user_roles WHERE user_id=? AND role='owner'").run(uid); }
+  const lay = sq.prepare("SELECT price, SUM(cases) cs FROM cost_layer WHERE part LIKE '79-6-2%' GROUP BY price").all();
+  const ml = sq.prepare("SELECT price, SUM(cases) cs FROM master_list WHERE base_sku='79-6-2' GROUP BY price").all();
+  check('3 rows (2 already at $0.83, 1 at $1.83), all 12 shelf cases @ $1.83 → every row and all 12 shelf cases at $0.83; cases 12 → 12',
+    d.ok && d.rows.every(x => x.ok && !x.same) && d.rows.reduce((t, x) => t + (x.shelfFixed || 0), 0) === 12
+    && lay.length === 1 && Math.abs(lay[0].price - 0.83) < 1e-9 && lay[0].cs === 12 && ml.length === 1 && Math.abs(ml[0].price - 0.83) < 1e-9 && ml[0].cs === 12, { d, lay, ml });
+  const d2 = await post('/inventory/sku-bulk', { ids, price: 0.83 });
+  check('…without the box, the same price again is "already" (nothing written)', d2.ok && d2.same === 3 && d2.changed === 0, d2);
+  const ihx = (await import('node:fs')).readFileSync(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  check('page: the Price / Ea/Case boxes can call skumgrBulkKeep (was "skumgrBulkKeep is not defined" while typing); the preview names the shelf cases that change',
+    /window\.skumgrBulkKeep = skumgrBulkKeep;/.test(ihx) && /cs on the shelf → \$' \+ f\(x\.np\)/.test(ihx), '');
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

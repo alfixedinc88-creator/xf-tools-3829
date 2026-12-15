@@ -11888,6 +11888,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     return '<input type="checkbox" class="skumgr-tick" title="Tick to change Price / Ea/Case of many rows at once" ' + (_skumgrSel[row.id] ? 'checked ' : '')
       + 'onclick="event.stopPropagation()" onchange="skumgrTick(' + (+row.id) + ',this.checked)" style="width:16px;height:16px;margin:0 6px 0 0;vertical-align:middle;cursor:pointer">';
   }
+  window.skumgrBulkKeep = skumgrBulkKeep; // the price / Ea/Case boxes call it (was "skumgrBulkKeep is not defined" while typing)
   function skumgrBulkKeep() {
     var a = g('skumgr-bulk-price'), b = g('skumgr-bulk-upc'), c = g('skumgr-bulk-shelf');
     if (a) _skumgrBulkV.price = a.value; if (b) _skumgrBulkV.upc = b.value; if (c) _skumgrBulkV.shelf = c.checked;
@@ -11928,7 +11929,11 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     var rows = skumgrSelRows().map(function(r) {
       var op = parseFloat(r.price) || 0, ou = parseFloat(r.units_per_case) || 0, c = parseFloat(r.cases) || 0;
       var np = price != null ? price : op, nu = upc != null ? upc : ou;
-      return { r: r, op: op, np: np, ou: ou, nu: nu, c: c, same: Math.abs(np - op) < 1e-9 && Math.abs(nu - ou) < 1e-9 && !shelf };
+      // 🐞 shelf ticked: the cases on the shelf at another price (shown under the cases, e.g. "4 cs @ $1.830") count as a change too
+      var ls = shelf && typeof _skumgrCost !== 'undefined' ? _skumgrCost[skumgrCostKey(r.part_num, r.location)] : null, sc = 0;
+      if (ls) ls.forEach(function(l) { if (!(l.price > 0) || Math.abs(l.price - np) > 0.0005) sc += parseFloat(l.cases) || 0; });
+      var known = !shelf || !!ls;
+      return { r: r, op: op, np: np, ou: ou, nu: nu, c: c, sc: Math.round(sc * 1000) / 1000, same: Math.abs(np - op) < 1e-9 && Math.abs(nu - ou) < 1e-9 && known && !(sc > 0) };
     });
     return { price: price, upc: upc, shelf: shelf, rows: rows };
   }
@@ -11950,6 +11955,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       + pl.rows.map(function(x) {
         var pc = Math.abs(x.np - x.op) < 1e-9 ? '$' + f(x.op) : '<s style="color:var(--text3)">$' + f(x.op) + '</s> → <b style="color:var(--accent)">$' + f(x.np) + '</b>';
         var uc = Math.abs(x.nu - x.ou) < 1e-9 ? f(x.ou) : '<s style="color:var(--text3)">' + f(x.ou) + '</s> → <b style="color:var(--accent)">' + f(x.nu) + '</b>';
+        if (x.sc > 0) pc += ' <span style="color:#B45309">· ' + f(x.sc) + ' cs on the shelf → $' + f(x.np) + '</span>';
         return '<tr class="skumgr-bulk-line" style="' + (x.same ? 'color:var(--text3)' : '') + '"><td style="' + td + ';font-family:var(--mono);font-weight:700">' + e(x.r.part_num || '') + '</td><td style="' + td + ';font-family:var(--mono)">' + e(x.r.location || '') + '</td><td style="' + td + ';text-align:right">' + f(x.c) + '</td><td style="' + td + ';text-align:right">' + pc + '</td><td style="' + td + ';text-align:right">' + uc + (x.same ? ' <span>(already)</span>' : '') + '</td></tr>';
       }).join('') + '</table></div>'
       + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">'
