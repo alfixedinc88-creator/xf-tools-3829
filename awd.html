@@ -1689,7 +1689,8 @@ function loadDemo(){
 // 🔁 One ASIN, 2+ FBA listings (owner 2026-12-15): the groups, each listing's stock at Amazon and sales, which one sells most / which have nothing
 function dupAsinGroups() {
   const by = {}, DW = typeof DUPW !== 'undefined' ? DUPW : { dates: {}, decisions: {} };
-  (S.joined || []).forEach(r => { const a = String(r.asin || '').trim().toUpperCase(); if (!/^B0[0-9A-Z]{8}$/.test(a) && !/^[0-9]{10}$/.test(a)) return; (by[a] = by[a] || []).push(r); });
+  // 🚚 Owner (2026-12-15): "I only want FBA listings — I might accidentally delete the FBM listing": a listing Amazon says we ship ourselves (FBM) is left out
+  (S.joined || []).forEach(r => { const a = String(r.asin || '').trim().toUpperCase(); if (!/^B0[0-9A-Z]{8}$/.test(a) && !/^[0-9]{10}$/.test(a)) return; if ((DW.dates[r.sku] || {}).chan === 'FBM') return; (by[a] = by[a] || []).push(r); });
   return Object.keys(by).filter(a => by[a].length > 1).map(a => {
     const L = by[a].slice().sort((x, y) => (y.sold90 || 0) - (x.sold90 || 0) || (y.totalNetwork || 0) - (x.totalNetwork || 0)), mine = new Set(L.map(r => r.sku));
     // 🟢 live on Amazon now (owner 2026-12-15: "go through our live Amazon inventory, only what is still live; the not-found ones we deleted already"):
@@ -1777,7 +1778,8 @@ function renderDupWork() {
   const q = ((ge('dupw-q') || {}).value || '').trim().toLowerCase(), f = (ge('dupw-f') || {}).value || 'todo';
   const G = all.filter(g => (f === 'all' || (f === 'todo') === open(g)) && (!q || g.asin.toLowerCase().includes(q) || g.name.toLowerCase().includes(q) || g.rows.some(x => x.r.sku.toLowerCase().includes(q))));
   const nAll = all.reduce((a, g) => a + g.rows.length, 0), nDone = all.reduce((a, g) => a + g.rows.filter(x => fin(g, x)).length, 0), nGone = all.reduce((a, g) => a + g.rows.filter(x => x.gone && !D[x.r.sku]).length, 0), nDel = all.reduce((a, g) => a + g.rows.filter(x => (D[x.r.sku] || {}).decision === 'deleted').length, 0);
-  const c = ge('dupw-count'); if (c) c.textContent = (DUPW.loaded ? nDone + ' of ' + nAll + ' listings done (🗑 ' + nDel + ' deleted · ✓ ' + nGone + ' already gone from Amazon) · ' + todoN + ' ASIN' + (todoN === 1 ? '' : 's') + ' to do' : '⏳ loading…');
+  const nFbm = Object.keys(DUPW.dates).filter(k => DUPW.dates[k].chan === 'FBM').length;
+  const c = ge('dupw-count'); if (c) c.textContent = (DUPW.loaded ? nDone + ' of ' + nAll + ' listings done (🗑 ' + nDel + ' deleted · ✓ ' + nGone + ' already gone from Amazon) · ' + todoN + ' ASIN' + (todoN === 1 ? '' : 's') + ' to do' + (nFbm ? ' · 🚚 ' + nFbm + ' FBM listing' + (nFbm === 1 ? '' : 's') + ' not shown (only FBA here)' : '') : '⏳ loading…');
   if (!G.length) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">✅</div><h3>' + (f === 'todo' && !q ? 'All done — every listing is decided' : 'Nothing here') + '</h3></div>'; return; }
   const h = awdH, adm = typeof awdLblIsAdmin === 'function' && awdLblIsAdmin();
   out.innerHTML = G.map(g => { const as0 = JSON.stringify(g.asin).replace(/"/g, '&quot;'), r0 = g.rows[0].r, bb = typeof awdBrandOf === 'function' && awdBrandOf(r0.sku, r0);
