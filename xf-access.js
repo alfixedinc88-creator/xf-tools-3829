@@ -52,6 +52,7 @@ document.addEventListener('input', function (e) {
         { key: 'casepack', label: '📐 Case Pack Templates', sel: '#cpack-card' },
         { key: 'demo', label: 'Load Demo Data', sel: '#page-upload button[onclick="loadDemo()"]' },
         { key: 'clear', label: 'Clear Saved Data', sel: '#page-upload button[onclick="clearReportData()"]' } ] },
+      { key: 'dupasin', label: '🔁 Same ASIN, 2+ listings (to delete the ones we don\'t use)', sel: '#tab-dupasin' },
       { key: 'asin', label: '🔎 ASIN Lookup', sel: '#tab-asin' },
       { key: 'notrecv', label: '📭 Not Received', sel: '#tab-notrecv' },
       { key: 'fbalow', label: '🚨 FBA low — AWD has stock', sel: '#tab-fbalow', parts: [

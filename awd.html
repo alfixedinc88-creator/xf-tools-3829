@@ -830,6 +830,9 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
     <div class="tab" onclick="awd_switchTab('fbalow')" id="tab-fbalow">🚨 FBA low — AWD has stock
       <span class="tbadge" id="fl-badge" style="display:none;background:var(--red)">0</span>
     </div>
+    <div class="tab" onclick="awd_switchTab('dupasin')" id="tab-dupasin">🔁 Same ASIN, 2+ listings
+      <span class="tbadge" id="dup-badge" style="display:none;background:#7C3AED">0</span>
+    </div>
     <div class="tab" onclick="awd_switchTab('asin')" id="tab-asin">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>ASIN Lookup
     </div>
@@ -1214,6 +1217,19 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
           <a href="#" onclick="awdHistLoad();return false">↻ Refresh</a></p>
         <div id="awd-hist-out" style="font-size:13px;color:var(--gray-500)">Loading…</div>
       </div>
+    </div>
+
+    <!-- 🔁 Owner (2026-12-15, Recommendations: 27-1-6=1 · 27-1-6 =10 · 27-1-6=1-stickerless all B0B9KXBYMK): "some of our FBA listings have more than
+         one listing, but we only need one (the good one) — list all our FBA listings with more than one listing, I'm going to delete the ones we don't need". -->
+    <div class="page" id="page-dupasin">
+      <h2 style="font-size:18px;font-weight:700;color:var(--gray-900);margin-bottom:4px">🔁 One ASIN, 2+ FBA listings (seller SKUs)</h2>
+      <p style="font-size:12.5px;color:var(--gray-500);margin-bottom:10px">Every ASIN that has more than one of our FBA listings, from the reports loaded here. Delete the ones we don't use in Seller Central
+        (a listing with units at Amazon: sell them or remove them first). <b>⭐ sells most</b> = the most sold in 90 days; <b>🗑 no sales, no stock</b> = nothing sold in 90 days and nothing at Amazon.</p>
+      <div class="fbar"><div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="dup-q" placeholder="Search ASIN, SKU, product…" oninput="renderDupAsin()"></div>
+        <label style="font-size:12px;display:flex;gap:5px;align-items:center"><input type="checkbox" id="dup-only" onchange="renderDupAsin()"> only ASINs with a 🗑 listing</label>
+        <span style="font-size:12px;color:var(--gray-500)" id="dup-count"></span>
+        <div class="mla"><button class="btn btn-secondary btn-sm" onclick="dupAsinCsv()">⬇ Download the list</button></div></div>
+      <div class="card"><div class="tw" id="dup-out"><div class="empty" style="padding:30px"><div class="ico">🔁</div><h3>Load the reports first</h3></div></div></div>
     </div>
 
     <!-- 🔎 Owner (2026-10-22): one search for an ASIN — where every unit is, what we sell, unusual months, how many to ship in now. -->
@@ -1650,6 +1666,44 @@ function loadDemo(){
   const pill=ge('data-pill');pill.textContent='Demo · '+S.joined.length+' SKUs';
   pill.style.background='var(--blue-light)';pill.style.color='var(--blue)';
   awd_planner_toast('Demo data loaded','success');awd_switchTab('dashboard');
+}
+
+// 🔁 One ASIN, 2+ FBA listings (owner 2026-12-15): the groups, each listing's stock at Amazon and sales, which one sells most / which have nothing
+function dupAsinGroups() {
+  const by = {};
+  (S.joined || []).forEach(r => { const a = String(r.asin || '').trim().toUpperCase(); if (!/^B0[0-9A-Z]{8}$/.test(a) && !/^[0-9]{10}$/.test(a)) return; (by[a] = by[a] || []).push(r); });
+  return Object.keys(by).filter(a => by[a].length > 1).map(a => {
+    const L = by[a].slice().sort((x, y) => (y.sold90 || 0) - (x.sold90 || 0) || (y.totalNetwork || 0) - (x.totalNetwork || 0));
+    const best = (L[0].sold90 || 0) > 0 || (L[0].totalNetwork || 0) > 0 ? L[0].sku : '';
+    return { asin: a, name: (L.find(x => x.name) || {}).name || '', rows: L.map(r => ({ r, best: r.sku === best, dead: !(r.sold90 > 0) && !(r.totalNetwork > 0) && !(r.fbaInb > 0) })) };
+  }).sort((x, y) => y.rows.length - x.rows.length || x.asin.localeCompare(y.asin));
+}
+function renderDupAsin() {
+  const out = ge('dup-out'), bd = ge('dup-badge'); if (!out) return;
+  if (!S.loaded) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">🔁</div><h3>Load the reports first</h3></div>'; return; }
+  const all = dupAsinGroups(), q = ((ge('dup-q') || {}).value || '').trim().toLowerCase(), only = !!(ge('dup-only') || {}).checked;
+  if (bd) { bd.textContent = all.length; bd.style.display = all.length ? '' : 'none'; }
+  const G = all.filter(g => (!q || g.asin.toLowerCase().includes(q) || g.name.toLowerCase().includes(q) || g.rows.some(x => x.r.sku.toLowerCase().includes(q))) && (!only || g.rows.some(x => x.dead)));
+  const cnt = ge('dup-count'); if (cnt) cnt.textContent = G.length + ' ASIN' + (G.length === 1 ? '' : 's') + ' · ' + G.reduce((a, g) => a + g.rows.length, 0) + ' listings · 🗑 ' + G.reduce((a, g) => a + g.rows.filter(x => x.dead).length, 0) + ' with no sales, no stock';
+  if (!G.length) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">✅</div><h3>' + (all.length ? 'Nothing matches' : 'Every ASIN has one listing') + '</h3></div>'; return; }
+  const h = awdH;
+  out.innerHTML = '<table class="dup-tbl"><thead><tr><th>ASIN</th><th>SKU (listing)</th><th class="r">FBA</th><th class="r">On the way</th><th class="r">AWD</th><th class="r">Total at Amazon</th><th class="r">Sold 90d</th><th class="r">A day</th><th>What it looks like</th></tr></thead><tbody>'
+    + G.map(g => g.rows.map((x, i) => { const r = x.r, awd = (r.awdAvail || 0) + (r.awdReserved || 0) + (r.awdOutbound || 0), onWay = (r.fcProc || 0) + (r.fcTrans || 0) + (r.fbaInb || 0);
+      const tag = x.best ? '<span class="badge bg">⭐ sells most</span>' : x.dead ? '<span class="badge br">🗑 no sales, no stock</span>'
+        : (r.totalNetwork || 0) > 0 ? '<span class="badge bo">⚠ ' + fn(r.totalNetwork) + ' units at Amazon — sell / remove first</span>' : '<span class="badge by">sold ' + fn(r.sold90 || 0) + ' in 90d, no stock</span>';
+      return '<tr class="dup-row"' + (i === 0 ? ' style="border-top:2px solid var(--gray-300)"' : '') + '>'
+        + (i === 0 ? '<td rowspan="' + g.rows.length + '" style="vertical-align:top"><b class="asin" style="font-size:12px">' + h(g.asin) + '</b><div style="font-size:11.5px;color:var(--gray-600);max-width:260px;white-space:normal">' + h(g.name) + '</div><div style="font-size:11px;color:#7C3AED;font-weight:700">' + g.rows.length + ' listings</div></td>' : '')
+        + '<td class="sku">' + h(r.sku) + (S.shipment[r.sku] ? '<div style="font-size:10px;color:#1A56DB;font-weight:700">📦 in the Shipment Builder</div>' : '') + '</td>'
+        + '<td class="r">' + fn(r.fbaFul || 0) + '</td><td class="r">' + fn(onWay) + '</td><td class="r">' + fn(awd) + '</td><td class="r"><b>' + fn(r.totalNetwork || 0) + '</b></td>'
+        + '<td class="r"><b>' + fn(r.sold90 || 0) + '</b></td><td class="r">' + ((r.dailySales || 0) > 0 ? (+r.dailySales).toFixed(1) : '—') + '</td><td>' + tag + '</td></tr>'; }).join('')).join('')
+    + '</tbody></table>';
+}
+function dupAsinCsv() {
+  const G = dupAsinGroups(); if (!G.length) { awd_planner_toast('Nothing to download — load the reports first', 'error'); return; }
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', L = [['ASIN', 'Product', 'SKU (listing)', 'FBA', 'On the way', 'AWD', 'Total at Amazon', 'Sold 90d', 'A day', 'What it looks like'].map(q).join(',')];
+  G.forEach(g => g.rows.forEach(x => { const r = x.r; L.push([g.asin, g.name, r.sku, r.fbaFul || 0, (r.fcProc || 0) + (r.fcTrans || 0) + (r.fbaInb || 0), (r.awdAvail || 0) + (r.awdReserved || 0) + (r.awdOutbound || 0), r.totalNetwork || 0, r.sold90 || 0,
+    (+(r.dailySales || 0)).toFixed(1), x.best ? 'sells most' : x.dead ? 'no sales, no stock' : (r.totalNetwork || 0) > 0 ? 'units at Amazon - sell / remove first' : 'no stock'].map(q).join(',')); }));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + L.join('\r\n')], { type: 'text/csv' })); a.download = 'same-asin-listings-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
 
 // ── DAYS BADGE ──
@@ -3909,6 +3963,7 @@ function awd_switchTab(n) {
   // Render discontinued panel only when opening settings
   if (n === 'asin' && ge('awdq-months') && !ge('awdq-months').innerHTML) ge('awdq-months').innerHTML = awdqMonthsHtml();
   if (n === 'history') awdHistLoad();
+  if (n === 'dupasin') renderDupAsin();
   if (n === 'fbalow') { renderFbaLow(); flReplLoad(true).then(function(){ renderFbaLow(); }); }
   if (n === 'recommendations' && typeof renderRecs === 'function') renderRecs(); // 📦 In Builder (same parent) up to date after builder changes
   if (n === 'builder' && ge('awd-lbl-one')) { try { ge('awd-lbl-one').checked = localStorage.getItem('awd_lbl_one') !== '0'; } catch (e) {} } // on unless turned off (owner 2026-10-24)
@@ -4416,6 +4471,7 @@ window.flCopy = function(){
   try { navigator.clipboard.writeText(txt).then(done, function(){ prompt('Copy this list:', txt); }); } catch (e) { prompt('Copy this list:', txt); }
 };
 function updateBadges() {
+  try { const dg = S.loaded ? dupAsinGroups().length : 0, db0 = ge('dup-badge'); if (db0) { db0.textContent = dg; db0.style.display = dg ? '' : 'none'; } } catch (e) {} // 🔁 ASINs with 2+ listings
   const n = Object.keys(S.shipment).length;
   const bb = ge('bld-badge');
   if (bb) { bb.textContent = n; bb.style.display = n ? '' : 'none'; }
@@ -8063,6 +8119,6 @@ window.saveNewTemplate = async function() {
 </script>
 
 <script src="xf-signout.js?v=20261019b"></script>
-<script src="xf-access.js?v=20261211a"></script>
+<script src="xf-access.js?v=20261215a"></script>
 </body>
 </html>

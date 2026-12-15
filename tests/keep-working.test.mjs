@@ -18793,5 +18793,20 @@ console.log('\n📊 AWD Planner → Recommendations: every column on the screen 
       && /#page-recommendations thead th\{position:sticky;top:0/.test(ah) && /#page-recommendations thead th:last-child,#page-recommendations tbody tr:not\(\.awd-stock-tr\) td:last-child\{position:sticky;right:0/.test(ah), null);
 }
 
+// Owner (2026-12-15, Recommendations: 27-1-6=1 · 27-1-6 =10 · 27-1-6=1-stickerless all B0B9KXBYMK): "some of our FBA listings have more than one
+// listing, but we only need one — list all our FBA listings with more than one listing, I'm going to delete the ones we don't need"
+console.log('\n🔁 AWD Planner → Same ASIN, 2+ listings: every ASIN with more than one of our FBA listings');
+{
+  const { readFileSync: rfDA } = await import('node:fs');
+  const ah = rfDA(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rfDA(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('function renderDupAsin() {'));
+  const m = (sku, asin, tot, s90) => ({ sku, asin, name: 'n', fbaFul: tot, totalNetwork: tot, sold90: s90 });
+  const S = { joined: [m('27-1-6=1', 'B0B9KXBYMK', 0, 0), m('27-1-6 =10', 'B0B9KXBYMK', 2, 2), m('27-1-6=1-stickerless', 'B0B9KXBYMK', 2, 1), m('30-3-4=10X', 'B0B4X2PWSM', 300, 400), m('40-1-1=5', 'B0C1ABCDEF', 5, 9)] };
+  const G = new Function('S', src + '; return dupAsinGroups();')(S), g = G[0] || { rows: [] };
+  check('B0B9KXBYMK → its 3 listings (one ASIN, 2+ listings only — B0B4X2PWSM / B0C1ABCDEF with one listing are not listed), most sold first: 27-1-6 =10 ⭐ sells most, 27-1-6=1-stickerless (2 units at Amazon — sell / remove first), 27-1-6=1 🗑 no sales, no stock; a tab with its count, search, ⬇ download; 🧩 check mark',
+    G.length === 1 && g.asin === 'B0B9KXBYMK' && g.rows.map(x => x.r.sku).join('|') === '27-1-6 =10|27-1-6=1-stickerless|27-1-6=1' && g.rows[0].best && !g.rows[1].best && !g.rows[1].dead && g.rows[2].dead
+      && /id="tab-dupasin"/.test(ah) && /id="page-dupasin"/.test(ah) && /if \(n === 'dupasin'\) renderDupAsin\(\);/.test(ah) && /function dupAsinCsv\(\)/.test(ah) && /key: 'dupasin'[^\n]*sel: '#tab-dupasin'/.test(xa), G);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
