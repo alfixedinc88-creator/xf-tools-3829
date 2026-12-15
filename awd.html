@@ -1227,7 +1227,8 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
     <div class="page" id="page-dupasin">
       <h2 style="font-size:18px;font-weight:700;color:var(--gray-900);margin-bottom:4px">🔁 One ASIN, 2+ FBA listings (seller SKUs)</h2>
       <p style="font-size:12.5px;color:var(--gray-500);margin-bottom:10px">Every ASIN that has more than one of our FBA listings, from the reports loaded here. Delete the ones we don't use in Seller Central
-        (a listing with units at Amazon: sell them or remove them first). <b>⭐ sells most</b> = the most sold in 90 days; <b>🗑 no sales, no stock</b> = nothing sold in 90 days and nothing at Amazon.</p>
+        (a listing with units at Amazon: sell them or remove them first). <b>⭐ the one we ship</b> = ✓ Keep if picked, else the newest live listing that sells (the only one Recommendations lists);
+        <b>✓ already gone from Amazon</b> = Amazon has no such listing now; <b>🗑 no sales, no stock</b> = nothing sold in 90 days and nothing at Amazon.</p>
       <div class="fbar"><div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="dup-q" placeholder="Search ASIN, SKU, product…" oninput="renderDupAsin()"></div>
         <label style="font-size:12px;display:flex;gap:5px;align-items:center"><input type="checkbox" id="dup-only" onchange="renderDupAsin()"> only ASINs with a 🗑 listing</label>
         <span style="font-size:12px;color:var(--gray-500)" id="dup-count"></span>
@@ -1245,7 +1246,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
       <div class="fbar"><div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="dupw-q" placeholder="Search ASIN, SKU, product…" oninput="renderDupWork()"></div>
         <select class="fsel" id="dupw-f" onchange="renderDupWork()"><option value="todo">To do</option><option value="done">Done</option><option value="all">All</option></select>
         <span style="font-size:12px;font-weight:700" id="dupw-count"></span><span style="font-size:12px;color:var(--gray-500)" id="dupw-dates"></span>
-        <div class="mla"><button class="btn btn-secondary btn-sm" onclick="dupwLoad(true)">↻ Refresh</button></div></div>
+        <div class="mla"><button class="btn btn-secondary btn-sm" onclick="dupwRecheck()" title="Ask Amazon again which listings are live right now">↻ Check Amazon again</button> <button class="btn btn-secondary btn-sm" onclick="dupwLoad(true)">↻ Refresh</button></div></div>
       <div id="dupw-out"><div class="empty" style="padding:30px"><div class="ico">🗑</div><h3>Load the reports first</h3></div></div>
     </div>
 
@@ -1687,14 +1688,34 @@ function loadDemo(){
 
 // 🔁 One ASIN, 2+ FBA listings (owner 2026-12-15): the groups, each listing's stock at Amazon and sales, which one sells most / which have nothing
 function dupAsinGroups() {
-  const by = {};
+  const by = {}, DW = typeof DUPW !== 'undefined' ? DUPW : { dates: {}, decisions: {} };
   (S.joined || []).forEach(r => { const a = String(r.asin || '').trim().toUpperCase(); if (!/^B0[0-9A-Z]{8}$/.test(a) && !/^[0-9]{10}$/.test(a)) return; (by[a] = by[a] || []).push(r); });
   return Object.keys(by).filter(a => by[a].length > 1).map(a => {
-    const L = by[a].slice().sort((x, y) => (y.sold90 || 0) - (x.sold90 || 0) || (y.totalNetwork || 0) - (x.totalNetwork || 0));
-    const best = (L[0].sold90 || 0) > 0 || (L[0].totalNetwork || 0) > 0 ? L[0].sku : '';
-    return { asin: a, name: (L.find(x => x.name) || {}).name || '', rows: L.map(r => ({ r, best: r.sku === best, dead: !(r.sold90 > 0) && !(r.totalNetwork > 0) && !(r.fbaInb > 0) })) };
+    const L = by[a].slice().sort((x, y) => (y.sold90 || 0) - (x.sold90 || 0) || (y.totalNetwork || 0) - (x.totalNetwork || 0)), mine = new Set(L.map(r => r.sku));
+    // 🟢 live on Amazon now (owner 2026-12-15: "go through our live Amazon inventory, only what is still live; the not-found ones we deleted already"):
+    // Amazon has it under exactly this SKU — or under another spelling that is NOT another row here. Not found / 🗑 deleted = gone. null = not checked yet.
+    const liveOf = r => { if ((DW.decisions[r.sku] || {}).decision === 'deleted') return false; const d = DW.dates[r.sku]; if (!d) return null; return !!d.real && (d.real === r.sku || !mine.has(d.real)); };
+    const rows = L.map(r => ({ r, live: liveOf(r), made: Date.parse((DW.dates[r.sku] || {}).created || '') || 0 }));
+    const live = rows.filter(x => x.live !== false), known = rows.every(x => x.live !== null);
+    // ⭐ the one we ship (owner 2026-12-15: "we don't send two FBA listings for the same ASIN — most likely the newest is the one we use; the one that sells
+    // the most and was made newest is the one to keep"): ✓ Keep if set; else the newest live one that sold in 90 days; else the newest; else the most sold
+    const kept = live.filter(x => (DW.decisions[x.r.sku] || {}).decision === 'keep').sort((x, y) => y.made - x.made)[0];
+    const newest = list => list.slice().sort((x, y) => y.made - x.made || (y.r.sold90 || 0) - (x.r.sold90 || 0))[0];
+    const selling = live.filter(x => (x.r.sold90 || 0) > 0), dated = live.some(x => x.made);
+    const pick = kept || (dated ? newest(selling.length ? selling : live) : live.find(x => (x.r.sold90 || 0) > 0 || (x.r.totalNetwork || 0) > 0)) || null;
+    const top = live.slice().sort((x, y) => (y.r.sold90 || 0) - (x.r.sold90 || 0))[0];
+    const keeper = pick ? pick.r.sku : '', why = kept ? '✓ Keep (picked)' : pick && dated ? (selling.length ? 'newest that sells' : 'newest') : pick ? 'sells most' : '';
+    return { asin: a, name: (L.find(x => x.name) || {}).name || '', keeper, why, known, liveN: live.length, clean: known && live.length <= 1,
+      topOlder: !kept && top && pick && top.r.sku !== pick.r.sku && (top.r.sold90 || 0) > (pick.r.sold90 || 0) ? top.r.sku : '',
+      rows: rows.map(x => ({ r: x.r, live: x.live, gone: x.live === false, best: x.r.sku === keeper, dead: !(x.r.sold90 > 0) && !(x.r.totalNetwork > 0) && !(x.r.fbaInb > 0) })) };
   }).sort((x, y) => y.rows.length - x.rows.length || x.asin.localeCompare(y.asin));
 }
+// 🔁 for Recommendations / Add All Visible (owner 2026-12-15): of an ASIN with 2+ listings only the one we ship is listed — the others (and the ones
+// gone from Amazon) are not, once Amazon has been checked for all of them (until then every listing shows, as before)
+function dupHideSku(sku) { if (!S.loaded || typeof DUPW === 'undefined' || !DUPW.loaded) return false; const m = dupHideSku._m || (dupHideSku._m = dupHideMap()); return !!m[sku]; }
+function dupHideMap() { const m = {}; dupAsinGroups().forEach(g => { g.rows.forEach(x => { if (x.gone || (g.known && g.keeper && x.r.sku !== g.keeper)) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others once all are checked
+function dupShipTag(sku) { if (typeof DUPW === 'undefined' || !DUPW.loaded) return ''; const g = dupAsinGroups().find(x => x.keeper === sku && x.known); if (!g) return '';
+  return '<div class="dup-ship-tag" title="' + awdH(g.rows.length + ' listings of ' + g.asin + ' — this is the one we ship (' + g.why + ')') + '" style="font-size:10px;font-weight:700;color:#7C3AED">🔁 the one we ship (of ' + g.rows.length + ' listings)</div>'; }
 function renderDupAsin() {
   const out = ge('dup-out'), bd = ge('dup-badge'); if (!out) return;
   if (!S.loaded) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">🔁</div><h3>Load the reports first</h3></div>'; return; }
@@ -1706,7 +1727,7 @@ function renderDupAsin() {
   const h = awdH;
   out.innerHTML = '<table class="dup-tbl"><thead><tr><th>ASIN</th><th>SKU (listing)</th><th>📅 Made</th><th class="r">FBA</th><th class="r">On the way</th><th class="r">AWD</th><th class="r">Total at Amazon</th><th class="r">Sold 90d</th><th class="r">A day</th><th>What it looks like</th></tr></thead><tbody>'
     + G.map(g => g.rows.map((x, i) => { const r = x.r, awd = (r.awdAvail || 0) + (r.awdReserved || 0) + (r.awdOutbound || 0), onWay = (r.fcProc || 0) + (r.fcTrans || 0) + (r.fbaInb || 0);
-      const tag = x.best ? '<span class="badge bg">⭐ sells most</span>' : x.dead ? '<span class="badge br">🗑 no sales, no stock</span>'
+      const tag = x.gone ? '<span class="badge bgr">✓ already gone from Amazon</span>' : x.best ? '<span class="badge bg">⭐ the one we ship' + (g.why ? ' (' + h(g.why) + ')' : '') + '</span>' : x.dead ? '<span class="badge br">🗑 no sales, no stock</span>'
         : (r.totalNetwork || 0) > 0 ? '<span class="badge bo">⚠ ' + fn(r.totalNetwork) + ' units at Amazon — sell / remove first</span>' : '<span class="badge by">sold ' + fn(r.sold90 || 0) + ' in 90d, no stock</span>';
       return '<tr class="dup-row"' + (i === 0 ? ' style="border-top:2px solid var(--gray-300)"' : '') + '>'
         + (i === 0 ? '<td rowspan="' + g.rows.length + '" style="vertical-align:top"><b class="asin" style="font-size:12px">' + h(g.asin) + '</b><div style="font-size:11.5px;color:var(--gray-600);max-width:260px;white-space:normal">' + h(g.name) + '</div><div style="font-size:11px;color:#7C3AED;font-weight:700">' + g.rows.length + ' listings</div></td>' : '')
@@ -1727,7 +1748,7 @@ function dupwDecTag(sku) { const x = DUPW.decisions[sku]; if (!x) return '';
 async function dupwLoad(force) {
   if (DUPW.busy || (DUPW.loaded && !force)) { dupwDates(); return; } DUPW.busy = true;
   try { const d = await wFetch(W + '/awd/listing-cleanup').then(r => r.json()); if (d && d.ok) { DUPW.decisions = d.decisions || {}; DUPW.dates = d.dates || {}; DUPW.loaded = true; } } catch (e) {}
-  DUPW.busy = false; renderDupWork(); if (ge('page-dupasin') && ge('page-dupasin').classList.contains('active')) renderDupAsin(); dupwDates();
+  DUPW.busy = false; renderDupWork(); if (ge('page-dupasin') && ge('page-dupasin').classList.contains('active')) renderDupAsin(); dupwRecsAgain(); dupwDates();
 }
 // 📅 the dates not known yet: asked from Amazon a few at a time (its limit), kept on the server — once per listing
 async function dupwDates() {
@@ -1736,37 +1757,42 @@ async function dupwDates() {
   if (!want.length) return; DUPW.datesBusy = true; const el = ge('dupw-dates');
   try { for (let i = 0; i < 120 && want.length; i++) {
       if (el) el.textContent = ' · 📅 getting the dates from Amazon — ' + want.length + ' to go…';
-      const d = await wFetch(W + '/awd/listing-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dates: want }) }).then(r => r.json());
+      const d = await wFetch(W + '/awd/listing-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dates: want, since: DUPW.forceSince || '' }) }).then(r => r.json());
       if (!d || !d.ok) { if (el) el.textContent = ' · 📅 ' + ((d && d.error) || 'dates not read'); break; }
       Object.assign(DUPW.dates, d.dates || {}); want = want.filter(k => !DUPW.dates[k]);
       if ((d.errors || []).length && !(d.dates && Object.keys(d.dates).length)) { if (el) el.textContent = ' · 📅 ' + d.errors[0]; break; }
       if (d.left === 0 || !want.length) { if (el) el.textContent = ''; break; }
       if ((d.errors || []).some(e => /busy/i.test(e))) await new Promise(r => setTimeout(r, 20000)); } }
   catch (e) { if (el) el.textContent = ' · 📅 dates not read (WiFi?)'; }
-  DUPW.datesBusy = false; renderDupWork(); if (ge('page-dupasin') && ge('page-dupasin').classList.contains('active')) renderDupAsin();
+  DUPW.datesBusy = false; renderDupWork(); if (ge('page-dupasin') && ge('page-dupasin').classList.contains('active')) renderDupAsin(); dupwRecsAgain();
 }
+function dupwRecsAgain() { if (ge('page-recommendations') && ge('page-recommendations').classList.contains('active') && typeof renderRecs === 'function') renderRecs(); }
+// ↻ Check Amazon again (owner 2026-12-15: "go through our live Amazon inventory right now"): every listing asked again from now
+async function dupwRecheck() { DUPW.forceSince = new Date().toISOString(); DUPW.dates = {}; renderDupWork(); await dupwDates(); }
 function renderDupWork() {
   const out = ge('dupw-out'), bd = ge('dupw-badge'); if (!out) return;
   if (!S.loaded) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">🗑</div><h3>Load the reports first</h3></div>'; return; }
-  const all = dupAsinGroups(), D = DUPW.decisions, open = g => g.rows.some(x => !D[x.r.sku]);
+  const all = dupAsinGroups(), D = DUPW.decisions, open = g => !g.clean && g.rows.some(x => !x.gone && !x.best && !D[x.r.sku]), fin = (g, x) => x.gone || !!D[x.r.sku] || (x.best && g.known);
   const todoN = all.filter(open).length; if (bd) { bd.textContent = todoN; bd.style.display = todoN && DUPW.loaded ? '' : 'none'; }
   const q = ((ge('dupw-q') || {}).value || '').trim().toLowerCase(), f = (ge('dupw-f') || {}).value || 'todo';
   const G = all.filter(g => (f === 'all' || (f === 'todo') === open(g)) && (!q || g.asin.toLowerCase().includes(q) || g.name.toLowerCase().includes(q) || g.rows.some(x => x.r.sku.toLowerCase().includes(q))));
-  const nAll = all.reduce((a, g) => a + g.rows.length, 0), nDone = all.reduce((a, g) => a + g.rows.filter(x => D[x.r.sku]).length, 0), nDel = all.reduce((a, g) => a + g.rows.filter(x => (D[x.r.sku] || {}).decision === 'deleted').length, 0);
-  const c = ge('dupw-count'); if (c) c.textContent = (DUPW.loaded ? nDone + ' of ' + nAll + ' listings decided (🗑 ' + nDel + ' deleted) · ' + todoN + ' ASIN' + (todoN === 1 ? '' : 's') + ' to do' : '⏳ loading…');
+  const nAll = all.reduce((a, g) => a + g.rows.length, 0), nDone = all.reduce((a, g) => a + g.rows.filter(x => fin(g, x)).length, 0), nGone = all.reduce((a, g) => a + g.rows.filter(x => x.gone && !D[x.r.sku]).length, 0), nDel = all.reduce((a, g) => a + g.rows.filter(x => (D[x.r.sku] || {}).decision === 'deleted').length, 0);
+  const c = ge('dupw-count'); if (c) c.textContent = (DUPW.loaded ? nDone + ' of ' + nAll + ' listings done (🗑 ' + nDel + ' deleted · ✓ ' + nGone + ' already gone from Amazon) · ' + todoN + ' ASIN' + (todoN === 1 ? '' : 's') + ' to do' : '⏳ loading…');
   if (!G.length) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">✅</div><h3>' + (f === 'todo' && !q ? 'All done — every listing is decided' : 'Nothing here') + '</h3></div>'; return; }
   const h = awdH, adm = typeof awdLblIsAdmin === 'function' && awdLblIsAdmin();
   out.innerHTML = G.map(g => { const as0 = JSON.stringify(g.asin).replace(/"/g, '&quot;'), r0 = g.rows[0].r, bb = typeof awdBrandOf === 'function' && awdBrandOf(r0.sku, r0);
     return '<div class="card dupw-card" data-asin="' + h(g.asin) + '" style="padding:10px 12px;margin-bottom:10px">'
     + '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b class="asin" style="font-size:13px">' + h(g.asin) + '</b><span style="font-size:12.5px;color:var(--gray-700)">' + h(g.name) + '</span>'
-    + '<span style="font-size:11px;font-weight:700;color:#7C3AED">' + g.rows.length + ' listings · ' + g.rows.filter(x => D[x.r.sku]).length + ' decided</span>'
+    + '<span style="font-size:11px;font-weight:700;color:#7C3AED">' + g.rows.length + ' listings · ' + g.rows.filter(x => fin(g, x)).length + ' done' + (g.known ? ' · ' + g.liveN + ' live on Amazon' : ' · ⏳ checking Amazon') + '</span>'
+    + (g.topOlder ? '<span style="font-size:11px;font-weight:700;color:#B45309">⚠ ' + h(g.topOlder) + ' sells more but is older — ✓ Keep it if it is the one we ship</span>' : '')
     // 🚫 brand approval needed for this ASIN (the listing got hacked) — the same mark as Recommendations: hidden there, left out of every export
     + (bb ? '<span class="dupw-brand" style="padding:2px 7px;border-radius:6px;background:#7C2D12;color:#fff;font-size:11px;font-weight:800">🚫 brand approval needed · ' + h(bb.by || '') + '</span> <a href="#" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ', true);setTimeout(renderDupWork,800);return false" style="font-size:11px">↩ Approved now</a>'
       : '<button class="btn btn-sm btn-secondary dupw-brandbtn" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ');setTimeout(renderDupWork,1500)" title="The listing got hacked (brand changed) — we can\'t send it in: hidden from Recommendations, left out of every export">🚫 Brand approval needed</button>')
     + (adm ? '<span class="mla" style="margin-left:auto"><button class="btn btn-sm dupw-amzdel" style="background:#991B1B;color:#fff" onclick="dupwDelete(' + as0 + ')">🗑 Delete the ticked on Amazon</button></span>' : '') + '</div>'
     + '<table style="margin-top:6px"><thead><tr>' + (adm ? '<th style="width:26px"></th>' : '') + '<th>SKU (listing)</th><th>📅 Made</th><th class="r">FBA</th><th class="r">Total at Amazon</th><th class="r">Sold 90d</th><th>What it looks like</th><th>Done?</th></tr></thead><tbody>'
     + g.rows.map(x => { const r = x.r, d = D[r.sku], sk = JSON.stringify(r.sku).replace(/"/g, '&quot;'), as = JSON.stringify(g.asin).replace(/"/g, '&quot;');
-      const tag = x.best ? '<span class="badge bg">⭐ sells most</span>' : x.dead ? '<span class="badge br">🗑 no sales, no stock</span>' : (r.totalNetwork || 0) > 0 ? '<span class="badge bo">⚠ ' + fn(r.totalNetwork) + ' at Amazon — sell / remove first</span>' : '<span class="badge by">no stock</span>';
+      const tag = x.gone ? '<span class="badge bgr">✓ already gone from Amazon</span>' : x.best ? '<span class="badge bg">⭐ the one we ship' + (g.why ? ' (' + h(g.why) + ')' : '') + '</span>' : x.dead ? '<span class="badge br">🗑 no sales, no stock</span>' : (r.totalNetwork || 0) > 0 ? '<span class="badge bo">⚠ ' + fn(r.totalNetwork) + ' at Amazon — sell / remove first</span>' : '<span class="badge by">no stock</span>';
+      if (x.gone && !d) return '<tr class="dupw-row dupw-gone" style="opacity:.5">' + (adm ? '<td></td>' : '') + '<td class="sku">' + h(r.sku) + '</td><td style="font-size:12px;white-space:nowrap">' + dupwMade(r.sku) + '</td><td class="r">' + fn(r.fbaFul || 0) + '</td><td class="r"><b>' + fn(r.totalNetwork || 0) + '</b></td><td class="r"><b>' + fn(r.sold90 || 0) + '</b></td><td>' + tag + '</td><td style="font-size:11px;color:var(--gray-500)">nothing to do</td></tr>';
       // 🗑 tick only a listing Amazon confirmed under EXACTLY this SKU, with no units at Amazon (another spelling could be the one we keep)
       const dz = DUPW.dates[r.sku] || {}, units = (r.totalNetwork || 0) + (r.fbaInb || 0), exact = dz.real === r.sku, canDel = adm && !d && exact && !(units > 0);
       const why = !adm ? '' : d ? '' : units > 0 ? 'units at Amazon' : !DUPW.dates[r.sku] ? '📅 not checked yet' : !dz.real ? 'not found on Amazon under this SKU — can\'t delete from here' : !exact ? 'Amazon has it as ' + dz.real + ' — another row' : '';
@@ -1809,7 +1835,7 @@ function dupAsinCsv() {
   const G = dupAsinGroups(); if (!G.length) { awd_planner_toast('Nothing to download — load the reports first', 'error'); return; }
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', L = [['ASIN', 'Product', 'SKU (listing)', 'FBA', 'On the way', 'AWD', 'Total at Amazon', 'Sold 90d', 'A day', 'What it looks like'].map(q).join(',')];
   G.forEach(g => g.rows.forEach(x => { const r = x.r; L.push([g.asin, g.name, r.sku, r.fbaFul || 0, (r.fcProc || 0) + (r.fcTrans || 0) + (r.fbaInb || 0), (r.awdAvail || 0) + (r.awdReserved || 0) + (r.awdOutbound || 0), r.totalNetwork || 0, r.sold90 || 0,
-    (+(r.dailySales || 0)).toFixed(1), x.best ? 'sells most' : x.dead ? 'no sales, no stock' : (r.totalNetwork || 0) > 0 ? 'units at Amazon - sell / remove first' : 'no stock'].map(q).join(',')); }));
+    (+(r.dailySales || 0)).toFixed(1), x.gone ? 'already gone from Amazon' : x.best ? 'the one we ship' : x.dead ? 'no sales, no stock' : (r.totalNetwork || 0) > 0 ? 'units at Amazon - sell / remove first' : 'no stock'].map(q).join(',')); }));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + L.join('\r\n')], { type: 'text/csv' })); a.download = 'same-asin-listings-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
 
@@ -1891,7 +1917,8 @@ function visRecs(){
     if(f==='warning'&&(r.netDays<=30||r.netDays>60))return false;
     if(f==='ok'&&(r.netDays<=60||r.netDays>120))return false;
     if(f==='soldout'&&!r.soldOut)return false;
-    {const bb0=typeof awdBrandOf==='function'&&awdBrandOf(r.sku,r);if(f==='brand'?!bb0:bb0)return false;} // 🚫 brand approval needed: not in the list (owner 2026-12-15)
+    {const bb0=typeof awdBrandOf==='function'&&awdBrandOf(r.sku,r);if(f==='brand'?!bb0:bb0)return false;}
+    if(typeof dupHideSku==='function'&&dupHideSku(r.sku))return false; // 🔁 only the listing we ship (owner 2026-12-15) // 🚫 brand approval needed: not in the list (owner 2026-12-15)
     return true;
   }).sort(awdRecSort);
 }
@@ -4597,6 +4624,7 @@ function renderRecs() {
   const q = ge('rec-q') ? ge('rec-q').value.toLowerCase() : '';
   const f = ge('rec-f') ? ge('rec-f').value : '';
 
+  dupHideSku._m = null; if (typeof DUPW !== 'undefined' && !DUPW.loaded && !DUPW.busy && typeof dupwLoad === 'function') dupwLoad(); // 🔁 which listing we ship
   const data = S.joined.filter(r => {
     if (DISC.skus.has(r.sku.toUpperCase())) return false;
     if (r.netDays >= 999 && r.recSend === 0) return false;
@@ -4609,6 +4637,7 @@ function renderRecs() {
     // can't send it in)": hidden; the 🚫 filter shows them (↩ Approved now puts one back)
     const bb0 = typeof awdBrandOf === 'function' && awdBrandOf(r.sku, r);
     if (f === 'brand') return !!bb0; if (bb0) return false;
+    if (dupHideSku(r.sku)) return false; // 🔁 one ASIN, 2+ listings: only the one we ship (owner 2026-12-15)
     return true;
   }).sort(awdRecSort);
   awdRecSold90Arrow();
@@ -4636,7 +4665,7 @@ function renderRecs() {
     const reoDisc = reorderDiscOf(r.sku);
     return `<tr${ws.status === 'awaiting' ? ' style="opacity:.75"' : ''}>
       <td><input type="checkbox" ${inB ? 'checked' : ''} onchange="togRec('${esc(r.sku)}',this.checked)"></td>
-      <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(r.sku, r) : ''}${r.sku}${reoDisc ? '<div class="awd-reo-disc" title="Discontinued in Reorder' + (reoDisc.note ? ': ' + awdH(reoDisc.note) : '') + '" style="font-size:10px;font-weight:700;color:#6b7280">🚫 discontinued — ship what we have, not reordered</div>' : ''}</td>
+      <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(r.sku, r) : ''}${r.sku}${typeof dupShipTag === 'function' ? dupShipTag(r.sku) : ''}${reoDisc ? '<div class="awd-reo-disc" title="Discontinued in Reorder' + (reoDisc.note ? ': ' + awdH(reoDisc.note) : '') + '" style="font-size:10px;font-weight:700;color:#6b7280">🚫 discontinued — ship what we have, not reordered</div>' : ''}</td>
       <td class="rec-name" style="font-size:12px;min-width:240px;max-width:360px;color:var(--gray-600)" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="asin">${r.asin||'—'}</td>
       <td>${db(r.netDays)}${awdDaysSub(r)}</td>

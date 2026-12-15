@@ -23617,6 +23617,8 @@ async function awdListingCleanup(request, url, env, session) {
   const b = await request.json().catch(() => ({}));
   if (Array.isArray(b.dates)) { // 📅 when each listing was made — from Amazon, a few a call (its rate limit), kept here
     const skus = [...new Set(b.dates.map(x => t(x, 80)).filter(Boolean))].slice(0, 2000), have = await datesOf(skus); // the SKU exactly as Amazon has it (case counts)
+    // ↻ Check Amazon again (owner 2026-12-15): anything read before that moment is asked again
+    const since = t(b.since, 30); if (since) Object.keys(have).forEach(k => { if (String(have[k].at || '') < since) delete have[k]; });
     const want = skus.filter(k => !have[k]), take = want.slice(0, 20), mid = env.AMAZON_MARKETPLACE_ID || 'ATVPDKIKX0DER', errors = [];
     if (take.length) {
       if (!env.AMAZON_SELLER_ID) return J({ ok: false, error: 'AMAZON_SELLER_ID not set', dates: have, left: want.length });
