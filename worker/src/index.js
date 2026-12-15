@@ -23691,15 +23691,21 @@ async function awdListingCleanup(request, url, env, session) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_cleanup_log (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT, asin TEXT, decision TEXT, note TEXT, by_user TEXT, at TEXT)').run();
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS amz_listing_dates (sku TEXT PRIMARY KEY, created TEXT, updated TEXT, status TEXT, asin TEXT, at TEXT)').run();
   await env.DB.prepare('ALTER TABLE amz_listing_dates ADD COLUMN real TEXT').run().catch(() => {}); // the SKU Amazon really has ('' = not found under any spelling)
+  // 🚚 Owner (2026-12-15): "is the listing showing FBM also? I only want FBA listings — I might accidentally delete the FBM listing". chan = how
+  // Amazon fulfils it now: 'FBA' / 'FBM' (we ship it ourselves) / '' (no offer). null = read before this was asked → asked again.
+  await env.DB.prepare('ALTER TABLE amz_listing_dates ADD COLUMN chan TEXT').run().catch(() => {});
   const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n), U = x => t(x, 80).toUpperCase(), now = new Date().toISOString(), who = t((session && (session.displayName || session.username)) || '?', 40);
   const datesOf = async skus => { const o = {}; for (let i = 0; i < skus.length; i += 90) { const c = skus.slice(i, i + 90);
-    (await d1All(env, `SELECT sku, created, updated, status, at, real FROM amz_listing_dates WHERE sku IN (${c.map(() => '?').join(',')})`, c).catch(() => [])).forEach(r => {
+    (await d1All(env, `SELECT sku, created, updated, status, at, real, chan FROM amz_listing_dates WHERE sku IN (${c.map(() => '?').join(',')})`, c).catch(() => [])).forEach(r => {
       // "not found" is asked again after a day (a listing can come back / a spelling can change)
       if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5)) return; // null = read before the other spellings were tried → ask again
-      o[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', at: r.at, real: r.real || '' }; }); } return o; };
+      if (r.real && r.chan == null) return; // 🚚 read before FBA / FBM was asked → ask again
+      o[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', at: r.at, real: r.real || '', chan: r.chan || '' }; }); } return o; };
+  // 🚚 FBA / FBM from Amazon's fulfillmentAvailability: DEFAULT = we ship it (FBM), AMAZON_* = FBA
+  const chanOf = fa => { const c = (fa || []).map(x => String((x && x.fulfillmentChannelCode) || '')).filter(Boolean); return c.some(x => x !== 'DEFAULT') ? 'FBA' : c.includes('DEFAULT') ? 'FBM' : ''; };
   if (request.method === 'GET') {
     const decisions = {}; (await d1All(env, 'SELECT * FROM amz_listing_cleanup', []).catch(() => [])).forEach(r => { decisions[r.sku] = { decision: r.decision || '', note: r.note || '', by: r.by_user || '', at: r.at || '', asin: r.asin || '' }; });
-    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status, real, at FROM amz_listing_dates', []).catch(() => [])).forEach(r => { if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5)) return; dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', real: r.real || '' }; });
+    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status, real, chan, at FROM amz_listing_dates', []).catch(() => [])).forEach(r => { if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5) || (r.real && r.chan == null)) return; dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', real: r.real || '', chan: r.chan || '' }; });
     return J({ ok: true, decisions, dates, log: await d1All(env, 'SELECT sku, asin, decision, note, by_user AS by, at FROM amz_listing_cleanup_log ORDER BY id DESC LIMIT 200', []).catch(() => []) });
   }
   const b = await request.json().catch(() => ({}));
@@ -23713,17 +23719,17 @@ async function awdListingCleanup(request, url, env, session) {
       let token = ''; try { token = await getAmazonToken(env); } catch (e) { return J({ ok: false, error: 'Amazon sign-in: ' + String(e.message || e).slice(0, 120), dates: have, left: want.length }); }
       // the report's SKU can differ from Amazon's by trailing dashes (=10 / =10- / =10--- — the same as /awd/amz-sku-check): the exact SKU first, then the
       // other spellings; real = the SKU Amazon really has (only an EXACT match can be deleted from here)
-      const one = async k => { const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(k)}?marketplaceIds=${mid}&includedData=summaries`, { headers: { 'x-amz-access-token': token } });
+      const one = async k => { const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(k)}?marketplaceIds=${mid}&includedData=summaries,fulfillmentAvailability`, { headers: { 'x-amz-access-token': token } });
         await new Promise(res => setTimeout(res, 220)); // Amazon allows ~5 a second
-        if (r.status === 429) throw new Error('busy'); const it = await r.json().catch(() => ({})); return { ok: r.ok && (it.summaries || []).length > 0, st: r.status, sm: (it.summaries || []).find(x => x.marketplaceId === mid) || (it.summaries || [])[0] || {} }; };
+        if (r.status === 429) throw new Error('busy'); const it = await r.json().catch(() => ({})); return { ok: r.ok && (it.summaries || []).length > 0, st: r.status, sm: (it.summaries || []).find(x => x.marketplaceId === mid) || (it.summaries || [])[0] || {}, chan: chanOf(it.fulfillmentAvailability) }; };
       for (const sku of take) {
         try {
           let a = await one(sku), real = a.ok ? sku : '';
           if (!a.ok && a.st === 404) { const base = sku.replace(/-+$/, ''); for (const v of [base, base + '-', base + '--', base + '---']) { if (v === sku) continue; const b2 = await one(v); if (b2.ok) { a = b2; real = v; break; } } }
-          const sm = a.sm, d = { created: real ? t(sm.createdDate, 30) : '', updated: real ? t(sm.lastUpdatedDate, 30) : '', real,
+          const sm = a.sm, d = { created: real ? t(sm.createdDate, 30) : '', updated: real ? t(sm.lastUpdatedDate, 30) : '', real, chan: real ? a.chan : '',
             status: real ? (real !== sku ? 'on Amazon as ' + real + ' · ' : '') + (sm.status || []).join(',').slice(0, 60) : a.st === 404 ? 'not found on Amazon' : 'error ' + a.st };
           if (!real && a.st !== 404) { errors.push(sku + ': Amazon error ' + a.st); continue; }
-          await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_dates (sku, created, updated, status, asin, at, real) VALUES (?,?,?,?,?,?,?)').bind(sku, d.created, d.updated, d.status, t(sm.asin, 20), now, real).run();
+          await env.DB.prepare('INSERT OR REPLACE INTO amz_listing_dates (sku, created, updated, status, asin, at, real, chan) VALUES (?,?,?,?,?,?,?,?)').bind(sku, d.created, d.updated, d.status, t(sm.asin, 20), now, real, d.chan).run();
           have[sku] = d;
         } catch (e) { errors.push(/busy/.test(e.message) ? 'Amazon busy — try again in a minute' : sku + ': ' + String(e.message || e).slice(0, 80)); if (/busy/.test(e.message)) break; }
       }
@@ -23748,6 +23754,15 @@ async function awdListingCleanup(request, url, env, session) {
       // only a listing Amazon confirmed under EXACTLY this SKU (never another spelling — it could be the one we keep)
       const dz = await env.DB.prepare('SELECT real FROM amz_listing_dates WHERE sku = ?').bind(x.sku).first().catch(() => null);
       if (!dz || dz.real !== x.sku) { res.push({ sku: x.sku, ok: false, error: dz && dz.real ? 'Amazon has it as ' + dz.real + ' (another row) — not deleted' : 'not confirmed on Amazon under this exact SKU — not deleted' }); continue; }
+      // 🚚 never an FBM listing (we ship it ourselves): Amazon is asked again right before, and anything not plainly FBA is left alone
+      let ch = '';
+      try { const g = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(x.sku)}?marketplaceIds=${mid}&includedData=fulfillmentAvailability`, { headers: { 'x-amz-access-token': token } });
+        ch = g.ok ? chanOf(((await g.json().catch(() => ({}))) || {}).fulfillmentAvailability) : g.status === 404 ? '' : 'error ' + g.status; } catch (e) { ch = 'error'; }
+      await new Promise(r0 => setTimeout(r0, 220));
+      if (ch === 'FBM') { await env.DB.prepare('UPDATE amz_listing_dates SET chan = ? WHERE sku = ?').bind('FBM', x.sku).run().catch(() => {});
+        await env.DB.prepare('INSERT INTO amz_listing_cleanup_log (sku, asin, decision, note, by_user, at) VALUES (?,?,?,?,?,?)').bind(x.sku, x.asin, 'delete refused', '🚚 FBM listing (we ship it ourselves) — not deleted', who, now).run();
+        res.push({ sku: x.sku, ok: false, error: '🚚 FBM listing (we ship it ourselves) — not deleted' }); continue; }
+      if (/^error/.test(ch)) { res.push({ sku: x.sku, ok: false, error: 'Could not check FBA / FBM with Amazon (' + ch + ') — not deleted, try again' }); continue; }
       let ok = false, msg = '';
       try {
         const r = await fetch(`https://sellingpartnerapi-na.amazon.com/listings/2021-08-01/items/${encodeURIComponent(env.AMAZON_SELLER_ID)}/${encodeURIComponent(x.sku)}?marketplaceIds=${mid}`, { method: 'DELETE', headers: { 'x-amz-access-token': token } });

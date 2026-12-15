@@ -19091,5 +19091,38 @@ console.log('\n🐞 SKU Mgr ☑ change all: rows with NO location change too (ow
   sq.exec("DELETE FROM master_list WHERE base_sku='81-6-2'");
 }
 
+console.log('\n🚚 Listing clean-up: only FBA listings — an FBM listing is never shown or deleted (owner 2026-12-15: "I might accidently delete the FBM listing")');
+{
+  const realF = globalThis.fetch, deleted = [];
+  const FA = { 'FB-1=10': [{ fulfillmentChannelCode: 'AMAZON_NA' }], 'FB-1=10-': [{ fulfillmentChannelCode: 'DEFAULT', quantity: 40 }], 'FB-1=10X': [] };
+  globalThis.fetch = async (u, o) => { u = String(u); const Jr = (x, st) => new Response(JSON.stringify(x), { status: st || 200 });
+    if (u.includes('o2/token') || u.includes('oauth2')) return Jr({ access_token: 't', expires_in: 3600 });
+    if (u.includes('/listings/2021-08-01/items/SELLERX/')) { const sku = decodeURIComponent(u.split('/items/SELLERX/')[1].split('?')[0]);
+      if (o && o.method === 'DELETE') { deleted.push(sku); return Jr({ status: 'ACCEPTED', submissionId: 's' }); }
+      return FA[sku] ? Jr({ summaries: [{ marketplaceId: 'ATVPDKIKX0DER', createdDate: '2022-08-13T00:00:00Z', status: ['BUYABLE'] }], fulfillmentAvailability: FA[sku] }) : Jr({ errors: [] }, 404); }
+    return realF(u, o); };
+  env.AMAZON_SELLER_ID = 'SELLERX'; env.AMAZON_REFRESH_TOKEN = env.AMAZON_REFRESH_TOKEN || 'r';
+  // a row read before FBA / FBM was asked (chan null) is asked again
+  sq.exec("CREATE TABLE IF NOT EXISTS amz_listing_dates (sku TEXT PRIMARY KEY, created TEXT, updated TEXT, status TEXT, asin TEXT, at TEXT)");
+  try { sq.exec("ALTER TABLE amz_listing_dates ADD COLUMN real TEXT"); } catch (e) {}
+  try { sq.exec("ALTER TABLE amz_listing_dates ADD COLUMN chan TEXT"); } catch (e) {}
+  sq.prepare("INSERT OR REPLACE INTO amz_listing_dates (sku, created, status, at, real, chan) VALUES ('FB-1=10-', '2022-08-13', 'BUYABLE', ?, 'FB-1=10-', NULL)").run(new Date().toISOString());
+  const d = await post('/awd/listing-cleanup', { dates: ['FB-1=10', 'FB-1=10-', 'FB-1=10X'] });
+  const del = await post('/awd/listing-cleanup', { deleteOnAmazon: [{ sku: 'FB-1=10-', asin: 'B0FBFBFBFB', units: 0 }, { sku: 'FB-1=10X', asin: 'B0FBFBFBFB', units: 0 }] });
+  const R = del.results || [], lg = sq.prepare("SELECT decision FROM amz_listing_cleanup_log WHERE sku='FB-1=10-'").get() || {};
+  check('Amazon says FB-1=10 FBA, FB-1=10- FBM (we ship it), FB-1=10X no offer; an old row with no FBA / FBM read is asked again; 🗑 Delete: the FBM one is refused ("🚚 FBM listing — not deleted", kept in the log), the other is deleted',
+    d.ok && d.dates['FB-1=10'].chan === 'FBA' && d.dates['FB-1=10-'].chan === 'FBM' && d.dates['FB-1=10X'].chan === '' && !R[0].ok && /FBM listing/.test(R[0].error) && R[1].ok && deleted.join() === 'FB-1=10X' && lg.decision === 'delete refused', { d: d.dates, R, deleted });
+  globalThis.fetch = realF; delete env.AMAZON_SELLER_ID;
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('// 🔁 for Recommendations / Add All Visible'));
+  const m = (sku, s90) => ({ sku, asin: 'B0FBFBFBFB', name: 'n', fbaFul: 0, totalNetwork: 0, sold90: s90 });
+  const DUPW = { dates: { 'FB-1=10': { real: 'FB-1=10', chan: 'FBA', created: '2025-11-20' }, 'FB-1=10-': { real: 'FB-1=10-', chan: 'FBM', created: '2022-08-13' }, 'FB-1=10X': { real: 'FB-1=10X', chan: '', created: '2022-08-13' } }, decisions: {} };
+  const G = new Function('S', 'DUPW', src + '; return dupAsinGroups();')({ joined: [m('FB-1=10', 5), m('FB-1=10-', 9), m('FB-1=10X', 0)] }, DUPW);
+  check('…the worklist / Same ASIN tabs: the FBM listing is not shown (FB-1=10 + FB-1=10X only); the count says how many FBM are not shown',
+    G.length === 1 && G[0].rows.map(x => x.r.sku).join() === 'FB-1=10,FB-1=10X' && /FBM listing' \+ \(nFbm === 1 \? '' : 's'\) \+ ' not shown \(only FBA here\)'/.test(ah), G.map(g => g.rows.map(x => x.r.sku)));
+  sq.exec('DELETE FROM amz_listing_cleanup; DELETE FROM amz_listing_cleanup_log; DELETE FROM amz_listing_dates');
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
