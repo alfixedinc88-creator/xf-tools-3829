@@ -11957,6 +11957,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       + '<span id="skumgr-bulk-msg" style="font-size:12.5px"></span></div></div>';
     box.innerHTML = h;
   };
+  function skumgrBulkName(id) { var r = (_skumgrRows || []).filter(function(x) { return x && x.id === id; })[0]; return r ? (r.part_num || '') + ' @ ' + (r.location || '') : '#' + id; }
   window.skumgrBulkGo = function() {
     var pl = skumgrBulkPlan(), msg = g('skumgr-bulk-msg'), btn = g('skumgr-bulk-go');
     if (pl.err) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = pl.err; } return; }
@@ -11965,7 +11966,11 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     if (btn) { btn.disabled = true; btn.textContent = '⏳ Saving…'; }
     var done = 0, bad = [], same = 0, shelf = 0, i = 0;
     var body = function(ch) { var o = { ids: ch }; if (pl.price != null) o.price = pl.price; if (pl.upc != null) o.unitsPerCase = pl.upc; if (pl.shelf) o.fixShelf = true; return JSON.stringify(o); };
+    // 🐞 5 rows a call (25 went over Cloudflare's limit — owner 2026-12-15: "only few listing change, some still stay at 1.83"); a row
+    // that still didn't save is sent again on its own once, and any left after that is named (search again → 🔎 Check shows them).
+    var retry = [], retried = false;
     var next = function() {
+      if (i >= ids.length && retry.length && !retried) { retried = true; ids = retry; retry = []; i = 0; bad = []; }
       if (i >= ids.length) {
         if (btn) btn.textContent = bad.length ? '⚠ Done with problems' : '✓ Done';
         var t = '✓ ' + done + ' row' + (done === 1 ? '' : 's') + ' changed' + (same ? ', ' + same + ' already had it' : '') + (shelf ? ', ' + (Math.round(shelf * 1000) / 1000) + ' cs on the shelf put at the new price' : '') + (bad.length ? ' · ✗ ' + bad.length + ' not saved: ' + bad.join('; ') : '');
@@ -11974,14 +11979,16 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         if (g('skumgr-search-inp') && g('skumgr-search-inp').value.trim()) skumgrSearch(); else if (typeof skumgrAutoLoad === 'function') { _skumgrAutoLoaded = false; skumgrAutoLoad(); }
         return;
       }
-      var ch = ids.slice(i, i + 25); i += 25;
-      if (msg) { msg.style.color = 'var(--text3)'; msg.textContent = 'Saving ' + Math.min(i, ids.length) + ' of ' + ids.length + '…'; }
+      var per = retried ? 1 : 5, ch = ids.slice(i, i + per); i += per;
+      if (msg) { msg.style.color = 'var(--text3)'; msg.textContent = (retried ? 'Trying again, ' : 'Saving ') + Math.min(i, ids.length) + ' of ' + ids.length + '…'; }
+      var miss = function(id, why) { if (!retried) retry.push(id); else bad.push(skumgrBulkName(id) + ' ' + (why || 'not saved')); };
       wFetch(W + '/inventory/sku-bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body(ch) })
         .then(function(r) { return r.json(); }).then(function(d) {
-          if (!d || !d.ok) { bad.push((d && d.error) || 'not saved'); }
-          else (d.rows || []).forEach(function(x) { if (!x.ok) bad.push((x.partNum || x.id) + ' ' + (x.error || '')); else if (x.same) same++; else { done++; shelf += x.shelfFixed || 0; } });
+          if (!d || !d.ok) ch.forEach(function(id) { miss(id, d && d.error); });
+          else { var got = {}; (d.rows || []).forEach(function(x) { got[x.id] = 1; if (!x.ok) miss(x.id, x.error); else if (x.same) same++; else { done++; shelf += x.shelfFixed || 0; } });
+            ch.forEach(function(id) { if (!got[id]) miss(id, 'no answer for this row'); }); }
           next();
-        }).catch(function() { bad.push(ch.length + ' row(s): no answer (WiFi?) — search again and check them'); next(); });
+        }).catch(function() { ch.forEach(function(id) { miss(id, 'no answer (WiFi?)'); }); next(); });
     };
     next();
   };
