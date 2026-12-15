@@ -19072,5 +19072,24 @@ console.log('\n🐞 SKU Mgr ☑ "the old price was a mistake": rows already at $
     /window\.skumgrBulkKeep = skumgrBulkKeep;/.test(ihx) && /cs on the shelf → \$' \+ f\(x\.np\)/.test(ihx), '');
 }
 
+console.log('\n🐞 SKU Mgr ☑ change all: rows with NO location change too (owner 2026-12-15, 23-6-2 screenshot: the "—" rows stayed at $1.83)');
+{
+  // A row with no Location (0 cases, left from an old order) was refused by the save ("partNum, location, cases required"), so the
+  // change skipped it and it kept $1.83. Now Price / Ea/Case change on those rows too, with their History line; cases stay the same.
+  const ins = sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, price, sheet_row) VALUES ('81-6-2','81-6-2','Pex',?,?,?,150,1.83,0)");
+  const ids = [['81-6-2=10', '', 0], ['81-6-2=10', 'C1=8-1-1', 4], ['81-6-2=25', '', 0], ['81-6-2=25', null, 0]].map(([pn, loc, cs]) => Number(ins.run(pn, loc, cs).lastInsertRowid));
+  const csB = sq.prepare("SELECT SUM(cases) c FROM master_list WHERE base_sku='81-6-2'").get().c;
+  const hB = sq.prepare("SELECT COUNT(*) n FROM inventory_log WHERE type='EDIT' AND part_num LIKE '81-6-2%'").get().n;
+  const d = await post('/inventory/sku-bulk', { ids, price: 0.83 });
+  const ml = sq.prepare("SELECT price, units_per_case u, SUM(cases) cs, COUNT(*) n FROM master_list WHERE base_sku='81-6-2' GROUP BY price, units_per_case").all();
+  const hA = sq.prepare("SELECT COUNT(*) n FROM inventory_log WHERE type='EDIT' AND part_num LIKE '81-6-2%' AND notes LIKE '%Price: 1.83 → 0.83%'").get().n;
+  check('4 rows (3 with no location) → all 4 at $0.83, Ea/Case 150 kept, cases 4 → 4, 4 History lines',
+    d.ok && d.changed === 4 && d.failed === 0 && ml.length === 1 && Math.abs(ml[0].price - 0.83) < 1e-9 && ml[0].u === 150 && ml[0].n === 4 && ml[0].cs === csB && csB === 4 && hA - 0 === 4 && hB === 0, { d, ml, hA });
+  const d2 = await post('/inventory/sku-bulk', { ids: ids.slice(0, 1), unitsPerCase: 140 });
+  const u = sq.prepare("SELECT units_per_case u, location FROM master_list WHERE id=?").get(ids[0]);
+  check('…Ea/Case on a no-location row changes too (location stays blank)', d2.ok && d2.changed === 1 && u.u === 140 && !String(u.location || '').trim(), { d2, u });
+  sq.exec("DELETE FROM master_list WHERE base_sku='81-6-2'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

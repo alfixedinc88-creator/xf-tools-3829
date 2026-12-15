@@ -18870,7 +18870,18 @@ async function inventorySkuBulk(request, env, session, ctx) {
     if (fixShelf) { await costTables(env); lay = ((await env.DB.prepare('SELECT id, cases, price FROM cost_layer WHERE part = ? AND location = ?').bind(_costKey(r.part_num), _costKey(r.location)).all()).results || [])
       .filter(l => !(parseFloat(l.price) > 0) || Math.abs(parseFloat(l.price) - newPrice) > 0.0005); }
     if (priceSame && upcSame && !lay.length) { out.push({ ...base, ok: true, same: true }); continue; }
-    if (!(priceSame && upcSame)) {
+    if (!(priceSame && upcSame) && !String(r.location || '').trim()) {
+      // 🐞 Owner (2026-12-15, 23-6-2 screenshot: the rows with no Location "—" stayed at $1.83): the ✏ Save path needs a location, so
+      // those rows were refused ("partNum, location, cases required"). Only Price / Ea/Case are written here; part #, spot (blank) and
+      // CASES are not touched. Same History EDIT line (part total before → after) and 💲 price record as a Save.
+      const tot = await skuMgrTotalsBefore(env, r.id, 0, r.part_num);
+      const up = await env.DB.prepare('UPDATE master_list SET price = ?, units_per_case = ?, updated_at = ? WHERE id = ?').bind(newPrice, newUpc, new Date().toISOString(), r.id).run();
+      if (!((up.meta && up.meta.changes) || up.changes)) { out.push({ ...base, ok: false, error: 'Row not found — search again' }); continue; }
+      if (!priceSame && newPrice > 0) await costSafe(() => priceLogAdd(env, { part: r.part_num, location: '', price: newPrice, oldPrice, source: 'SKU Mgr price edit', by: who }));
+      if (r.sheet_row > 0) { const sc = () => Promise.all([invSheetUpdate(env, `Master_List!J${r.sheet_row}:J${r.sheet_row}`, [[newUpc]]), invSheetUpdate(env, `Master_List!N${r.sheet_row}:N${r.sheet_row}`, [[newPrice]])]);
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(sc().catch(e => console.error('[Master_List sheet copy]', e.message))); else await sc().catch(() => {}); }
+      await skuMgrLogEdit(env, who, r, r.id, 0, tot, ctx).catch(e => console.error('[skumgr history]', e.message));
+    } else if (!(priceSame && upcSame)) {
       const body = { mode: 'update', d1Id: r.id, sheetRow: r.sheet_row || 0, partNum: r.part_num, location: r.location, cases: parseFloat(r.cases) || 0,
         name: r.name || '', sku: mlParent(r.part_num), unitsPerCase: newUpc, price: newPrice, vendor: r.vendor || '', prevNotes: r.prev_notes || '', editedBy: who };
       const res = await inventorySkuRow(new Request('https://x/inventory/sku-row', { method: 'POST', body: JSON.stringify(body) }), env, session, { fillUnpriced: true }, ctx);
