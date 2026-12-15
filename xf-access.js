@@ -464,7 +464,12 @@ document.addEventListener('input', function (e) {
       // 💲 Owner (2026-11-09): "added that to 'profit check' added one more tab for that"
       { key: 'pricetab', label: '💲 Change prices (Amazon)', sel: '#pf-tabbtn-price, #pf-tab-price', parts: [
         { key: 'priceapply', label: '💾 Change on Amazon (Admin / Owner — the server checks too)', sel: '#px-apply' },
-        { key: 'pricehist', label: '🕘 Price change history', sel: '#pf-tab-price .panel' } ] } ], parts: [
+        { key: 'pricehist', label: '🕘 Price change history', sel: '#pf-tab-price .panel' } ] },
+      // 🚰 Owner (2026-12-15): Amazon "Safe Drinking Water Act" documents on 2796 listings — find them, group by part #, download
+      { key: 'sdwa', label: '🚰 Drinking water (Amazon)', sel: '#pf-tabbtn-sdwa, #pf-tab-sdwa', parts: [
+        { key: 'sdwafind', label: '1 · Find them (🔎 Amazon check / 📋 paste)', sel: '#sd-find' },
+        { key: 'sdwadl', label: '⬇ Downloads', sel: '#sd-dl-parts, #sd-dl-asins' },
+        { key: 'sdwahist', label: '🕘 History', sel: '#sd-hist' } ] } ], parts: [
       { key: 'cards', label: 'Summary cards', sel: '#pf-cards' },
       { key: 'notes', label: 'Notes', sel: '#pf-notes' },
       { key: 'table', label: 'Listings table', sel: '#pf-app .tablewrap' },

@@ -18981,6 +18981,73 @@ console.log('\n🐞 SKU Mgr ☑ Tick all 42 rows → price 1.83 → 0.83: EVERY 
     && sq.prepare("SELECT SUM(cases) t FROM master_list WHERE base_sku='77-6-2'").get().t === casesB, { at083, hist, sizes, flash });
 }
 
+// 🚰 Owner (2026-12-15): Amazon "Safe Drinking Water Act: Food and Product Safety Issues" on 2796 listings, Seller Central has no download —
+// "connect to it, find them, group them (we sell the same product in 1, 2, 5, 10 packs), and download it".
+console.log('\n🚰 Drinking water (Amazon): find the listings, group them by part #, keep each step, download');
+{
+  const { readFileSync: rfS } = await import('node:fs');
+  const realFetch = globalThis.fetch, asked = [];
+  await get('/amazon/prices'); // makes the listings tables
+  sq.exec(`DELETE FROM amz_price_list; INSERT INTO amz_price_list (sku, asin, title, price, qty, channel, status, loaded_at) VALUES
+    ('923-1-1=10-X','B0SDWA0001','10 Pex Ball Valve',9.99,5,'DEFAULT','Active','2026-12-15T10:00:00Z'), ('923-1-1=10X','B0SDWA0001','10 Pex Ball Valve',9.99,5,'AMAZON_NA','Active','2026-12-15T10:00:00Z'),
+    ('923-1-1=2','B0SDWA0002','2 Pex Ball Valve',4.99,5,'DEFAULT','Active','2026-12-15T10:00:00Z'), ('923-1-1=5-','B0SDWA0003','5 Pex Ball Valve',6.99,5,'DEFAULT','Active','2026-12-15T10:00:00Z'),
+    ('924-4-7=2-','B0SDWA0004','2 Pex Adapter',3.99,5,'DEFAULT','Active','2026-12-15T10:00:00Z'), ('99-9-9=1','B0SDWA0005','Hose clamp',2.99,5,'DEFAULT','Active','2026-12-15T10:00:00Z')`);
+  sq.prepare("INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case, vendor) VALUES ('923-1-1','pex valve','923-1-1=10','C1=1-1-1',0,10,'JQ')").run();
+  const sdwaIssue = { code: '99300', severity: 'ERROR', message: 'Safe Drinking Water Act: Food and Product Safety Issues — documents required', categories: ['INVALID_ATTRIBUTE'] };
+  globalThis.fetch = async (u, o) => { u = String(u); const J = (x, st) => new Response(JSON.stringify(x), { status: st || 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('api.amazon.com/auth/o2/token')) return J({ access_token: 'amz', expires_in: 3600 });
+    const m = /\/listings\/2021-08-01\/items\/SELLER1\/([^?]+)/.exec(u);
+    if (m) { const sku = decodeURIComponent(m[1]); asked.push(sku); const asin = (sq.prepare('SELECT asin FROM amz_price_list WHERE sku = ?').get(sku) || {}).asin || '';
+      return J({ sku, summaries: [{ asin, itemName: 't ' + sku, marketplaceId: 'ATVPDKIKX0DER' }], issues: /^923-1-1=(10|2)/.test(sku) ? [sdwaIssue, { code: '1', severity: 'WARNING', message: 'Missing bullet' }] : [{ code: '1', severity: 'WARNING', message: 'Missing bullet' }] }); }
+    return new Response('{}', { status: 401 }); };
+  const s0 = env.AMAZON_SELLER_ID; env.AMAZON_SELLER_ID = 'SELLER1';
+  try {
+    const t = await post('/amazon/sdwa-scan', { skus: ['923-1-1=2'], test: true });
+    const all6 = ['923-1-1=10-X', '923-1-1=10X', '923-1-1=2', '923-1-1=5-', '924-4-7=2-', '99-9-9=1'];
+    const sc = await post('/amazon/sdwa-scan', { skus: all6 }), n1 = asked.length;
+    const sc2 = await post('/amazon/sdwa-scan', { skus: all6 }), n2 = asked.length;
+    check('🔎 Amazon check: 🧪 one SKU shows Amazon\'s issues (nothing saved); every listing → 923-1-1=10-X, =10X, =2 found (the issue names the Safe Drinking Water Act), the others not; asked again within 3 days → not asked Amazon again',
+      t.ok && t.info['923-1-1=2'].hit && t.info['923-1-1=2'].issues.length === 2 && sc.ok && ['923-1-1=10-X', '923-1-1=10X', '923-1-1=2'].every(k => sc.info[k].hit) && !sc.info['923-1-1=5-'].hit && !sc.info['99-9-9=1'].hit
+      && n1 === 7 && n2 === n1 && sc2.info['923-1-1=2'].skipped, { t, sc, n1, n2 });
+    // 📋 pasted from Seller Central: 923-1-1=5- (the API did not show it) and 924-4-7=2- with at-risk sales; an ASIN not on our listings keeps the SKU shown
+    const pz = await post('/amazon/sdwa-paste', { items: [{ asin: 'B0SDWA0003', sku: '923-1-1=5-', title: '5 Pex Ball Valve', risk: 1200, due: 'Feb 10, 2027' },
+      { asin: 'B0SDWA0004', sku: '924-4-7=2-', risk: 9776, due: 'Feb 10, 2027' }, { asin: 'B0SDWA0001', sku: '923-1-1=10-X', risk: 4625 }, { asin: 'B0SDWAZZZZ', sku: '925-1-5=10X', risk: 100 }] });
+    const pz2 = await post('/amazon/sdwa-paste', { items: [{ asin: 'B0SDWA0004', sku: '924-4-7=2-', risk: 9776 }] });
+    const d = await get('/amazon/sdwa'), by = {}; d.rows.forEach(r => { (by[r.parent] = by[r.parent] || []).push(r); });
+    const p1 = by['923-1-1'] || [], asinsAll = new Set(d.rows.map(r => r.asin));
+    check('📋 paste: 4 ASINs → 5 SKUs (B0SDWA0001 has 2 SKUs on our listings, both marked); the same rows pasted again are not counted twice',
+      pz.ok && pz.added === 4 && pz.skus === 5 && pz.noListing === 1 && pz2.ok && d.rows.length === 6 && d.rows.filter(r => r.sku === '924-4-7=2-').length === 1, { pz, pz2, n: d.rows.length });
+    check('grouped by part #: 923-1-1 = 4 SKUs, 3 ASINs, packs 10-X / 10X / 2 / 5 (trailing "-" off), vendor JQ from SKU Mgr (#1 to a non-owner); 924-4-7 = 1; 925-1-5 = 1; 99-9-9 not in it; 5 ASINs in all = 3 + 1 + 1 ✅',
+      p1.length === 4 && new Set(p1.map(r => r.asin)).size === 3 && p1.every(r => r.vendor === '#1') && p1.map(r => r.pack).sort().join(',') === '10-X,10X,2,5'
+      && (by['924-4-7'] || []).length === 1 && (by['925-1-5'] || []).length === 1 && !by['99-9-9'] && asinsAll.size === 5
+      && p1.find(r => r.sku === '923-1-1=10-X').api && p1.find(r => r.sku === '923-1-1=10-X').pasted && p1.find(r => r.sku === '923-1-1=5-').pasted && !p1.find(r => r.sku === '923-1-1=5-').api, { by });
+    // the page groups the same way: at-risk sales once per ASIN (both SKUs of B0SDWA0001 carry $4,625 → counted once)
+    const pf = rfS(fileURLToPath(new URL('../profit.html', import.meta.url)), 'utf8');
+    const G = new Function(pf.slice(pf.indexOf('function sdIsPart('), pf.indexOf('function sdShown(')) + 'return sdGroups;')()(d.rows, d.groups);
+    const g1 = G.find(g => g.parent === '923-1-1');
+    check('page: one row per part # (3), 923-1-1 at-risk $5,825 = $4,625 + $1,200 (B0SDWA0001 once, not twice), ASINs 3 + 1 + 1 = 5 ✅ match',
+      G.length === 3 && g1.risk === 5825 && g1.nAsin === 3 && G.reduce((a, g) => a + g.nAsin, 0) === 5 && G[0].parent === '924-4-7', G.map(g => [g.parent, g.risk, g.nAsin]));
+    const st1 = await post('/amazon/sdwa-step', { parent: '923-1-1', step: 'asked', note: 'JQ asked 12/15', _requestId: 'sdwa-t1' });
+    const st1b = await post('/amazon/sdwa-step', { parent: '923-1-1', step: 'asked', note: 'JQ asked 12/15', _requestId: 'sdwa-t1' });
+    const bad = await post('/amazon/sdwa-step', { parent: '923-1-1', step: 'whatever' });
+    const d2 = await get('/amazon/sdwa'), lg = d2.log.filter(x => x.parent === '923-1-1');
+    check('step: 923-1-1 To do → Asked the vendor + note, kept with who (TS) / when in 🕘 History; sent twice (same request) → kept once; an unknown step refused',
+      st1.ok && st1b.ok && d2.groups['923-1-1'].step === 'asked' && d2.groups['923-1-1'].by === 'TS' && lg.length === 1 && /To do → Asked the vendor/.test(lg[0].what) && bad.ok === false, { st1, lg });
+    const P = new Function(pf.slice(pf.indexOf('function sdParse('), pf.indexOf('window.sdPaste')) + 'return sdParse;')();
+    const txt = 'Reason\tDate\tWhat was impacted?\nSafe Drinking Water Act: Food and Product Safety Issues\nReview details\n\tDec 12, 2026\tXFITTING 10 Pieces 1" Pex Ball Valve, 23-1-1=10X (10 Packs)\nASIN B0CC114BGF\nSKU: 23-1-1=10-X +1\t$4,625\tListing Protected\nAddress by Feb 10, 2027 in 57 days\tNo impact\n'
+      + 'Safe Drinking Water Act: Food and Product Safety Issues\nReview details\n\tDec 12, 2026\t2 Pack XFITTING 3/4" Pex x 1" Male NPT Adapter\nASIN B09J971GGC\nSKU: 24-4-7=2- +1\t$9,776\tListing Protected\nAddress by Feb 10, 2027 in 57 days\n';
+    const pr = P(txt);
+    check('page: the text copied from Seller Central → ASIN, SKU, title, at-risk sales, "Address by" for each row',
+      pr.length === 2 && pr[0].asin === 'B0CC114BGF' && pr[0].sku === '23-1-1=10-X' && pr[0].risk === 4625 && pr[0].due === 'Feb 10, 2027' && /Pex Ball Valve/.test(pr[0].title) && pr[1].risk === 9776, pr);
+    const xa = rfS(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+    check('…a 🧩 Pages & Tabs check mark for the tab (Profit Check → 🚰 Drinking water), management only on the server', /key: 'sdwa', label: '🚰 Drinking water \(Amazon\)', sel: '#pf-tabbtn-sdwa, #pf-tab-sdwa'/.test(xa)
+      && /async function amazonSdwaStep\(request, env, session\) \{\n  if \(!apxMgmt\(session\)\)/.test(rfS(workerPath, 'utf8')), null);
+  } finally {
+    globalThis.fetch = realFetch; if (s0 === undefined) delete env.AMAZON_SELLER_ID; else env.AMAZON_SELLER_ID = s0;
+    sq.exec("DELETE FROM amz_price_list; DELETE FROM amz_sdwa; DELETE FROM amz_sdwa_grp; DELETE FROM amz_sdwa_log; DELETE FROM master_list WHERE base_sku = '923-1-1'");
+  }
+}
+
 console.log('\n🐞 SKU Mgr ☑ "the old price was a mistake": rows already at $0.83 still get their shelf cases fixed (owner 2026-12-15: "change all the 1.83 to 0.83, but still not change it")');
 {
   // The first try changed the rows' price; their cases on the shelf stayed "@ $1.830". Trying again counted those rows as "already"
