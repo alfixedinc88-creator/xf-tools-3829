@@ -18858,5 +18858,66 @@ console.log('\n🗑 AWD Planner → Listing clean-up worklist: 📅 when each li
   sq.exec('DELETE FROM amz_listing_cleanup; DELETE FROM amz_listing_cleanup_log; DELETE FROM amz_listing_dates');
 }
 
+console.log('\n☑ SKU Mgr: tick many rows → change Price / Ea/Case at once (owner 2026-12-15: "23-6-2 … price 0.8327, our system showing 1.83 … instead of one by one")');
+{
+  const ins = (pn, loc, cs, ea) => Number(sq.prepare("INSERT INTO master_list (sku, base_sku, name, part_num, location, cases, units_per_case, price, sheet_row) VALUES ('23-6-2','23-6-2','Pex',?,?,?,?,1.83,0)").run(pn, loc, cs, ea).lastInsertRowid);
+  const A = ins('23-6-2=10', 'C1=9-9-1', 5, 100), B = ins('23-6-2=10X', 'C1=9-9-2', 3, 100), C = ins('23-6-2=5', 'BARN=9-9-3', 4, 50);
+  const ids = [A, B, C], rowsOf = () => ids.map(id => sq.prepare('SELECT cases, units_per_case u, price FROM master_list WHERE id=?').get(id));
+  const whB = shelf(), partB = sq.prepare("SELECT SUM(cases) t FROM master_list WHERE base_sku='23-6-2'").get().t, pcsB = rowsOf().reduce((t, r) => t + r.cases * r.u, 0);
+  const logN = () => sq.prepare("SELECT COUNT(*) n FROM inventory_log WHERE type='EDIT' AND part_num LIKE '23-6-2%' AND notes LIKE '[SKU MGR EDIT]%'").get().n;
+  const l0 = logN();
+  const d = await post('/inventory/sku-bulk', { ids, price: 0.8327 });
+  const R = rowsOf();
+  check('3 ticked rows (3 pack sizes, 2 areas) → Price $1.83 → $0.8327 on all, in one go', d.ok && d.changed === 3 && R.every(r => Math.abs(r.price - 0.8327) < 1e-9), d);
+  check('…cases and Ea/Case not touched: cases 5 / 3 / 4 · Ea/Case 100 / 100 / 50 (part total ' + partB + ' → ' + sq.prepare("SELECT SUM(cases) t FROM master_list WHERE base_sku='23-6-2'").get().t + ', whole inventory ' + whB + ' → ' + shelf() + ')',
+    R.map(r => r.cases).join() === '5,3,4' && R.map(r => r.u).join() === '100,100,50' && shelf() === whB, R);
+  const L = sq.prepare("SELECT notes, initials, total_before b, total_after a FROM inventory_log WHERE type='EDIT' AND part_num LIKE '23-6-2%' AND notes LIKE '[SKU MGR EDIT]%' ORDER BY id DESC LIMIT 3").all();
+  check('…each row has its own History line (who, Price: 1.83 → 0.8327, part total before = after)', logN() - l0 === 3 && L.every(l => /Price: 1\.83 → 0\.8327/.test(l.notes) && l.initials && l.b === l.a), L);
+  // A Stock Out after the search: the bulk change reads the cases fresh — never puts the old number back.
+  sq.prepare('UPDATE master_list SET cases = 2 WHERE id = ?').run(A);
+  const d2 = await post('/inventory/sku-bulk', { ids: [A, B], unitsPerCase: 120 });
+  const R2 = rowsOf();
+  check('Ea/Case 100 → 120 on 2 rows: a Stock Out that landed after the search stays (cases 2, not put back to 5); price kept', d2.ok && d2.changed === 2 && R2[0].cases === 2 && R2[0].u === 120 && R2[1].u === 120 && R2[2].u === 50 && Math.abs(R2[0].price - 0.8327) < 1e-9, R2);
+  const pcsA = R2.reduce((t, r) => t + r.cases * r.u, 0);
+  check('…pieces = cases × Ea/Case: (2×120) + (3×120) + (4×50) = ' + pcsA + ' (was ' + pcsB + ' with 5 cases at 100)', pcsA === 2 * 120 + 3 * 120 + 4 * 50, pcsA);
+  const d3 = await post('/inventory/sku-bulk', { ids: [A, B], unitsPerCase: 120 });
+  check('the same change again: "already had it", nothing written', d3.ok && d3.changed === 0 && d3.same === 2, d3);
+  // "The old price was a mistake": Owner only; the cases already on the shelf at the old price get the new one too.
+  sq.exec("CREATE TABLE IF NOT EXISTS cost_layer (id INTEGER PRIMARY KEY AUTOINCREMENT, part TEXT NOT NULL, location TEXT NOT NULL, cases REAL NOT NULL, price REAL, received_at TEXT NOT NULL, source TEXT, title TEXT)");
+  sq.prepare("UPDATE master_list SET price = 1.83 WHERE id = ?").run(C);
+  sq.prepare("DELETE FROM cost_layer WHERE part = '23-6-2=5'").run();
+  sq.prepare("INSERT INTO cost_layer (part, location, cases, price, received_at, source) VALUES ('23-6-2=5','BARN=9-9-3',4,1.83,'2026-11-01','received')").run();
+  const notOwner = await post('/inventory/sku-bulk', { ids: [C], price: 0.8327, fixShelf: true });
+  const uid = sq.prepare("SELECT id FROM cred_users WHERE username='tester'").get().id, hadOwner = !!sq.prepare("SELECT 1 x FROM cred_user_roles WHERE user_id=? AND role='owner'").get(uid);
+  if (!hadOwner) sq.prepare("INSERT INTO cred_user_roles (user_id, role) VALUES (?, 'owner')").run(uid);
+  let d4; try { d4 = await post('/inventory/sku-bulk', { ids: [C], price: 0.8327, fixShelf: true }); } finally { if (!hadOwner) sq.prepare("DELETE FROM cred_user_roles WHERE user_id=? AND role='owner'").run(uid); }
+  const lay = sq.prepare("SELECT SUM(cases) cs, MIN(price) lo, MAX(price) hi FROM cost_layer WHERE part='23-6-2=5' AND location='BARN=9-9-3'").get();
+  const plog = sq.prepare("SELECT source, old_price, price FROM part_price_log WHERE part='23-6-2=5' ORDER BY id DESC LIMIT 1").get();
+  check('"old price was a mistake" is Owner only (403); for the Owner the 4 cases already on the shelf go $1.83 → $0.8327 too, kept in 💲 Price history',
+    notOwner.ok === false && notOwner.error && d4.ok && d4.rows[0].shelfFixed === 4 && lay.cs === 4 && Math.abs(lay.lo - 0.8327) < 1e-9 && Math.abs(lay.hi - 0.8327) < 1e-9 && plog && plog.source === 'Wrong price fixed' && rowsOf()[2].cases === 4, { notOwner, d4, lay, plog });
+  const e1 = await post('/inventory/sku-bulk', { ids }), e2 = await post('/inventory/sku-bulk', { ids: Array.from({ length: 26 }, (_, i) => i + 1), price: 1 }), e3 = await post('/inventory/sku-bulk', { ids, price: -1 });
+  check('refused: nothing typed / more than 25 rows a call / below 0', !e1.ok && !e2.ok && !e3.ok, [e1.error, e2.error, e3.error]);
+  const unauth = await call('/inventory/sku-bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, price: 5 }) });
+  check('…and nobody without a sign-in can use it (prices unchanged)', unauth.status === 401 && rowsOf().every(r => Math.abs(r.price - 0.8327) < 1e-9), unauth.status);
+  // The page: a tick box in each row's Part # cell (the table keeps its 10 columns), ☑ Tick all rows of the search, 🔎 Check → ✓ Change.
+  const ih2 = (await import('node:fs')).readFileSync(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const i0 = ih2.indexOf('var _skumgrSel = {}'), i1 = ih2.indexOf('window.skumgrBulkGo = function()');
+  const els = {}, el = id => els[id] || (els[id] = { id, innerHTML: '', value: '', checked: false, style: {}, disabled: false, textContent: '' });
+  const ctx = { rows: [{ id: 1, part_num: '23-6-2=10', location: 'C1=9-9-1', cases: 5, units_per_case: 100, price: 1.83 }, { id: 2, part_num: '23-6-2=5', location: 'BARN=9-9-3', cases: 4, units_per_case: 50, price: 1.83 }, { id: 3, part_num: '30-3-4=10X', location: 'C2=1-1-1', cases: 1, units_per_case: 10, price: 0.5 }] };
+  const page = new Function('g', 'invEsc', 'INV_CRED_USER', 'document', '_skumgrRows', ih2.slice(i0, i1) + '; return { skumgrTickHtml, skumgrBulkBar, skumgrTick: window.skumgrTick, skumgrBulkAll: window.skumgrBulkAll, skumgrBulkCheck: window.skumgrBulkCheck, skumgrBulkKeep };');
+  globalThis.window = globalThis.window || {};
+  const P = page(el, x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), { roles: ['mgmt'] }, { querySelectorAll: () => [] }, ctx.rows);
+  P.skumgrBulkBar(); const bar0 = el('skumgr-bulk').innerHTML;
+  P.skumgrTick(1, true); P.skumgrTick(2, true);
+  const bar1 = el('skumgr-bulk').innerHTML;
+  el('skumgr-bulk-price').value = '0.8327'; P.skumgrBulkCheck(); const prev = el('skumgr-bulk-prev').innerHTML;
+  P.skumgrBulkAll(true); const bar2 = el('skumgr-bulk').innerHTML;
+  check('page: a tick box in each row\'s Part # cell; "☑ Tick all 3 rows of this search"; 2 ticked → Price box → 🔎 Check lists both rows $1.83 → $0.8327, "Cases are not changed", ✓ Change 2 rows; Tick all → 3 ticked',
+    /class="skumgr-tick"/.test(P.skumgrTickHtml(ctx.rows[0])) && /Tick all 3 rows of this search/.test(bar0) && /0 ticked/.test(bar0) && !/skumgr-bulk-price/.test(bar0)
+    && /2 ticked/.test(bar1) && /id="skumgr-bulk-price"/.test(bar1) && !/skumgr-bulk-shelf/.test(bar1)
+    && (prev.match(/class="skumgr-bulk-line"/g) || []).length === 2 && /\$1\.83<\/s> → <b[^>]*>\$0\.8327/.test(prev) && /Cases are not changed/.test(prev) && /✓ Change 2 rows/.test(prev) && !/30-3-4/.test(prev)
+    && /3 ticked/.test(bar2) && /skumgrTickHtml\(row\) \+ \(row\.part_num\|\|''\)/.test(ih2) && /'<div id="skumgr-bulk"/.test(ih2), { bar0, bar1, prev: prev.slice(0, 300), bar2 });
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

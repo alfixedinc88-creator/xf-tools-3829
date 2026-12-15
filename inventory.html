@@ -11819,7 +11819,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       + '<select onchange="skumgrSetPerPage(this.value)" style="padding:4px 8px;border:1.5px solid var(--border);border-radius:6px;font-size:12px;background:var(--bg);color:var(--text)">' + perPageOptions + '</select>'
       + '</div>'
       + '<div style="display:flex;gap:4px;align-items:center;margin-bottom:8px;flex-wrap:wrap">' + prevBtn + pageNums + nextBtn + '</div>';
-    var html = pageBarHtml;
+    var html = '<div id="skumgr-bulk" style="margin-bottom:8px"></div>' + pageBarHtml;
     html += '<div style="overflow-x:auto;border:1.5px solid var(--border);border-radius:10px">';
     html += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
     var sortableThS = thS + 'cursor:pointer;user-select:none';
@@ -11840,7 +11840,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       var td = 'padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle;';
       var bg = idx % 2 === 0 ? 'var(--bg)' : 'var(--bg2)';
       html += '<tr id="skumgr-view-row-' + idx + '" style="background:' + bg + '">'
-        + '<td style="' + td + 'font-family:var(--mono);font-weight:700;white-space:nowrap">' + (row.part_num||'') + '</td>'
+        + '<td style="' + td + 'font-family:var(--mono);font-weight:700;white-space:nowrap">' + skumgrTickHtml(row) + (row.part_num||'') + '</td>'
         + '<td style="' + td + 'color:var(--text2);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (row.name||'—') + '</td>'
         + '<td style="' + td + 'font-family:var(--mono);white-space:nowrap">' + skumgrLocCell(row.location) + '</td>'
         + '<td id="skumgr-got-' + idx + '" style="' + td + 'font-size:11px;color:var(--text3);min-width:130px">…</td>'
@@ -11874,8 +11874,117 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     // to the next page.
     html += '<div style="margin-top:10px">' + pageBarHtml + '</div>';
     res.innerHTML = html;
+    skumgrBulkBar();
     skumgrLoadArrivals(pageRows);
   }
+  // ☑ Change many rows at once (owner 2026-12-15: "search, tick all the ones I want to change and change it like Price and Ea/Case at
+  // once … 23-6-2 instead of the price 0.8327 our system showing 1.83 … instead of one by one"). Tick rows (or all rows of the search),
+  // type the new Price and / or Ea/Case (blank = left as it is) → 🔎 Check shows every row old → new (and pieces before → after
+  // when Ea/Case changes) → ✓ Change them. Each row is saved like ✏ Edit → Save (its own History line); cases are never touched.
+  var _skumgrSel = {}, _skumgrBulkV = { price: '', upc: '', shelf: false };
+  function skumgrIsOwner() { return !!(INV_CRED_USER && INV_CRED_USER.roles && INV_CRED_USER.roles.indexOf('owner') >= 0); }
+  function skumgrTickHtml(row) {
+    if (!row || !row.id) return '';
+    return '<input type="checkbox" class="skumgr-tick" title="Tick to change Price / Ea/Case of many rows at once" ' + (_skumgrSel[row.id] ? 'checked ' : '')
+      + 'onclick="event.stopPropagation()" onchange="skumgrTick(' + (+row.id) + ',this.checked)" style="width:16px;height:16px;margin:0 6px 0 0;vertical-align:middle;cursor:pointer">';
+  }
+  function skumgrBulkKeep() {
+    var a = g('skumgr-bulk-price'), b = g('skumgr-bulk-upc'), c = g('skumgr-bulk-shelf');
+    if (a) _skumgrBulkV.price = a.value; if (b) _skumgrBulkV.upc = b.value; if (c) _skumgrBulkV.shelf = c.checked;
+  }
+  function skumgrSelRows() { return (_skumgrRows || []).filter(function(r) { return r && r.id && _skumgrSel[r.id]; }); }
+  window.skumgrBulkBar = skumgrBulkBar;
+  function skumgrBulkBar() {
+    var box = g('skumgr-bulk'); if (!box) return;
+    skumgrBulkKeep();
+    var ids = {}; (_skumgrRows || []).forEach(function(r) { if (r && r.id) ids[r.id] = 1; });
+    Object.keys(_skumgrSel).forEach(function(k) { if (!ids[k]) delete _skumgrSel[k]; }); // only rows of this search
+    var all = Object.keys(ids).length, n = skumgrSelRows().length, e = invEsc;
+    var inp = function(id, v, ph) { return '<input id="' + id + '" type="number" step="any" min="0" inputmode="decimal" value="' + e(v) + '" placeholder="' + ph + '" oninput="skumgrBulkKeep();var p=document.getElementById(\'skumgr-bulk-prev\');if(p)p.innerHTML=\'\'" style="width:96px;padding:6px 8px;border:1.5px solid var(--border);border-radius:7px;font-size:13px;font-family:var(--mono);background:var(--bg);color:var(--text)">'; };
+    var h = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1.5px solid ' + (n ? 'var(--accent)' : 'var(--border)') + ';border-radius:10px;background:var(--bg2);font-size:12.5px">'
+      + '<label style="display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer"><input type="checkbox" id="skumgr-bulk-all" ' + (all && n === all ? 'checked ' : '') + 'onchange="skumgrBulkAll(this.checked)" style="width:16px;height:16px"> ☑ Tick all ' + all + ' row' + (all === 1 ? '' : 's') + ' of this search</label>'
+      + '<span style="color:' + (n ? 'var(--accent)' : 'var(--text3)') + ';font-weight:700">' + n + ' ticked</span>';
+    if (n) h += '<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">Change them all → Price $/pc ' + inp('skumgr-bulk-price', _skumgrBulkV.price, 'as it is')
+      + ' Ea/Case ' + inp('skumgr-bulk-upc', _skumgrBulkV.upc, 'as it is') + '</span>'
+      + (skumgrIsOwner() ? '<label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Owner only: like ✏️ Fix a wrong price — the cases already on the shelf at the old price get the new price too"><input type="checkbox" id="skumgr-bulk-shelf" ' + (_skumgrBulkV.shelf ? 'checked ' : '') + 'onchange="skumgrBulkKeep()"> The old price was a mistake — the cases already on the shelf get the new price too</label>' : '')
+      + '<button type="button" onclick="skumgrBulkCheck()" style="padding:6px 14px;border:none;border-radius:7px;background:var(--accent);color:#fff;font-weight:700;cursor:pointer">🔎 Check</button>'
+      + '<button type="button" onclick="skumgrBulkAll(false)" style="padding:6px 12px;border:1.5px solid var(--border);border-radius:7px;background:var(--bg3);color:var(--text2);cursor:pointer">Untick all</button>';
+    h += '</div><div id="skumgr-bulk-prev" style="margin-top:6px"></div>';
+    box.innerHTML = h;
+  }
+  window.skumgrTick = function(id, on) { if (on) _skumgrSel[id] = 1; else delete _skumgrSel[id]; skumgrBulkBar(); };
+  window.skumgrBulkAll = function(on) {
+    _skumgrSel = {}; if (on) (_skumgrRows || []).forEach(function(r) { if (r && r.id) _skumgrSel[r.id] = 1; });
+    document.querySelectorAll('#skumgr-results .skumgr-tick').forEach(function(c) { c.checked = !!on; });
+    skumgrBulkBar();
+  };
+  function skumgrBulkPlan() {
+    skumgrBulkKeep();
+    var P = String(_skumgrBulkV.price).trim(), U = String(_skumgrBulkV.upc).trim();
+    var price = P === '' ? null : parseFloat(P), upc = U === '' ? null : parseFloat(U);
+    if (price == null && upc == null) return { err: 'Type the new Price and / or Ea/Case (blank = left as it is)' };
+    if ((price != null && !(price >= 0)) || (upc != null && !(upc >= 0))) return { err: 'Price and Ea/Case must be a number, 0 or more' };
+    var shelf = !!(_skumgrBulkV.shelf && skumgrIsOwner() && price != null && price > 0);
+    var rows = skumgrSelRows().map(function(r) {
+      var op = parseFloat(r.price) || 0, ou = parseFloat(r.units_per_case) || 0, c = parseFloat(r.cases) || 0;
+      var np = price != null ? price : op, nu = upc != null ? upc : ou;
+      return { r: r, op: op, np: np, ou: ou, nu: nu, c: c, same: Math.abs(np - op) < 1e-9 && Math.abs(nu - ou) < 1e-9 && !shelf };
+    });
+    return { price: price, upc: upc, shelf: shelf, rows: rows };
+  }
+  window.skumgrBulkCheck = function() {
+    var box = g('skumgr-bulk-prev'); if (!box) return;
+    var pl = skumgrBulkPlan(), e = invEsc, f = function(v) { return Math.round(v * 10000) / 10000; };
+    if (pl.err) { box.innerHTML = '<div style="color:var(--red);font-size:12.5px;padding:4px 2px">' + e(pl.err) + '</div>'; return; }
+    var ch = pl.rows.filter(function(x) { return !x.same; }), pcB = 0, pcA = 0, cs = 0;
+    pl.rows.forEach(function(x) { pcB += x.c * x.ou; pcA += x.c * x.nu; cs += x.c; });
+    var td = 'padding:4px 8px;border-bottom:1px solid var(--border);white-space:nowrap';
+    var h = '<div style="border:1.5px solid var(--accent);border-radius:10px;padding:10px;background:var(--bg)">'
+      + '<div style="font-weight:800;margin-bottom:6px">🔎 ' + ch.length + ' of ' + pl.rows.length + ' ticked row' + (pl.rows.length === 1 ? '' : 's') + ' will change'
+      + (pl.price != null ? ' · Price → $' + f(pl.price) : '') + (pl.upc != null ? ' · Ea/Case → ' + f(pl.upc) : '') + '</div>'
+      + '<div style="font-size:12px;color:var(--text2);margin-bottom:6px">Cases are not changed (' + f(cs) + ' cases in these rows, read fresh when saved). Each row gets its own line in History (who, when, old → new).'
+      + (pl.upc != null ? ' <b>Pieces (cases × Ea/Case): ' + f(pcB) + ' → ' + f(pcA) + '</b>.' : '')
+      + (pl.price != null && !pl.shelf ? ' A new price is for stock from now on; the cases already on the shelf keep their price' + (skumgrIsOwner() ? ' (tick "was a mistake" to fix them too).' : '.') : '')
+      + (pl.shelf ? ' <b>The cases already on the shelf at the old price get $' + f(pl.price) + ' too</b> (kept in 💲 Price history).' : '') + '</div>'
+      + '<div style="max-height:260px;overflow:auto"><table style="border-collapse:collapse;font-size:12px;width:100%"><tr style="color:var(--text3);text-align:left"><th style="' + td + '">Part #</th><th style="' + td + '">Location</th><th style="' + td + ';text-align:right">Cases</th><th style="' + td + ';text-align:right">Price</th><th style="' + td + ';text-align:right">Ea/Case</th></tr>'
+      + pl.rows.map(function(x) {
+        var pc = Math.abs(x.np - x.op) < 1e-9 ? '$' + f(x.op) : '<s style="color:var(--text3)">$' + f(x.op) + '</s> → <b style="color:var(--accent)">$' + f(x.np) + '</b>';
+        var uc = Math.abs(x.nu - x.ou) < 1e-9 ? f(x.ou) : '<s style="color:var(--text3)">' + f(x.ou) + '</s> → <b style="color:var(--accent)">' + f(x.nu) + '</b>';
+        return '<tr class="skumgr-bulk-line" style="' + (x.same ? 'color:var(--text3)' : '') + '"><td style="' + td + ';font-family:var(--mono);font-weight:700">' + e(x.r.part_num || '') + '</td><td style="' + td + ';font-family:var(--mono)">' + e(x.r.location || '') + '</td><td style="' + td + ';text-align:right">' + f(x.c) + '</td><td style="' + td + ';text-align:right">' + pc + '</td><td style="' + td + ';text-align:right">' + uc + (x.same ? ' <span>(already)</span>' : '') + '</td></tr>';
+      }).join('') + '</table></div>'
+      + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">'
+      + (ch.length ? '<button type="button" id="skumgr-bulk-go" onclick="skumgrBulkGo()" style="padding:8px 18px;border:none;border-radius:8px;background:var(--green);color:#fff;font-weight:800;cursor:pointer">✓ Change ' + ch.length + ' row' + (ch.length === 1 ? '' : 's') + '</button>' : '<span style="color:var(--text3)">Nothing to change — they already have it.</span>')
+      + '<span id="skumgr-bulk-msg" style="font-size:12.5px"></span></div></div>';
+    box.innerHTML = h;
+  };
+  window.skumgrBulkGo = function() {
+    var pl = skumgrBulkPlan(), msg = g('skumgr-bulk-msg'), btn = g('skumgr-bulk-go');
+    if (pl.err) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = pl.err; } return; }
+    var ids = pl.rows.filter(function(x) { return !x.same; }).map(function(x) { return x.r.id; });
+    if (!ids.length || (btn && btn.disabled)) return;
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Saving…'; }
+    var done = 0, bad = [], same = 0, shelf = 0, i = 0;
+    var body = function(ch) { var o = { ids: ch }; if (pl.price != null) o.price = pl.price; if (pl.upc != null) o.unitsPerCase = pl.upc; if (pl.shelf) o.fixShelf = true; return JSON.stringify(o); };
+    var next = function() {
+      if (i >= ids.length) {
+        if (btn) btn.textContent = bad.length ? '⚠ Done with problems' : '✓ Done';
+        var t = '✓ ' + done + ' row' + (done === 1 ? '' : 's') + ' changed' + (same ? ', ' + same + ' already had it' : '') + (shelf ? ', ' + (Math.round(shelf * 1000) / 1000) + ' cs on the shelf put at the new price' : '') + (bad.length ? ' · ✗ ' + bad.length + ' not saved: ' + bad.join('; ') : '');
+        invFlash(t, bad.length ? 'error' : 'success');
+        _skumgrSel = {}; _skumgrBulkV = { price: '', upc: '', shelf: false };
+        if (g('skumgr-search-inp') && g('skumgr-search-inp').value.trim()) skumgrSearch(); else if (typeof skumgrAutoLoad === 'function') { _skumgrAutoLoaded = false; skumgrAutoLoad(); }
+        return;
+      }
+      var ch = ids.slice(i, i + 25); i += 25;
+      if (msg) { msg.style.color = 'var(--text3)'; msg.textContent = 'Saving ' + Math.min(i, ids.length) + ' of ' + ids.length + '…'; }
+      wFetch(W + '/inventory/sku-bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body(ch) })
+        .then(function(r) { return r.json(); }).then(function(d) {
+          if (!d || !d.ok) { bad.push((d && d.error) || 'not saved'); }
+          else (d.rows || []).forEach(function(x) { if (!x.ok) bad.push((x.partNum || x.id) + ' ' + (x.error || '')); else if (x.same) same++; else { done++; shelf += x.shelfFixed || 0; } });
+          next();
+        }).catch(function() { bad.push(ch.length + ' row(s): no answer (WiFi?) — search again and check them'); next(); });
+    };
+    next();
+  };
   // 📅 Got here (owner 2026-10-17: "inventory still in the GARAGE we already moved — when did it get here, which container,
   // why is it still there"): one call per page → when the oldest cases still at the spot arrived, from where, by whom;
   // the last time any was taken out. Older than 14 days shows orange.

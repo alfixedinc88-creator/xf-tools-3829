@@ -12599,6 +12599,10 @@ const _app = {
         if (session.pin_level !== 'mgmt') return cors(new Response(JSON.stringify({error:'Management access required'}),{status:403,headers:{'Content-Type':'application/json'}}));
         return await skuMgrAddPart(request, env, session);
       }
+      if (path === '/inventory/sku-bulk' && method === 'POST') { // ☑ change Price / Ea/Case of many ticked rows at once (owner 2026-12-15)
+        if (session.pin_level !== 'mgmt') return cors(new Response(JSON.stringify({error:'Management access required'}),{status:403,headers:{'Content-Type':'application/json'}}));
+        return await inventorySkuBulk(request, env, session, ctx);
+      }
       if (path === '/inventory/sku-row' && method === 'POST') {
         if (session.pin_level !== 'mgmt') return cors(new Response(JSON.stringify({error:'Management access required'}),{status:403,headers:{'Content-Type':'application/json'}}));
         return await inventorySkuRow(request, env, session, undefined, ctx); // ctx: the Sheet copy + value math finish after the answer
@@ -18819,6 +18823,64 @@ async function inventorySkuRow(request, env, session, opts, ctx) {
     return cors(new Response(JSON.stringify({ error: e.message || 'sku-row failed' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }));
   }
+}
+
+// POST /inventory/sku-bulk {ids:[…], price?, unitsPerCase?, fixShelf?} — ☑ SKU Mgr: change many rows at once.
+// Owner (2026-12-15): "search, tick all the ones I want to change and change it like Price and Ea/Case at once … 23-6-2 instead of
+// the price 0.8327 our system showing 1.83 … instead of one by one". Only Price and / or Ea/Case change (blank = left as it is).
+// Each row goes through the SAME save as ✏ Edit → Save (inventorySkuRow): its own History EDIT line (who, when, old → new, part
+// total before → after), the 💲 price record and price batches. Part #, spot, name, vendor and CASES are read fresh from the row
+// and never changed here, so a Stock In / Out that landed after the search is never undone. fixShelf (Owner only, price only):
+// the price was a MISTAKE — the cases already on that shelf at the old price get the new one too (like ✏️ Fix a wrong price),
+// kept in 💲 Price history. At most 25 rows a call (the page sends bigger lists 25 at a time).
+async function inventorySkuBulk(request, env, session, ctx) {
+  const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
+  if (!env.DB) return J({ ok: false, error: 'No database' }, 500);
+  const b = await request.json().catch(() => ({}));
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(x => parseInt(x)).filter(x => x > 0))];
+  if (!ids.length) return J({ ok: false, error: 'Tick at least one row' }, 400);
+  if (ids.length > 25) return J({ ok: false, error: 'At most 25 rows at a time' }, 400);
+  const has = k => b[k] !== undefined && b[k] !== null && String(b[k]).trim() !== '';
+  const price = has('price') ? parseFloat(b.price) : null, upc = has('unitsPerCase') ? parseFloat(b.unitsPerCase) : null;
+  if (price == null && upc == null) return J({ ok: false, error: 'Type the new Price and / or Ea/Case' }, 400);
+  if ((price != null && !(price >= 0)) || (upc != null && !(upc >= 0))) return J({ ok: false, error: 'Price and Ea/Case must be a number, 0 or more' }, 400);
+  const owner = (session.roles || []).includes('owner') || await _costOwner(request, env).catch(() => false);
+  const fixShelf = !!b.fixShelf && price != null && price > 0;
+  if (fixShelf && !owner) return J({ ok: false, error: '"It was a mistake — fix the cases on the shelf too" is Owner only' }, 403);
+  const who = String(session.displayName || session.username || 'MGMT').trim().slice(0, 40);
+  const out = [];
+  for (const id of ids) {
+    const r = await d1First(env, 'SELECT * FROM master_list WHERE id=?', [id]).catch(() => null);
+    if (!r) { out.push({ id, ok: false, error: 'Row not found — search again' }); continue; }
+    const oldPrice = parseFloat(r.price) || 0, oldUpc = parseFloat(r.units_per_case) || 0;
+    const newPrice = price != null ? price : oldPrice, newUpc = upc != null ? upc : oldUpc;
+    const base = { id, partNum: r.part_num, location: r.location, cases: parseFloat(r.cases) || 0, oldPrice, newPrice, oldUpc, newUpc };
+    const priceSame = Math.abs(newPrice - oldPrice) < 1e-9, upcSame = Math.abs(newUpc - oldUpc) < 1e-9;
+    if (priceSame && upcSame && !fixShelf) { out.push({ ...base, ok: true, same: true }); continue; }
+    if (!(priceSame && upcSame)) {
+      const body = { mode: 'update', d1Id: r.id, sheetRow: r.sheet_row || 0, partNum: r.part_num, location: r.location, cases: parseFloat(r.cases) || 0,
+        name: r.name || '', sku: mlParent(r.part_num), unitsPerCase: newUpc, price: newPrice, vendor: r.vendor || '', prevNotes: r.prev_notes || '', editedBy: who };
+      const res = await inventorySkuRow(new Request('https://x/inventory/sku-row', { method: 'POST', body: JSON.stringify(body) }), env, session, { fillUnpriced: true }, ctx);
+      const d = await res.json().catch(() => ({}));
+      if (!d.ok) { out.push({ ...base, ok: false, error: d.error || 'Not saved' }); continue; }
+    }
+    let shelf = 0;
+    if (fixShelf && oldPrice > 0 && !priceSame) await costSafe(async () => {
+      await costTables(env); await priceLogTables(env);
+      const lay = ((await env.DB.prepare('SELECT id, cases, price FROM cost_layer WHERE part = ? AND location = ?').bind(_costKey(r.part_num), _costKey(r.location)).all()).results || [])
+        .filter(l => Math.abs((parseFloat(l.price) || 0) - oldPrice) <= 0.005);
+      if (!lay.length) return;
+      shelf = Math.round(lay.reduce((t, l) => t + (parseFloat(l.cases) || 0), 0) * 1000) / 1000;
+      const st = lay.map(l => env.DB.prepare('UPDATE cost_layer SET price = ? WHERE id = ?').bind(newPrice, l.id));
+      st.push(env.DB.prepare('INSERT INTO part_price_log (part, parent, location, price, old_price, at, source, title, by_user, cases) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .bind(_costKey(r.part_num), mlParent(r.part_num), _costKey(r.location) || null, newPrice, oldPrice, new Date().toISOString(), 'Wrong price fixed',
+          ('☑ SKU Mgr change all: ' + shelf + ' cs on the shelf $' + oldPrice + ' → $' + newPrice).slice(0, 120), who, shelf));
+      await env.DB.batch(st);
+    });
+    out.push({ ...base, ok: true, shelfFixed: shelf });
+  }
+  await invalidateMasterListCache(env);
+  return J({ ok: true, rows: out, changed: out.filter(x => x.ok && !x.same).length, same: out.filter(x => x.same).length, failed: out.filter(x => !x.ok).length });
 }
 
 // ── SKU Mgr edits → History ────────────────────────────────────────────────
