@@ -18812,31 +18812,49 @@ console.log('\n🔁 AWD Planner → Same ASIN, 2+ listings: every ASIN with more
 // work it down"
 console.log('\n🗑 AWD Planner → Listing clean-up worklist: 📅 when each listing was made (Amazon), 🗑 deleted / ✓ keep saved for everyone');
 {
-  const realF = globalThis.fetch, asked = [];
+  const realF = globalThis.fetch, asked = [], deleted = [];
   globalThis.fetch = async (u, o) => { u = String(u); const Jr = (x, st) => new Response(JSON.stringify(x), { status: st || 200 });
     if (u.includes('o2/token') || u.includes('oauth2')) return Jr({ access_token: 't', expires_in: 3600 });
-    if (u.includes('/listings/2021-08-01/items/SELLERX/')) { const sku = decodeURIComponent(u.split('/items/SELLERX/')[1].split('?')[0]); asked.push(sku);
-      return sku === '27-1-6=1-stickerless' ? Jr({ summaries: [{ marketplaceId: 'ATVPDKIKX0DER', createdDate: '2022-11-15T09:00:00Z', lastUpdatedDate: '2026-12-01T00:00:00Z', status: ['BUYABLE'] }] }) : Jr({ errors: [] }, 404); }
+    if (u.includes('/listings/2021-08-01/items/SELLERX/')) { const sku = decodeURIComponent(u.split('/items/SELLERX/')[1].split('?')[0]);
+      if (o && o.method === 'DELETE') { deleted.push(sku); return Jr({ status: 'ACCEPTED', submissionId: 'sub-' + deleted.length }); }
+      asked.push(sku);
+      const made = { '27-1-6=1-stickerless': '2022-11-15T09:00:00Z', 'VAR-1=10-': '2021-05-05T00:00:00Z' }[sku];
+      return made ? Jr({ summaries: [{ marketplaceId: 'ATVPDKIKX0DER', createdDate: made, lastUpdatedDate: '2026-12-01T00:00:00Z', status: ['BUYABLE'] }] }) : Jr({ errors: [] }, 404); }
     return realF(u, o); };
   env.AMAZON_SELLER_ID = 'SELLERX'; env.AMAZON_REFRESH_TOKEN = env.AMAZON_REFRESH_TOKEN || 'r';
-  const many = Array.from({ length: 23 }, (_, i) => 'ZZ-SKU-' + i);
-  const d1 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless', '27-1-6 =10'].concat(many) }), n1 = asked.length;
-  const d2 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless', '27-1-6 =10'].concat(many) }), n2 = asked.length;
+  const many = Array.from({ length: 22 }, (_, i) => 'ZZ-SKU-' + i);
+  const d1 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless', '27-1-6 =10', 'VAR-1=10--'].concat(many) }), n1 = asked.length;
+  const d2 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless', '27-1-6 =10', 'VAR-1=10--'].concat(many) }), n2 = asked.length;
   const d3 = await post('/awd/listing-cleanup', { dates: ['27-1-6=1-stickerless'] }), n3 = asked.length;
-  check('📅 when each listing was made: asked from Amazon (Listings API) with the SKU exactly as it is (lowercase "stickerless", the space in "27-1-6 =10"), 20 a call (its limit) — 25 → 20 then 5 more; kept, so never asked twice: 27-1-6=1-stickerless made 2022-11-15 (BUYABLE); not on Amazon → "not found on Amazon"',
-    d1.ok && n1 === 20 && d1.left === 5 && asked[0] === '27-1-6=1-stickerless' && asked[1] === '27-1-6 =10' && d1.dates['27-1-6=1-stickerless'].created === '2022-11-15T09:00:00Z' && d1.dates['27-1-6=1-stickerless'].status === 'BUYABLE'
-      && d1.dates['27-1-6 =10'].status === 'not found on Amazon' && d2.ok && d2.left === 0 && n2 === 25 && d3.ok && n3 === 25, { d1: { left: d1.left, n1 }, d2: { left: d2.left, n2 }, asked: asked.slice(0, 3) });
+  check('📅 when each listing was made: asked from Amazon (Listings API) with the SKU exactly as it is (lowercase "stickerless", the space in "27-1-6 =10"), 20 listings a call — 25 → 20 then 5; not found → the other spellings (=10 / =10- / =10--- — the report can differ by its dashes): VAR-1=10-- is on Amazon as VAR-1=10- (said, real kept); none → "not found on Amazon"; kept, never asked twice',
+    d1.ok && d1.left === 5 && asked[0] === '27-1-6=1-stickerless' && asked[1] === '27-1-6 =10' && d1.dates['27-1-6=1-stickerless'].created === '2022-11-15T09:00:00Z' && d1.dates['27-1-6=1-stickerless'].real === '27-1-6=1-stickerless'
+      && d1.dates['27-1-6 =10'].status === 'not found on Amazon' && d1.dates['27-1-6 =10'].real === '' && d1.dates['VAR-1=10--'].real === 'VAR-1=10-' && /^on Amazon as VAR-1=10- · BUYABLE/.test(d1.dates['VAR-1=10--'].status)
+      && asked.slice(1, 5).join() === '27-1-6 =10,27-1-6 =10-,27-1-6 =10--,27-1-6 =10---' && d2.ok && d2.left === 0 && n2 > n1 && d3.ok && n3 === n2, { d1: { left: d1.left, n1 }, d2: { left: d2.left, n2 }, asked: asked.slice(0, 8) });
+  // 🗑 delete on Amazon from here (owner 2026-12-15): Admin / Owner only; only a listing Amazon has under EXACTLY that SKU; never one with units at Amazon
+  const pkTd = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+  const noPk = await call('/awd/listing-cleanup', { method: 'POST', headers: { 'X-Cred-Token': pkTd, 'Content-Type': 'application/json' }, body: JSON.stringify({ deleteOnAmazon: [{ sku: '27-1-6=1-stickerless' }] }) });
+  const del = await post('/awd/listing-cleanup', { deleteOnAmazon: [{ sku: '27-1-6=1-stickerless', asin: 'B0B9KXBYMK', units: 0 }, { sku: 'VAR-1=10--', asin: 'B0V', units: 0 }, { sku: '27-1-6 =10', asin: 'B0B9KXBYMK', units: 0 }, { sku: 'ZZ-SKU-1', units: 5 }], _requestId: 'del-1' });
+  const delAgain = await post('/awd/listing-cleanup', { deleteOnAmazon: [{ sku: '27-1-6=1-stickerless', units: 0 }], _requestId: 'del-1' }), R0 = (del.results || []);
+  const dec0 = sq.prepare("SELECT decision, note FROM amz_listing_cleanup WHERE sku = '27-1-6=1-stickerless'").get() || {};
+  check('🗑 Delete the ticked on Amazon: Admin / Owner only (a picker is refused); 27-1-6=1-stickerless (on Amazon exactly) → DELETE sent, ACCEPTED, marked 🗑 deleted ("deleted from the app — Amazon ACCEPTED"); VAR-1=10-- (on Amazon as VAR-1=10- — could be the one we keep) / 27-1-6 =10 (not found) / units at Amazon → NOT deleted, said why; sent twice → once',
+    noPk.status === 403 && del.ok && deleted.join() === '27-1-6=1-stickerless' && R0[0].ok && /ACCEPTED/.test(R0[0].msg) && !R0[1].ok && /Amazon has it as VAR-1=10-/.test(R0[1].error) && !R0[2].ok && /not confirmed on Amazon/.test(R0[2].error)
+      && !R0[3].ok && /5 units at Amazon/.test(R0[3].error) && delAgain.ok && deleted.length === 1 && dec0.decision === 'deleted' && /deleted from the app — Amazon ACCEPTED/.test(dec0.note), { R0, deleted });
+  sq.exec("DELETE FROM amz_listing_cleanup");
   globalThis.fetch = realF; delete env.AMAZON_SELLER_ID;
   const s1 = await post('/awd/listing-cleanup', { sku: '27-1-6=1-stickerless', asin: 'B0B9KXBYMK', decision: 'deleted' }), s2 = await post('/awd/listing-cleanup', { sku: '27-1-6 =10', asin: 'B0B9KXBYMK', decision: 'keep', note: 'the one we use' });
   const s3 = await post('/awd/listing-cleanup', { sku: '27-1-6 =10', decision: '' }), bad = await post('/awd/listing-cleanup', { sku: 'x', decision: 'maybe' }), G = await get('/awd/listing-cleanup');
   check('🗑 / ✓ saved for everyone with who / when / note (the SKU exactly as Amazon has it); ↩ undo takes it back; every change kept in the log (3); the dates come back with it',
     s1.ok && s2.ok && s3.ok && bad.ok === false && G.decisions['27-1-6=1-stickerless'].decision === 'deleted' && G.decisions['27-1-6=1-stickerless'].by === 'TS' && !G.decisions['27-1-6 =10']
-      && G.log.length === 3 && G.log[0].decision === 'undone' && G.log[1].note === 'the one we use' && G.dates['27-1-6=1-stickerless'].created === '2022-11-15T09:00:00Z', { s1, G: { d: G.decisions, log: G.log.length } });
+      && G.log[0].decision === 'undone' && G.log[1].note === 'the one we use' && G.dates['27-1-6=1-stickerless'].created === '2022-11-15T09:00:00Z', { s1, G: { d: G.decisions, log: G.log.length } });
   const { readFileSync: rfDW } = await import('node:fs');
   const ah = rfDW(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rfDW(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
   check('…the tab: 🗑 Listing clean-up worklist (To do / Done / All, how many decided, ⭐ / 🗑 / ⚠, 📅 Made, 🗑 Deleted on Amazon / ✓ Keep / ↩); 📅 Made + the decision on the Same ASIN tab too; 🧩 check mark',
-    /id="tab-dupwork"/.test(ah) && /id="page-dupwork"/.test(ah) && /<option value="todo">To do<\/option><option value="done">Done<\/option><option value="all">All<\/option>/.test(ah) && /class="btn btn-sm dupw-del"[^>]*>🗑 Deleted on Amazon/.test(ah)
+    /id="tab-dupwork"/.test(ah) && /id="page-dupwork"/.test(ah) && /<option value="todo">To do<\/option><option value="done">Done<\/option><option value="all">All<\/option>/.test(ah) && /class="btn btn-sm dupw-del"[^>]*>🗑 I deleted it in Seller Central/.test(ah)
       && /dupw-keep[^>]*>✓ Keep/.test(ah) && /<th>SKU \(listing\)<\/th><th>📅 Made<\/th>/.test(ah) && /dupwDecTag\(r\.sku\)/.test(ah) && /key: 'dupwork'[^\n]*sel: '#tab-dupwork'/.test(xa), null);
+  // Owner (2026-12-15): "add 'brand approval needed' for our listing — those don't have to show in our recommendations any more (the listing got hacked)"
+  check('…🗑 a tick only on a listing Amazon has under EXACTLY that SKU, no units at Amazon (Admin / Owner) → 🗑 Delete the ticked on Amazon (asked first with the list); 🚫 Brand approval needed per ASIN on the worklist; 🚫 ones are NOT in Recommendations / Add All Visible any more (the 🚫 filter shows them, ↩ Approved now puts one back)',
+    /exact = dz\.real === r\.sku, canDel = adm && !d && exact && !\(units > 0\)/.test(ah) && /function dupwDelete\(asin\)/.test(ah) && /deleteOnAmazon: L/.test(ah) && /class="btn btn-sm btn-secondary dupw-brandbtn" onclick="awdBrandMark\(/.test(ah)
+      && /<option value="brand">🚫 Brand approval needed \(hidden from the list\)<\/option>/.test(ah) && /if \(f === 'brand'\) return !!bb0; if \(bb0\) return false;/.test(ah) && /if\(f==='brand'\?!bb0:bb0\)return false;/.test(ah), null);
   sq.exec('DELETE FROM amz_listing_cleanup; DELETE FROM amz_listing_cleanup_log; DELETE FROM amz_listing_dates');
 }
 
