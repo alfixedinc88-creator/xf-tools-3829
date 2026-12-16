@@ -1111,6 +1111,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <div class="icard-label" style="margin:0">Pull List</div>
       <div style="display:flex;gap:4px;align-items:center">
+        <span id="inv-pullnight-btn" onclick="invNightClearLog()" title="What came off at 11:30 PM (not grabbed) — every night" style="display:none;font-size:12px;color:var(--text3);text-decoration:underline dotted;cursor:pointer;padding:4px 8px">🌙 Delete history</span>
         <span id="inv-pullshare-btn" onclick="invPullTeamOpen()" title="Take items from a teammate's Pull List to grab them" style="font-size:12px;color:var(--accent);font-weight:700;text-decoration:underline dotted;cursor:pointer;padding:4px 8px">👥 Help</span>
         <span onclick="invShowSavedPullBatches()" style="font-size:12px;color:var(--text3);text-decoration:underline dotted;cursor:pointer;padding:4px 8px">📂 Saved For Later<span class="ibadge" id="inv-pull-saved-badge" style="display:none;margin-left:4px">0</span></span>
         <button onclick="invClearPullList()" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;padding:4px 8px">Clear All</button>
@@ -8608,6 +8609,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     var isAdmin = !!(INV_CRED_USER && INV_CRED_USER.roles && (INV_CRED_USER.roles.indexOf('admin') >= 0 || INV_CRED_USER.roles.indexOf('owner') >= 0));
     card.setAttribute('data-admin', isAdmin ? '1' : '');
     card.style.display = (isAdmin && invMode === 'out') ? 'block' : 'none';
+    var nb = g('inv-pullnight-btn'); if (nb) nb.style.display = isAdmin ? '' : 'none'; // 🌙 Delete history (Admin / Owner — the server checks too)
     if (!isAdmin) return;
     var box = g('inv-allpull-list');
     box.innerHTML = "<div class='iempty'>Loading…</div>";
@@ -8666,6 +8668,33 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
             + '<div style="color:var(--text3)">' + x.items.map(function(i) { return invEsc(i.partNum + ' @ ' + (i.location || '') + (i.cases ? ' · ' + i.cases + ' cs' : '')); }).join('<br>') + '</div></div>';
         }).join('') : '<div style="padding:10px 0;color:var(--text3)">Nothing deleted yet.</div>'));
     }).catch(function() { invFlash('Could not load the record', 'error'); });
+  };
+
+  // 🌙 Owner (2026-12-16): "clear it out every day at 11:30 pm … save it to the delete history, in case we have to pull it out from the history and
+  // see what got auto deleted". Every night: whose Pull List, each item (part #, spot, cases, when it was put on) and the Stock Out Reports closed.
+  window.invNightClearLog = function() {
+    invModal('inv-pullnight-modal', '<div style="font-size:16px;font-weight:800">🌙 Delete history</div><div style="font-size:12px;color:var(--text3)">Loading…</div>');
+    wFetch(W + '/inventory/pull/delete-log?auto=1').then(function(r) { return r.json(); }).then(function(d) {
+      if (!d || !d.ok) { invModal('inv-pullnight-modal', '<div style="color:var(--red)">' + invEsc((d && d.error) || 'Could not load') + '</div>'); return; }
+      var nights = {}, order = [];
+      (d.log || []).forEach(function(x) { var k = invFmtStamp(x.at).replace(/,? \d+:\d+ [AP]M$/, ''); if (!nights[k]) { nights[k] = []; order.push(k); } nights[k].push(x); });
+      var h = '<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:16px;font-weight:800">🌙 Delete history</div>'
+        + '<button onclick="invModalClose(\'inv-pullnight-modal\')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text3)">&times;</button></div>'
+        + '<div style="font-size:12px;color:var(--text3);margin:2px 0 8px">Every night at 11:30 PM: Stock Out Shelving Pull List items not grabbed, and Stock Out Reports still open, come off. Nothing on the shelves changes.</div>';
+      if (!order.length) h += '<div style="padding:10px 0;color:var(--text3)">Nothing auto-deleted yet.</div>';
+      h += order.map(function(k) {
+        var L = nights[k], n = L.reduce(function(t, x) { return t + x.items.length; }, 0);
+        return '<details class="inv-night" style="border:1.5px solid var(--border);border-radius:9px;padding:6px 8px;margin-bottom:6px"' + (k === order[0] ? ' open' : '') + '><summary style="cursor:pointer;font-weight:800;font-size:13px">' + invEsc(k) + ' · ' + n + ' item' + (n === 1 ? '' : 's') + '</summary>'
+          + L.map(function(x) {
+            return '<div style="padding:5px 0;border-top:1px solid var(--border);font-size:12px"><b>' + invEsc(x.who || '?') + '</b>' + (x.who === '⚠️ Stock Out Reports' ? '' : '\'s Pull List') + ' · ' + invEsc(invFmtStamp(x.at))
+              + '<div style="color:var(--text2)">' + x.items.map(function(i) {
+                return invEsc(i.partNum + ' @ ' + (i.location || '—') + (i.cases != null && i.cases !== '' ? ' · ' + i.cases + ' cs' : '')) + (i.order ? ' · order ' + invEsc(i.order) : '')
+                  + (i.by ? ' · reported by ' + invEsc(i.by) : '') + (i.addedAt ? ' <span style="color:var(--text3)">(' + (x.who === '⚠️ Stock Out Reports' ? 'reported ' : 'put on ') + invEsc(invFmtStamp(i.addedAt)) + ')</span>' : '');
+              }).join('<br>') + '</div></div>';
+          }).join('') + '</details>';
+      }).join('');
+      invModal('inv-pullnight-modal', h);
+    }).catch(function() { invModal('inv-pullnight-modal', '<div style="color:var(--red)">Could not load — check WiFi</div>'); });
   };
 
   // Small helper — consistent time format for pull-list Added/Grabbed stamps

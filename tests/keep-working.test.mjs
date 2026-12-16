@@ -19124,5 +19124,47 @@ console.log('\n🚚 Listing clean-up: only FBA listings — an FBM listing is ne
   sq.exec('DELETE FROM amz_listing_cleanup; DELETE FROM amz_listing_cleanup_log; DELETE FROM amz_listing_dates');
 }
 
+console.log('\n🌙 Stock Out Shelving: not grabbed by 11:30 PM → auto-deleted, kept in the 🌙 Delete history (owner 2026-12-16)');
+{
+  const uid = sq.prepare("SELECT id FROM cred_users WHERE username='tester'").get().id;
+  sq.exec(`CREATE TABLE IF NOT EXISTS inventory_pull_user (user_id INTEGER PRIMARY KEY, username TEXT, display_name TEXT, items TEXT NOT NULL DEFAULT '[]', updated_at TEXT)`);
+  try { sq.exec('ALTER TABLE inventory_pull_user ADD COLUMN removed TEXT'); } catch (e) {}
+  const it = (k, extra) => Object.assign({ key: 'NC-' + k, partNum: '88-1-' + k + '=10', location: 'C1=8-8-' + k, cases: 2, addedAt: '2026-12-16T20:00:00.000Z' }, extra || {});
+  const before = [it(1), it(2, { grabbed: true }), it(3, { dest: 'company' }), it(4, { addedAt: '2026-12-17T04:35:00.000Z' }), it(5, { noneFound: true }), it(6, { sourceStockoutId: 0 })];
+  sq.prepare("INSERT OR REPLACE INTO inventory_pull_user (user_id, username, display_name, items, removed, updated_at) VALUES (?,?,?,?,NULL,?)").run(uid, 'tester', 'TS', JSON.stringify(before), '2026-12-16T20:00:00Z');
+  await get('/inventory/stockouts?status=all'); // the Stock Out Reports table
+  const rep = (ts, st) => Number(sq.prepare("INSERT INTO ship_stockout_log (date, timestamp, tracking, order_num, sku, bin_location, carrier, reported_by, status, quantity) VALUES ('2026-12-15', ?, 'T1', '114-9', '88-1-9=10', 'C1=8-8-9', 'USPS', 'MG', ?, 3)").run(ts, st).lastInsertRowid);
+  const rOld = rep('2026-12-16T21:00:00.000Z', 'open'), rNew = rep('2026-12-17T04:40:00.000Z', 'open'), rDone = rep('2026-12-16T21:00:00.000Z', 'resolved');
+  const shelfB = shelf();
+  env.PULL_NOW_MS = String(Date.parse('2026-12-16T15:00:00Z')); const early = await get('/inventory/pull/mine'); // the day it went live (before the first night)
+  const earlyOk = (early.items || []).length === 6;
+  env.PULL_NOW_MS = String(Date.parse('2026-12-17T04:45:00Z')); // 11:45 PM New York (EST), the night of Dec 16
+  let mine, phone, G, Gp;
+  try {
+    mine = await get('/inventory/pull/mine');
+    // the phone was offline and still has item 1 → sent again, it is dropped and the phone is told
+    phone = await post('/inventory/pull/mine', { items: before });
+    G = await get('/inventory/pull/delete-log?auto=1');
+  } finally { delete env.PULL_NOW_MS; }
+  const pk = await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json();
+  Gp = await (await call('/inventory/pull/delete-log?auto=1', { headers: { 'X-Cred-Token': pk.token } })).json();
+  const keys = (mine.items || []).map(i => i.key).join();
+  const st = id => sq.prepare('SELECT status, resolved_by FROM ship_stockout_log WHERE id=?').get(id);
+  const L = (G.log || []), mineLog = L.find(x => x.who === 'TS') || { items: [] }, repLog = L.find(x => x.who === '⚠️ Stock Out Reports') || { items: [] };
+  check('the day it went live nothing comes off; 11:45 PM: un-grabbed Shelving items put on before 11:30 PM come off (1, 6); grabbed / None Found / Big Company / put on at 11:35 PM stay (2, 3, 4, 5); the phone sending them again → dropped, told "🌙 11:30 PM"',
+    earlyOk && keys === 'NC-2,NC-3,NC-4,NC-5' && phone.ok && (phone.removed || []).length === 2 && /11:30 PM/.test(phone.removedBy || ''), { keys, phone });
+  check('…Stock Out Reports open since before 11:30 PM → closed "🌙 auto-cleared at 11:30 PM"; one reported at 11:40 PM stays open; an already resolved one is not touched',
+    st(rOld).status === 'resolved' && /auto-cleared at 11:30 PM/.test(st(rOld).resolved_by) && st(rNew).status === 'open' && st(rDone).resolved_by == null, [st(rOld), st(rNew), st(rDone)]);
+  check('…🌙 Delete history (Admin / Owner; a picker is refused): TS\'s Pull List 2 items (part #, spot, cases, when put on) + ⚠️ Stock Out Reports 1 (order 114-9, reported by MG); nothing on the shelves changed',
+    G.ok && mineLog.items.map(i => i.partNum).join() === '88-1-1=10,88-1-6=10' && mineLog.items[0].cases === 2 && mineLog.items[0].addedAt === '2026-12-16T20:00:00.000Z'
+      && repLog.items.filter(i => i.order === '114-9').length === 1 && repLog.items.find(i => i.order === '114-9').by === 'MG' && Gp.ok === false && shelf() === shelfB, { L, Gp });
+  const ih = (await import('node:fs')).readFileSync(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = (await import('node:fs')).readFileSync(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const wk = (await import('node:fs')).readFileSync(workerPath, 'utf8');
+  check('…runs on the 30-minute timer too (cron), the cut is 11:30 PM New York; page: 🌙 Delete history on the Pull List (by night); 🧩 check mark',
+    /ctx\.waitUntil\(pullNightClear\(env, true\)/.test(wk) && /id="inv-pullnight-btn" onclick="invNightClearLog\(\)"/.test(ih) && /delete-log\?auto=1/.test(ih) && /key: 'pullnight'[^\n]*sel: '#inv-pullnight-btn'/.test(xa), null);
+  sq.prepare("UPDATE inventory_pull_user SET items='[]', removed=NULL WHERE user_id=?").run(uid);
+  sq.exec("DELETE FROM ship_stockout_log WHERE sku='88-1-9=10'; DELETE FROM inventory_pull_delete_log");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
