@@ -128,6 +128,7 @@ document.addEventListener('input', function (e) {
         { key: 'camera', label: '📷 Start Camera', sel: '#inv-cam-btn' },
         { key: 'allpulls', label: '👥 Everyone\'s Un-grabbed Items', sel: '#inv-allpull-card' },
         { key: 'pullshare', label: '👥 Help — take items from a teammate\'s Pull List', sel: '#inv-pullshare-btn' },
+        { key: 'pullnight', label: '🌙 Delete history (not grabbed by 11:30 PM → auto-deleted)', sel: '#inv-pullnight-btn' },
         { key: 'pulllist', label: 'Pull List', sel: '#inv-pulllist-card' } ] },
       { key: 'stockoutco', label: '🏢 Stock Out Big Company', sel: '#inv-tab-stockoutco', parts: [
         { key: 'awdship', label: '📦 AWD shipments ready — what to grab, by location', sel: '#inv-awdship-card' },

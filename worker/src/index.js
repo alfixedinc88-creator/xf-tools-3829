@@ -2191,6 +2191,60 @@ async function awdSixPmSweep(env) {
   } catch (e) { console.error('[awd 6 PM]', e.message); }
   return cut;
 }
+// 🌙 Owner (2026-12-16): "for Stock Out Shelving, Stock Out Reports or in the Pull List not grabbed yet, just clear it out every day at 11:30 pm —
+// anything not grabbed yet, auto delete it and save it to a delete history, in case we have to pull it out from the history and see what got auto
+// deleted". The latest 11:30 PM New York time at or before now (EST / EDT):
+function pullNightCut(nowMs) {
+  const now = nowMs || Date.now(), p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+    .formatToParts(new Date(now)).forEach(x => { p[x.type] = x.value; });
+  const off = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(now / 1000) * 1000;
+  let cut = Date.UTC(+p.year, +p.month - 1, +p.day, 23, 30, 0) - off;
+  if (cut > now) cut -= 864e5;
+  return new Date(cut).toISOString();
+}
+const PULL_NIGHT_BY = '🌙 auto-cleared at 11:30 PM';
+// Every Stock Out SHELVING Pull List item put on before the last 11:30 PM and not grabbed (not ✓ Grabbed, not None Found, not sent) comes off
+// that person's list (their phone drops it on its next save, as an Admin delete does), and every Stock Out Report still open from before then
+// is closed. Each one is kept in the 🌙 Delete history (inventory_pull_delete_log, by "🌙 auto-cleared at 11:30 PM"). Nothing on the shelves
+// changes: no Stock Out is written, no case count moves. Big Company items and 💾 Saved For Later batches are left as they are.
+// Runs from the 30-minute timer and on any Pull List / Stock Out Reports read (a phone that sends its list late is caught then).
+let _pullNightAt = 0;
+async function pullNightClear(env, force) {
+  const nowMs = env && env.PULL_NOW_MS ? +env.PULL_NOW_MS : Date.now(); // (PULL_NOW_MS: checks only — a pretend "now")
+  const cut = pullNightCut(nowMs);
+  if (cut < '2026-12-17T04:30:00.000Z') return { cut, notYet: true }; // the first clear is the night of Dec 16 (11:30 PM) — nothing taken off the day it went live
+  if (!force && !(env && env.PULL_NOW_MS) && Date.now() - _pullNightAt < 60000) return { cut, skipped: true };
+  _pullNightAt = Date.now();
+  const now = new Date(nowMs).toISOString(), res = { cut, items: 0, people: 0, reports: 0 };
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS inventory_pull_user (user_id INTEGER PRIMARY KEY, username TEXT, display_name TEXT, items TEXT NOT NULL DEFAULT '[]', updated_at TEXT)`).run().catch(() => {});
+    await env.DB.prepare(`ALTER TABLE inventory_pull_user ADD COLUMN removed TEXT`).run().catch(() => {});
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS inventory_pull_delete_log (id INTEGER PRIMARY KEY AUTOINCREMENT, by_user TEXT, user_id INTEGER, user_name TEXT, items TEXT, at TEXT)`).run().catch(() => {});
+    const pullId = i => String((i && i.key) || ((i && i.partNum) || '') + '|' + ((i && i.location) || '')).toUpperCase() + '|' + String((i && i.addedAt) || '');
+    const old = i => i && !i.grabbed && !i.submitted && !i.noneFound && i.dest !== 'company' && String(i.addedAt || '') < cut;
+    for (const r of ((await env.DB.prepare('SELECT user_id, display_name, username, items, removed FROM inventory_pull_user').all()).results || [])) {
+      let items = [], gone = []; try { items = JSON.parse(r.items || '[]'); } catch (_) {} try { gone = JSON.parse(r.removed || '[]'); } catch (_) {}
+      const del = items.filter(old); if (!del.length) continue;
+      gone = gone.concat(del.map(i => ({ id: pullId(i), by: '🌙 11:30 PM', at: now }))).slice(-500);
+      await env.DB.prepare('UPDATE inventory_pull_user SET items = ?, removed = ?, updated_at = ? WHERE user_id = ?').bind(JSON.stringify(items.filter(i => !old(i))), JSON.stringify(gone), now, r.user_id).run();
+      await env.DB.prepare('INSERT INTO inventory_pull_delete_log (by_user, user_id, user_name, items, at) VALUES (?,?,?,?,?)').bind(PULL_NIGHT_BY, r.user_id, r.display_name || r.username || '',
+        JSON.stringify(del.map(i => ({ partNum: i.partNum || '', name: i.name || '', location: i.location || '', cases: i.cases, addedAt: i.addedAt || null, report: i.sourceStockoutId || null }))), now).run();
+      res.items += del.length; res.people++;
+    }
+    await ensureShipD1Tables(env);
+    const reps = (await env.DB.prepare("SELECT * FROM ship_stockout_log WHERE status = 'open' AND timestamp < ? ORDER BY id LIMIT 2000").bind(cut).all()).results || [];
+    if (reps.length) {
+      for (let i = 0; i < reps.length; i += 90) { const c = reps.slice(i, i + 90).map(x => x.id);
+        await env.DB.prepare(`UPDATE ship_stockout_log SET status = 'resolved', resolved_by = ?, resolved_at = ? WHERE status = 'open' AND id IN (${c.map(() => '?').join(',')})`).bind(PULL_NIGHT_BY, now, ...c).run(); }
+      await env.DB.prepare('INSERT INTO inventory_pull_delete_log (by_user, user_id, user_name, items, at) VALUES (?,?,?,?,?)').bind(PULL_NIGHT_BY, 0, '⚠️ Stock Out Reports',
+        JSON.stringify(reps.map(x => ({ partNum: stripParentC(x.sku || ''), location: stripParentC(x.bin_location || ''), cases: x.quantity != null ? x.quantity : 1, addedAt: x.timestamp || null,
+          order: x.order_num || '', tracking: x.tracking || '', by: x.reported_by || '', report: x.id }))), now).run();
+      res.reports = reps.length;
+    }
+    if (res.items || res.reports) console.log('[11:30 PM clear]', JSON.stringify(res));
+  } catch (e) { console.error('[11:30 PM clear]', e.message); res.error = e.message; }
+  return res;
+}
 async function awdClaimsOpen(env) {
   await awdClaimTable(env); await awdSixPmSweep(env);
   const now = new Date().toISOString();
@@ -12858,6 +12912,8 @@ const _app = {
     if (nyHr >= 18 || nyHr < 9) ctx.waitUntil(xsAutoMoveAll(env, 20000, 'auto').then(r => console.log('[db move auto]', JSON.stringify({ done: (r.done || []).length, left: (r.left || []).length }))).catch(e => console.error('[db move auto]', e.message)));
     // 🧑‍💼 Office: every hour, read the channels' messages / returns / cancellations / feedback / account health into the to-do list
     if (min < 30) ctx.waitUntil(officePull(env, true).catch(e => console.error('[office pull]', e.message)));
+    // 🌙 11:30 PM New York: Stock Out Shelving Pull List items not grabbed + open Stock Out Reports → off, kept in the 🌙 Delete history (owner 2026-12-16)
+    ctx.waitUntil(pullNightClear(env, true).catch(e => console.error('[11:30 PM clear cron]', e.message)));
     // 🛡 Audit: anything not matching the Audit number is set to it (History [AUDIT FIX], with why)
     ctx.waitUntil(recountAutoFix(env, null).catch(e => console.error('[recount auto-fix cron]', e.message)));
     // Weekly Amazon sales pull: Monday 11am UTC — CORRECTED from an
@@ -19951,6 +20007,7 @@ async function inventoryPullRoute(path, method, request, env) {
   const isOpen = i => i && !i.grabbed && !i.submitted && !i.noneFound;
   const isAdminUp = (cs.roles || []).includes('admin') || (cs.roles || []).includes('owner');
   await awdSixPmSweep(env); // 🕕 the AWD items not grabbed by 6 PM come off every Pull List (owner 2026-10-28)
+  await pullNightClear(env); // 🌙 Stock Out Shelving: not grabbed by 11:30 PM → off, kept in the 🌙 Delete history (owner 2026-12-16)
   if (path === '/inventory/pull/mine' && method === 'GET') {
     const r = await env.DB.prepare('SELECT items, updated_at FROM inventory_pull_user WHERE user_id = ?').bind(cs.userId).first();
     let items = []; try { items = JSON.parse((r && r.items) || '[]'); } catch (_) {}
@@ -20040,7 +20097,10 @@ async function inventoryPullRoute(path, method, request, env) {
   // GET /inventory/pull/delete-log — the record of those deletes (Admin and up).
   if (path === '/inventory/pull/delete-log' && method === 'GET') {
     if (!isAdminUp) return J({ ok: false, error: 'Admin access required' }, 403);
-    const rows = (await env.DB.prepare('SELECT by_user, user_name, items, at FROM inventory_pull_delete_log ORDER BY id DESC LIMIT 50').all()).results || [];
+    // 🌙 ?auto=1 → only the 11:30 PM auto-clears (the 🌙 Delete history), the last 60 nights
+    const rows = (new URL(request.url).searchParams.get('auto') === '1'
+      ? await env.DB.prepare('SELECT by_user, user_name, items, at FROM inventory_pull_delete_log WHERE by_user = ? ORDER BY id DESC LIMIT 400').bind(PULL_NIGHT_BY).all()
+      : await env.DB.prepare('SELECT by_user, user_name, items, at FROM inventory_pull_delete_log ORDER BY id DESC LIMIT 50').all()).results || [];
     return J({ ok: true, log: rows.map(x => { let it = []; try { it = JSON.parse(x.items || '[]'); } catch (_) {} return { by: x.by_user, who: x.user_name, at: x.at, items: it }; }) });
   }
   if (path === '/inventory/pull/all' && method === 'GET') {
@@ -28551,6 +28611,7 @@ async function shipMarkNostockFixed(request, env) {
 // only; pass status=resolved or status=all for the other views.
 async function inventoryGetStockouts(url, env) {
   await ensureShipD1Tables(env);
+  await pullNightClear(env); // 🌙 open since before 11:30 PM → closed, kept in the 🌙 Delete history (owner 2026-12-16)
   const status = url.searchParams.get('status') || 'open';
   const where  = status === 'all' ? '' : 'WHERE status = ?';
   const stmt   = status === 'all'
