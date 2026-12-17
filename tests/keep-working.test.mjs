@@ -19228,5 +19228,48 @@ console.log('\n🔁 Recommendations: ONE SKU per ASIN right away (not waiting fo
       && /async function dupShipInstead\(asin, sku\)/.test(ah) && /awdApplyDupPool\(\); \/\/ 📈 then the one we ship/.test(ah), tg.slice(0, 300));
 }
 
+// Owner (2026-12-17): "check, the 'picking by scan' and 'packing' it take it forever, check and fix".
+console.log('\n⚡ Picking by scan / Packing: a label never waits for the old UPC sheet, the order re-check skips the Auto Label story');
+{
+  const { pathToFileURL: p2u } = await import('node:url');
+  const wF = (await import(p2u(workerPath).href + '?fresh=' + Date.now())).default; // a Worker just started: no copy of the UPC sheet yet
+  const callF = (u, o = {}) => wF.fetch(new Request('https://w' + u, o), env, { waitUntil() {} });
+  const f0 = globalThis.fetch; let sheetAsked = 0;
+  globalThis.fetch = async (u, o) => { if (/UPC!A2/.test(decodeURIComponent(String(u)))) { sheetAsked++; await new Promise(r => setTimeout(r, 3000));
+    return new Response(JSON.stringify({ values: [['X', '97-7-1=10', '', '810000097799']] })); } return f0(u, o); };
+  try {
+    let t0 = Date.now(); const pk = await (await callF('/ship/package?pick=1&tracking=1Z999AA1FASTPICK01', { headers: H })).json(); const ms = Date.now() - t0;
+    const cd = ((pk.items || [])[0] || {}).codes || {};
+    check('🧭 a label is answered without waiting for the old UPC Google Sheet (3 s here): the barcodes from the database are all there',
+      ms < 1500 && sheetAsked === 1 && cd['810000097710'] === '97-7-1=10' && cd['810000097725'] === '97-7-1=25', { ms, sheetAsked, cd });
+    await new Promise(r => setTimeout(r, 3200));
+    t0 = Date.now(); const pk2 = await (await callF('/ship/package?pick=1&tracking=1Z999AA1FASTPICK01', { headers: H })).json(); const ms2 = Date.now() - t0;
+    const cd2 = ((pk2.items || [])[0] || {}).codes || {};
+    check('…the sheet finished downloading on its own: the next label has its barcodes too (810000097799 → 97-7-1=10), still fast, downloaded once',
+      cd2['810000097799'] === '97-7-1=10' && ms2 < 1500 && sheetAsked === 1, { ms2, sheetAsked, cd2 });
+  } finally { globalThis.fetch = f0; }
+  check('…the order # look-up for a split order\'s other labels uses an index (was: every saved label read on every scan)',
+    !!sq.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_manifest_log_order_num'").get()
+      && /USING INDEX idx_manifest_log_order_num/.test(sq.prepare("EXPLAIN QUERY PLAN SELECT tracking, line_items FROM ship_manifest_log WHERE order_num = ? AND UPPER(REPLACE(tracking, ' ', '')) != ? LIMIT 5").all('A', 'B').map(r => r.detail).join(' ')), null);
+  // 📦 the re-check after a scan (items only) vs 📋 Order Lookup (the whole story)
+  const T = '1Z999AA1ITEMSONLY01', shipToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const cols = sq.prepare('PRAGMA table_info(ship_manifest_log)').all().map(c => c.name);
+  const rw = { date: shipToday(), tracking: T, order_num: 'IO-1', line_items: JSON.stringify([{ s: '97-7-1=10', q: 2, b: '97-7-1' }, { s: '97-7-9=10', q: 1, b: '97-7-9' }]) };
+  const k = Object.keys(rw).filter(x => cols.includes(x));
+  sq.prepare('INSERT INTO ship_manifest_log (' + k.join(',') + ') VALUES (' + k.map(() => '?').join(',') + ')').run(...k.map(x => rw[x]));
+  sq.prepare("INSERT INTO autolabel_log (ts, date, order_number, customer, action, tracking, reason) VALUES (?, ?, 'IO-1', 'Pat', 'bought', ?, 'UPS Ground')").run(new Date().toISOString(), shipToday(), T);
+  const p0 = DB.prepare; let alReads = 0; DB.prepare = sql => { if (/autolabel_log|label_print_queue/.test(sql)) alReads++; return p0.call(DB, sql); };
+  let quick, full, alQuick;
+  try { quick = await get('/ship/order-lookup?q=' + T + '&days=7&items=1'); alQuick = alReads; full = await get('/ship/order-lookup?q=' + T + '&days=7'); } finally { DB.prepare = p0; }
+  const q0 = (quick.results || [])[0] || {}, f1 = (full.results || [])[0] || {};
+  check('📦 the items re-check (&items=1) gets the same items, without reading the Auto Label logs; 📋 Order Lookup still gets the whole story',
+    JSON.stringify(q0.lineItems) === JSON.stringify(f1.lineItems) && q0.lineItems.length === 2 && alQuick === 0 && !q0.notes && /📜 .* · bought/.test((f1.notes || []).join('\n')), { alQuick, q0, notes: f1.notes });
+  const { readFileSync: rfQ } = await import('node:fs');
+  const ph = rfQ(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  check('…Packing / Picking ask for the items only after a scan (4 places); the 📋 Order Lookup tab still asks for everything',
+    (ph.match(/'\/ship\/order-lookup\?q=' \+ encodeURIComponent\(tracking\) \+ '&days=7&items=1'/g) || []).length === 4
+      && /'\/ship\/order-lookup\?q=' \+ encodeURIComponent\(q\) \+ '&days=' \+ days, \{/.test(ph), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

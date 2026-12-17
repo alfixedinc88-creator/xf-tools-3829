@@ -5933,13 +5933,13 @@ async function upcSources(env, parts) {
 }
 // The same lists as upcSources, read only for these part #s (🧭 Picking by scan reads a few part #s on every label scan). The old UPC
 // sheet comes from its 60-second copy (invUpcSheetCached); the database lists only their rows for these part #s.
-async function upcSourcesFor(env, parts) {
+async function upcSourcesFor(env, parts, opt) {
   const U = x => String(x || '').trim().toUpperCase(), out = {}, P = [...new Set(parts.map(U))].filter(Boolean).slice(0, 90);
   P.forEach(p => { out[p] = []; });
   if (!P.length) return out;
   const want = new Set(P), add = (p, from, inside, outside) => { p = U(p); if (want.has(p) && (inside || outside)) out[p].push({ from, inside: String(inside || '').trim(), outside: String(outside || '').trim() }); };
-  const ed = await upcEditMap(env); ed.byPart.forEach((e, p) => add(p, 'edit', e.inside, e.outside));
-  const sh = await invUpcSheetCached(env).catch(() => ({ values: [] })); (sh.values || []).forEach(r => add(r[1], 'sheet', r[2], r[3]));
+  const ed = (opt && opt.ed) || await upcEditMap(env); ed.byPart.forEach((e, p) => add(p, 'edit', e.inside, e.outside));
+  const sh = await (opt && opt.quick ? invUpcSheetQuick(env, opt.ctx, opt.waitMs) : invUpcSheetCached(env)).catch(() => ({ values: [] })); (sh.values || []).forEach(r => add(r[1], 'sheet', r[2], r[3]));
   const q = P.map(() => '?').join(','), all = async sql => { try { return (await env.DB.prepare(sql).bind(...P).all()).results || []; } catch (_) { return []; } };
   const [t1, t2, t3, t4] = await Promise.all([all(`SELECT sku, inside_upc, outside_upc FROM upc WHERE UPPER(TRIM(sku)) IN (${q})`), all(`SELECT upc, part FROM upc_link WHERE UPPER(TRIM(part)) IN (${q})`),
     all(`SELECT part, inside_upc, outside_upc FROM reorder_fix WHERE UPPER(TRIM(part)) IN (${q})`), all(`SELECT part, inside_upc, outside_upc FROM reorder_vendor_catalog WHERE UPPER(TRIM(part)) IN (${q})`)]);
@@ -6132,11 +6132,29 @@ async function inventoryUpcLink(request, env, session) {
 let _invUpcSheet = { at: 0, data: null };
 // Rows of the UPC sheet read (owner 2026-10-16: "how many rows do we have?" — was 5,000; 🔢 UPC codes shows the count).
 const UPC_SHEET_MAX = 20000;
+let _invUpcSheetP = null; // ⚡ one download at a time (two scans at once share it)
 async function invUpcSheetCached(env) {
   if (_invUpcSheet.data && Date.now() - _invUpcSheet.at < 60000) return _invUpcSheet.data;
-  const d = await invSheetGet(env, 'UPC!A2:D' + UPC_SHEET_MAX).catch(() => null);
-  if (d && Array.isArray(d.values)) { _invUpcSheet = { at: Date.now(), data: d }; return d; }
-  return d || { values: [] };
+  if (_invUpcSheetP) return _invUpcSheetP;
+  _invUpcSheetP = (async () => {
+    const d = await invSheetGet(env, 'UPC!A2:D' + UPC_SHEET_MAX).catch(() => null);
+    if (d && Array.isArray(d.values)) { _invUpcSheet = { at: Date.now(), data: d }; return d; }
+    return d || { values: [] };
+  })();
+  try { return await _invUpcSheetP; } finally { _invUpcSheetP = null; }
+}
+// ⚡ Owner (2026-12-17): "the 'picking by scan' and 'packing' it take it forever". Every label scan on 🧭 Picking by scan waited for
+// the old UPC Google Sheet (5,000 rows, ~2 s) — its copy is kept only 60 s, so nearly every label downloaded it again. The label
+// no longer waits: the copy we have is used (a few minutes old is fine — UPCs are saved in the database now; the sheet is the old
+// list), and with no copy yet it waits at most `ms`, while the download finishes on its own for the next scan. A bag whose barcode
+// is only on the sheet is still known: the phone looks an unknown barcode up live (/inventory/lookup reads the sheet).
+async function invUpcSheetQuick(env, ctx, ms) {
+  if (_invUpcSheet.data && Date.now() - _invUpcSheet.at < 60000) return _invUpcSheet.data;
+  const p = invUpcSheetCached(env).catch(() => ({ values: [] }));
+  if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+  if (_invUpcSheet.data) return _invUpcSheet.data;
+  let tm; const late = new Promise(r => { tm = setTimeout(() => r({ values: [] }), ms || 0); });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(tm); }
 }
 async function inventoryLookup(url, env) {
   const rawCode = (url.searchParams.get('code') || '').trim().toUpperCase();
@@ -25849,7 +25867,10 @@ async function shipOrderLookup(url, env) {
     });
   }
   const itemSummary = itemOrders ? { q: raw, orders: itemOrders, units: itemUnits, pcs: itemPcs, byDay: Object.values(byDay).sort((a, b) => b.date.localeCompare(a.date)) } : null;
-  try { await shipOrderLookupLabels(env, qStripped, isTracking, results); } catch (e) { console.error('[order-lookup labels]', e.message); }
+  // ⚡ &items=1 (owner 2026-12-17: "the 'picking by scan' and 'packing' it take it forever"): Packing / Picking only re-read the order's
+  // ITEMS after a scan (twice a label, to catch items Veeqo added late) — the Auto Label / cancellation story below read the whole label and
+  // Auto Label logs each time (and asked Veeqo). 📋 Order Lookup (no items=1) still gets the whole story, the same as before.
+  if (url.searchParams.get('items') !== '1') try { await shipOrderLookupLabels(env, qStripped, isTracking, results); } catch (e) { console.error('[order-lookup labels]', e.message); }
   results.sort((a,b) => b.date.localeCompare(a.date));
   const debugInfo = {
     totalRows: rows.length,
@@ -26149,11 +26170,12 @@ async function shipPickFamily(env, parent) {
 // for the family's part #s, from EVERY list a scan is checked against (🔢 saved in SKU Mgr, UPC sheet, UPC table, vendor list, Stock In
 // links, Reorder ✏️, vendor sheets) — the phone then knows each bag at once (no wait), and a bag with an older / other-list barcode is
 // never called wrong. A barcode SKU Mgr moved to another part # is left out (the same rule as the scan lookup).
-async function shipPickAllCodes(env, fams) {
+async function shipPickAllCodes(env, fams, ctx) {
   const parts = [...new Set(fams.flatMap(f => f._parts || []))];
   if (!parts.length) return;
-  // ⚡ only these part #s' rows from each list (was: every list read in full on every label scan — slow)
-  const src = await upcSourcesFor(env, parts), ed = await upcEditMap(env);
+  // ⚡ only these part #s' rows from each list (was: every list read in full on every label scan — slow); the old UPC sheet never
+  // holds the label up (invUpcSheetQuick, owner 2026-12-17)
+  const ed = await upcEditMap(env), src = await upcSourcesFor(env, parts, { ed, quick: true, ctx, waitMs: 250 });
   const z = c => String(c || '').replace(/\D/g, '').replace(/^0+/, '');
   fams.forEach(f => (f._parts || []).forEach(p => (src[p] || []).forEach(x => [x.inside, x.outside].forEach(c => {
     c = z(c); if (c.length < 8 || f.codes[c]) return;
@@ -26170,7 +26192,7 @@ async function shipPickAllCodes(env, fams) {
 // plus the order (order #, channel, customer, ship date, carrier) and the
 // package's activity (picked / packed / printed, by whom, when). Any date —
 // a package can come back weeks later. Read-only: changes nothing.
-async function shipPackageCheck(url, env) {
+async function shipPackageCheck(url, env, ctx) {
   await ensureShipD1Tables(env);
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   const raw = (url.searchParams.get('tracking') || '').trim();
@@ -26242,7 +26264,7 @@ async function shipPackageCheck(url, env) {
       upcs: upcs.map(u => ({ inside: u.inside_upc || '', outside: u.outside_upc || '' })),
       ...(pick ? { pickSpots: pick.spots, codes: pick.codes } : {}), ...(components ? { components } : {}) };
   }));
-  await shipPickAllCodes(env, fams).catch(() => {});
+  await shipPickAllCodes(env, fams, ctx).catch(() => {});
   fams.forEach(f => { delete f._parts; });
   return J({ ok: true, found: true, tracking: r.tracking || t, otherDates: rows.slice(1).map(x => x.date),
     order: { date: r.date || '', orderNum: r.order_num || '', channel: r.channel || '', carrier: r.carrier || detectShipCarrier(t), service: r.service || '',
@@ -26450,7 +26472,7 @@ async function handleShipRoute(url, method, request, env, session, ctx) {
     if (path === '/ship/tracking-history' && method === 'GET') return await shipTrackingHistory(url, env);
     if (path === '/ship/carrier-tracking' && method === 'GET') return await shipCarrierTracking(url, env);
     if (path === '/ship/dropoff-check' && method === 'GET') return await shipDropoffCheck(url, env, session); // 🚚 never scanned by USPS / UPS, by who dropped it off
-    if (path === '/ship/package' && method === 'GET') return await shipPackageCheck(url, env);
+    if (path === '/ship/package' && method === 'GET') return await shipPackageCheck(url, env, ctx);
     if (path === '/ship/manifest'     && method === 'GET')  return await shipGetManifest(url, env);
     if (path === '/ship/status-upload'&& method === 'POST') return await shipStatusUpload(request, env);
     if (path === '/ship/print-log'    && method === 'POST') return await shipPrintLog(request, env);
@@ -26627,6 +26649,9 @@ async function _ensureShipD1TablesRun(env) {
   // shipAttachItemsAndWeight prefer the real number whenever it's present.
   await env.DB.prepare('ALTER TABLE ship_manifest_log ADD COLUMN weight_lb REAL').run().catch(()=>{});
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_manifest_log_tracking ON ship_manifest_log(tracking)`).run().catch(()=>{});
+  // ⚡ owner 2026-12-17 ("picking by scan … take it forever"): every label scan asks for the order's other labels by order # — that read
+  // every saved label ever (no index on order_num); now it jumps to the order's few rows
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_manifest_log_order_num ON ship_manifest_log(order_num)').run().catch(() => {});
   // USPS drop-off runs: who physically carried the day's packages to the
   // post office, when they left, and when they got back. "name" is the
   // free-text person doing the drop-off (may not have their own XFitting

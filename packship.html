@@ -3346,7 +3346,7 @@ function _psRecheckItems(tracking, shown, mode, orderNum) {
       if (!still()) return;
       if (mode === 'pick') { var sw = document.getElementById('ps-pick-nostock-submit-wrap'); if (sw && sw.style.display === 'block') return; } // No Inventory flow open — leave it
       try {
-        var r = await fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7', { headers: { 'X-Cred-Token': psCredToken } });
+        var r = await fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7&items=1', { headers: { 'X-Cred-Token': psCredToken } });
         var d = await r.json(), best = null;
         (d.results || []).forEach(function(o) { if (String(o.tracking || '').toUpperCase() !== T) return;
           if (!best || _psItemsQty(o.lineItems) > _psItemsQty(best.lineItems)) best = o; });
@@ -3366,7 +3366,7 @@ async function _psLoadScanProduct(tracking) {
   _psShowScanProductLoading(tracking);
   var itEl = document.getElementById('ps-scan-product-items');
   try {
-    var r = await fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7', {
+    var r = await fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7&items=1', {
       headers: { 'X-Cred-Token': psCredToken }
     });
     var d = await r.json();
@@ -7315,7 +7315,7 @@ async function _psLoadPickProduct(tracking, showNoStock, pickDate) {
   _psShowPickProductLoading(tracking);
   var itEl = document.getElementById('ps-pick-product-items');
   try {
-    var r = await fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7', {
+    var r = await fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7&items=1', {
       headers: { 'X-Cred-Token': psCredToken }
     });
     var d = await r.json();
@@ -8342,7 +8342,7 @@ function _psNostockFetchOrder(tracking) {
   var key = String(tracking || '').trim().toUpperCase();
   if (!key) return Promise.resolve([]);
   if (_psNostockOrderCache[key]) return _psNostockOrderCache[key];
-  var p = fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7', {
+  var p = fetch(PS_WORKER + '/ship/order-lookup?q=' + encodeURIComponent(tracking) + '&days=7&items=1', {
     headers: { 'X-Cred-Token': psCredToken }
   }).then(function(r) { return r.json(); }).then(function(d) {
     if (!d || !d.ok) return [];
