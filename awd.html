@@ -1600,7 +1600,7 @@ async function processData(skipSave){
       .filter(r=>{const s=skuOf(r);if(!s||seen.has(s))return false;seen.add(s);return true;})
       .map(r=>{const row=buildRow(r,invMap,awdMap,resMap,fcTransMap,inbMap);if(liveSet.size&&!liveSet.has(String(row.sku||'').trim().toUpperCase()))row.notLive=true;return row;});
     S.loaded=true;
-    if (AWDSS.loaded) { awdApplyOwnSales(); awdApplyPlan(); }
+    if (AWDSS.loaded) { awdApplyOwnSales(); awdApplyPlan(); } else awdApplyDupPool(); // 📈 the one we ship sells for its whole ASIN (owner 2026-12-17)
     renderDashboard();renderInv();renderRecs();updateBadges();if(typeof renderFbaLow==='function')renderFbaLow();
     const pill=ge('data-pill');
     pill.textContent=S.joined.length+' SKUs loaded';
@@ -1702,21 +1702,75 @@ function dupAsinGroups() {
     // the most and was made newest is the one to keep"): ✓ Keep if set; else the newest live one that sold in 90 days; else the newest; else the most sold
     const kept = live.filter(x => (DW.decisions[x.r.sku] || {}).decision === 'keep').sort((x, y) => y.made - x.made)[0];
     const newest = list => list.slice().sort((x, y) => y.made - x.made || (y.r.sold90 || 0) - (x.r.sold90 || 0))[0];
-    const selling = live.filter(x => (x.r.sold90 || 0) > 0), dated = live.some(x => x.made);
-    const pick = kept || (dated ? newest(selling.length ? selling : live) : live.find(x => (x.r.sold90 || 0) > 0 || (x.r.totalNetwork || 0) > 0)) || null;
+    // 🔁 Owner (2026-12-17, B0B5T68119: 29-2-6=2- · "29-2-6=2 -" · 29-2-6=2-- · Amazon.Found.B0B5T68119): "the newest made and with the good, our SKU".
+    // A listing that sells or has stock first; among those our own SKU (starts with our part #) before a code Amazon made (Amazon.Found.B0…).
+    const ourSku = x => /^\d/.test(String(x.r.sku || '').trim()), has = x => (x.r.sold90 || 0) > 0 || (x.r.totalNetwork || 0) > 0;
+    const c0 = live.filter(has), cand = c0.filter(ourSku).length ? c0.filter(ourSku) : c0.length ? c0 : live.filter(ourSku).length ? live.filter(ourSku) : live;
+    const selling = cand.filter(x => (x.r.sold90 || 0) > 0), dated = cand.some(x => x.made);
+    const pick = kept || (dated ? newest(selling.length ? selling : cand) : cand.find(x => (x.r.sold90 || 0) > 0 || (x.r.totalNetwork || 0) > 0) || cand[0]) || null;
     const top = live.slice().sort((x, y) => (y.r.sold90 || 0) - (x.r.sold90 || 0))[0];
     const keeper = pick ? pick.r.sku : '', why = kept ? '✓ Keep (picked)' : pick && dated ? (selling.length ? 'newest that sells' : 'newest') : pick ? 'sells most' : '';
-    return { asin: a, name: (L.find(x => x.name) || {}).name || '', keeper, why, known, liveN: live.length, clean: known && live.length <= 1,
-      topOlder: !kept && top && pick && top.r.sku !== pick.r.sku && (top.r.sold90 || 0) > (pick.r.sold90 || 0) ? top.r.sku : '',
+    const topOlder = !kept && top && pick && top.r.sku !== pick.r.sku && (top.r.sold90 || 0) > (pick.r.sold90 || 0) ? top.r.sku : '';
+    return { asin: a, name: (L.find(x => x.name) || {}).name || '', keeper, why, known, liveN: live.length, clean: known && live.length <= 1, topOlder,
+      sure: !!kept || (known && !topOlder), // ❔ not sure (Amazon not checked yet, or an older one sells more): the others are shown under it to pick
       rows: rows.map(x => ({ r: x.r, live: x.live, gone: x.live === false, best: x.r.sku === keeper, dead: !(x.r.sold90 > 0) && !(x.r.totalNetwork > 0) && !(x.r.fbaInb > 0) })) };
   }).sort((x, y) => y.rows.length - x.rows.length || x.asin.localeCompare(y.asin));
 }
 // 🔁 for Recommendations / Add All Visible (owner 2026-12-15): of an ASIN with 2+ listings only the one we ship is listed — the others (and the ones
 // gone from Amazon) are not, once Amazon has been checked for all of them (until then every listing shows, as before)
-function dupHideSku(sku) { if (!S.loaded || typeof DUPW === 'undefined' || !DUPW.loaded) return false; const m = dupHideSku._m || (dupHideSku._m = dupHideMap()); return !!m[sku]; }
-function dupHideMap() { const m = {}; dupAsinGroups().forEach(g => { g.rows.forEach(x => { if (x.gone || (g.known && g.keeper && x.r.sku !== g.keeper)) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others once all are checked
-function dupShipTag(sku) { if (typeof DUPW === 'undefined' || !DUPW.loaded) return ''; const g = dupAsinGroups().find(x => x.keeper === sku && x.known); if (!g) return '';
-  return '<div class="dup-ship-tag" title="' + awdH(g.rows.length + ' listings of ' + g.asin + ' — this is the one we ship (' + g.why + ')') + '" style="font-size:10px;font-weight:700;color:#7C3AED">🔁 the one we ship (of ' + g.rows.length + ' listings)</div>'; }
+// 🔁 Owner (2026-12-17): "each ASIN, the recommendations ship ONE SKU … the rest don't show up in Recommendations any more — I don't want one ASIN shipped in
+// as many SKUs … the app still tells us to ship more in for the other SKU". No more waiting for Amazon to be checked for every listing (it could stay
+// ⏳ and every listing showed): the one we ship is picked from the reports right away (better once Amazon's dates are in), the others are listed under it.
+function dupHideSku(sku) { if (!S.loaded || typeof DUPW === 'undefined') return false; const m = dupHideSku._m || (dupHideSku._m = dupHideMap()); return !!m[sku]; }
+function dupHideMap() { const m = {}; dupAsinGroups().forEach(g => { g.rows.forEach(x => { if (x.gone || (g.keeper && x.r.sku !== g.keeper)) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others → under the one we ship
+function dupShipTag(sku) { if (typeof DUPW === 'undefined') return ''; const g = dupAsinGroups().find(x => x.keeper === sku); if (!g) return '';
+  const r = (g.rows.find(x => x.r.sku === sku) || {}).r || {}, P = r.dupPool, oth = g.rows.filter(x => x.r.sku !== sku), as = JSON.stringify(g.asin).replace(/"/g, '&quot;');
+  return '<div class="dup-ship-tag" title="' + awdH(g.rows.length + ' listings of ' + g.asin + ' — this is the one we ship (' + g.why + ')') + '" style="font-size:10px;font-weight:700;color:#7C3AED">🔁 the one we ship (of ' + g.rows.length + ' listings · ' + awdH(g.why) + ')'
+    + (g.sure ? '' : ' <span class="dup-unsure" style="color:#B45309" title="' + awdH(!g.known ? 'Amazon not checked yet for every listing (made dates)' : g.topOlder + ' sells more but is older') + '">❔ check</span>') + '</div>'
+    + (P && (P.sales.length || P.added.length) ? '<div class="dup-pool" style="font-size:10px;color:#1A56DB" title="Amazon sells this ASIN under any of its listings: their sales are this one\'s now (it is the only one we send)">📈 pace incl. the other listings\' sales'
+      + (P.sales.length ? ': ' + P.sales.map(x => awdH(x.sku) + ' ' + fn(x.sold90) + ' (90 d)').join(' · ') : '') + (P.added.length ? ' · + ' + P.added.map(x => fn(x.units) + ' at Amazon under ' + awdH(x.sku)).join(' · ') : '') + '</div>' : '')
+    + (P && P.same.length ? '<div style="font-size:10px;color:var(--gray-500)" title="Amazon shows the same units under these listings (one barcode) — counted once">= same units at Amazon as ' + P.same.map(awdH).join(', ') + ' (counted once)</div>' : '')
+    + '<details class="dup-others" style="font-size:10.5px;color:var(--gray-600)"' + (g.sure ? '' : ' open') + '><summary style="cursor:pointer">other SKUs on this ASIN (' + oth.length + ') — not shipped</summary>'
+    + oth.map(x => { const o = x.r, sk = JSON.stringify(o.sku).replace(/"/g, '&quot;'); return '<div style="padding:1px 0"><span style="font-family:monospace">' + awdH(o.sku) + '</span> · sold 90 d ' + fn(o.sold90 || 0) + ' · at Amazon ' + fn(o.totalNetwork || 0)
+      + (x.gone ? ' · ✓ gone from Amazon' : ' <button class="dup-instead" onclick="dupShipInstead(' + as + ',' + sk + ')" style="padding:0 5px;border:1px solid #C4B5FD;border-radius:5px;background:#F5F3FF;color:#6D28D9;font-size:10px;cursor:pointer">⭐ Ship this one instead</button>') + '</div>'; }).join('') + '</details>'; }
+// ⭐ Ship this one instead (owner 2026-12-17: "so we can pick which one we keep sending in, until we have to change that ASIN to a different SKU"):
+// it becomes ✓ Keep (saved for everyone, in the 🗑 Listing clean-up log); any other ✓ Keep on that ASIN is taken off.
+async function dupShipInstead(asin, sku) {
+  const g = dupAsinGroups().find(x => x.asin === asin); if (!g || !confirm('Ship ' + sku + ' for ' + asin + ' from now on?\n\nThe other SKUs of this ASIN stay off Recommendations.')) return;
+  const post = b => wFetch(W + '/awd/listing-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+  try {
+    for (const x of g.rows) if (x.r.sku !== sku && (DUPW.decisions[x.r.sku] || {}).decision === 'keep') { const d0 = await post({ sku: x.r.sku, asin, decision: '' }); if (d0 && d0.ok) delete DUPW.decisions[x.r.sku]; }
+    const d = await post({ sku, asin, decision: 'keep', note: '⭐ picked on Recommendations' });
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
+    DUPW.decisions[sku] = { decision: 'keep', note: '⭐ picked on Recommendations', by: d.by, at: d.at, asin };
+    awdDupRefresh(); renderRecs(); updateBadges(); renderDupWork(); awd_planner_toast('⭐ ' + sku + ' is the one we ship for ' + asin, 'success');
+  } catch (e) { awd_planner_toast('Not saved — check WiFi', 'error'); }
+}
+// 📈 The one we ship sells for the whole ASIN: its pace = the listings' sales together (each order is under one SKU — nothing counted twice);
+// units at Amazon under another listing are added only when they are not the same units (Amazon shows one barcode's units under every SKU
+// that uses it — those are counted once). Recomputed whenever the picks or the reports change; the other listings are hidden from Recommendations.
+function awdDupFbaSide(x) { return (x.fbaFul || 0) + (x.fcProc || 0) + (x.fcTrans || 0) + (x.fbaInb || 0); }
+function awdApplyDupPool() {
+  if (!S.loaded || typeof dupAsinGroups !== 'function') return;
+  (S.joined || []).forEach(r => { if (r._pooled && r._pre) Object.assign(r, r._pre); r._pooled = false; r.dupPool = null; });
+  dupHideSku._m = null;
+  dupAsinGroups().forEach(g => {
+    if (!g.keeper) return; const k = g.rows.find(x => x.r.sku === g.keeper); if (!k) return; const r = k.r, sib = g.rows.filter(x => x.r !== r).map(x => x.r);
+    const sig = x => [x.fbaFul, x.fcProc, x.fcTrans, x.awdAvail, x.awdReserved, x.awdOutbound, x.fbaInb].map(v => v || 0).join('|');
+    const seen = new Set([sig(r)]), same = [], added = []; let extra = 0, extraFba = 0;
+    sib.forEach(x => { const t = x.totalNetwork || 0; if (!(t > 0)) return; const s0 = sig(x); if (seen.has(s0)) { same.push(x.sku); return; } seen.add(s0); extra += t; extraFba += awdDupFbaSide(x); added.push({ sku: x.sku, units: t }); });
+    const sales = sib.filter(x => (x.daily90 || 0) > 0 || (x.daily30 || 0) > 0).map(x => ({ sku: x.sku, sold90: x.sold90 || 0, sold30: x.sold30 || 0 }));
+    r.dupPool = { asin: g.asin, sales, added, same };
+    if (!sales.length && !extra) return;
+    if (r._amzBase == null) r._amzBase = { dailySales: r.dailySales, target: r.target, recSend: r.recSend, netDays: r.netDays, fbaDays: r.fbaDays };
+    r._pre = { dailySales: r.dailySales, target: r.target, recSend: r.recSend, netDays: r.netDays, fbaDays: r.fbaDays, soldOut: r.soldOut, recSendRaw: r.recSendRaw };
+    const all = [r].concat(sib), d90 = all.reduce((t, x) => t + (x.daily90 || 0), 0), d30 = all.reduce((t, x) => t + (x.daily30 || 0), 0);
+    const pace = Math.max(r.dailySales || 0, d90, d30), net = (r.totalNetwork || 0) + extra, fbaS = awdDupFbaSide(r) + extraFba;
+    r.dailySales = pace; r.target = pace > 0 ? Math.ceil(pace * C.targetDays) : 0; r.recSend = Math.max(0, r.target - net); r.recSendRaw = null;
+    r.netDays = pace > 0 ? net / pace : 999; r.fbaDays = pace > 0 ? fbaS / pace : 999; if (r.soldOut != null) r.soldOut = fbaS <= 0; r._pooled = true;
+  });
+}
+function awdDupRefresh() { if (!S.loaded) return; awdApplyDupPool(); if (typeof awdApplyPlan === 'function') awdApplyPlan(); }
 function renderDupAsin() {
   const out = ge('dup-out'), bd = ge('dup-badge'); if (!out) return;
   if (!S.loaded) { out.innerHTML = '<div class="empty" style="padding:30px"><div class="ico">🔁</div><h3>Load the reports first</h3></div>'; return; }
@@ -1767,7 +1821,7 @@ async function dupwDates() {
   catch (e) { if (el) el.textContent = ' · 📅 dates not read (WiFi?)'; }
   DUPW.datesBusy = false; renderDupWork(); if (ge('page-dupasin') && ge('page-dupasin').classList.contains('active')) renderDupAsin(); dupwRecsAgain();
 }
-function dupwRecsAgain() { if (ge('page-recommendations') && ge('page-recommendations').classList.contains('active') && typeof renderRecs === 'function') renderRecs(); }
+function dupwRecsAgain() { if (typeof awdDupRefresh === 'function') awdDupRefresh(); if (ge('page-recommendations') && ge('page-recommendations').classList.contains('active') && typeof renderRecs === 'function') renderRecs(); }
 // ↻ Check Amazon again (owner 2026-12-15: "go through our live Amazon inventory right now"): every listing asked again from now
 async function dupwRecheck() { DUPW.forceSince = new Date().toISOString(); DUPW.dates = {}; renderDupWork(); await dupwDates(); }
 function renderDupWork() {
@@ -1830,7 +1884,7 @@ async function dupwSet(sku, asin, decision) {
   try { const d = await wFetch(W + '/awd/listing-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sku, asin, decision, note }) }).then(r => r.json());
     if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
     if (decision) DUPW.decisions[sku] = { decision, note, by: d.by, at: d.at, asin }; else delete DUPW.decisions[sku];
-    renderDupWork(); awd_planner_toast(decision === 'deleted' ? '🗑 ' + sku + ' — deleted on Amazon (saved)' : decision === 'keep' ? '✓ Keep ' + sku : '↩ ' + sku + ' back to do', 'success');
+    renderDupWork(); dupwRecsAgain(); awd_planner_toast(decision === 'deleted' ? '🗑 ' + sku + ' — deleted on Amazon (saved)' : decision === 'keep' ? '✓ Keep ' + sku : '↩ ' + sku + ' back to do', 'success');
   } catch (e) { awd_planner_toast('Not saved — check WiFi', 'error'); }
 }
 function dupAsinCsv() {
@@ -2308,7 +2362,7 @@ function awdApplyOwnSales() {
   (S.joined || []).forEach(function(r) {
     if (r._amzBase == null) r._amzBase = { dailySales: r.dailySales, target: r.target, recSend: r.recSend, netDays: r.netDays, fbaDays: r.fbaDays };
     var b = r._amzBase, a = A[String(r.sku || '').toUpperCase()];
-    r.dailySales = b.dailySales; r.target = b.target; r.recSend = b.recSend; r.netDays = b.netDays; r.fbaDays = b.fbaDays; r.paceFrom = ''; r.soldOut = false; r.recSendRaw = null;
+    r.dailySales = b.dailySales; r.target = b.target; r.recSend = b.recSend; r.netDays = b.netDays; r.fbaDays = b.fbaDays; r.paceFrom = ''; r.soldOut = false; r.recSendRaw = null; r._pooled = false;
     var fbaSide = (r.fbaFul || 0) + (r.fcProc || 0) + (r.fcTrans || 0) + (r.fbaInb || 0);
     r.soldOut = fbaSide <= 0;
     if (!a) return;
@@ -2319,6 +2373,7 @@ function awdApplyOwnSales() {
     r.target = Math.ceil(ours * C.targetDays); r.recSend = Math.max(0, r.target - (r.totalNetwork || 0));
     r.netDays = (r.totalNetwork || 0) / ours; r.fbaDays = fbaSide / ours;
   });
+  if (typeof awdApplyDupPool === 'function') awdApplyDupPool(); // 📈 then the one we ship of an ASIN with 2+ listings takes the others' sales (owner 2026-12-17)
 }
 function awdApplyPlan() {
   var c = awdPlanCfg(), byFam = {};
@@ -4613,7 +4668,7 @@ function updateBadges() {
   const n = Object.keys(S.shipment).length;
   const bb = ge('bld-badge');
   if (bb) { bb.textContent = n; bb.style.display = n ? '' : 'none'; }
-  const rt = S.joined.filter(r => r.recSend > 0 && !DISC.skus.has(r.sku.toUpperCase())).length;
+  const rt = S.joined.filter(r => r.recSend > 0 && !DISC.skus.has(r.sku.toUpperCase()) && !(typeof dupHideSku === 'function' && dupHideSku(r.sku))).length; // 🔁 not the other listings of an ASIN
   const rb = ge('rec-badge');
   if (rb) { rb.textContent = rt; rb.style.display = rt ? '' : 'none'; }
   const fl = typeof flRows === 'function' ? flRows().filter(x => (x.out && !x.covered) || x.send > 0).length : 0, fb = ge('fl-badge'); // 🚨 sold out or running out, and AWD isn't already sending enough
