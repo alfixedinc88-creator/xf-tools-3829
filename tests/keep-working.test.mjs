@@ -19198,5 +19198,35 @@ console.log('\n✕ Sold Out: unlink a listing deleted on the marketplace — not
   sq.exec('DELETE FROM soldout_unlinked; DELETE FROM soldout_unlink_log');
 }
 
+console.log('\n🔁 Recommendations: ONE SKU per ASIN right away (not waiting for Amazon), it ships for the whole ASIN; the others under it (owner 2026-12-17, B0B5T68119)');
+{
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('function renderDupAsin() {'));
+  const C = { targetDays: 60 };
+  const row = (sku, asin, fba, tot, s90, s30) => { const d90 = s90 / 90, d30 = (s30 || 0) / 30, p = Math.max(d90, d30), tg = p > 0 ? Math.ceil(p * 60) : 0;
+    return { sku, asin, name: 'n', fbaFul: fba, totalNetwork: tot, sold90: s90, sold30: s30 || 0, daily90: d90, daily30: d30, dailySales: p, target: tg, recSend: Math.max(0, tg - tot), netDays: p > 0 ? tot / p : 999, fbaDays: p > 0 ? fba / p : 999, soldOut: fba <= 0 }; };
+  const S = { loaded: true, joined: [
+    // the screenshot: Amazon shows the same 84 / 90 units under every listing (one barcode); only 29-2-6=2- sells; Amazon not checked yet (⏳)
+    row('29-2-6=2-', 'B0B5T68119', 84, 90, 244, 80), row('29-2-6=2 -', 'B0B5T68119', 84, 90, 0), row('29-2-6=2--', 'B0B5T68119', 84, 90, 0), row('Amazon.Found.B0B5T68119', 'B0B5T68119', 84, 90, 0), row('29-2-6=2', 'B0B5T68119', 0, 0, 0),
+    // two listings with their OWN units and sales: the newer one ships, for both
+    row('71-1-1=10', 'B0POOLPOOL', 20, 20, 30), row('71-1-1=10-', 'B0POOLPOOL', 10, 10, 60),
+    // a code Amazon made sells more than our SKU, no dates → our SKU
+    row('Amazon.Found.B0OURSKU01', 'B0OURSKU01', 5, 5, 50), row('72-2-2=5', 'B0OURSKU01', 3, 3, 10)] };
+  const DUPW = { loaded: false, decisions: { '29-2-6=2': { decision: 'deleted' } }, dates: { '71-1-1=10': { real: '71-1-1=10', created: '2025-06-01' }, '71-1-1=10-': { real: '71-1-1=10-', created: '2021-01-01' } } };
+  const f = new Function('S', 'DUPW', 'awdH', 'fn', 'C', 'W', src + '; awdApplyDupPool(); const one = JSON.stringify(S.joined.map(r => [r.recSend, r.dailySales, r.netDays])); awdApplyDupPool();'
+    + 'return { G: dupAsinGroups(), hide: k => { dupHideSku._m = null; return dupHideSku(k); }, tag: dupShipTag, same: one === JSON.stringify(S.joined.map(r => [r.recSend, r.dailySales, r.netDays])) };')(S, DUPW, v => String(v), n => String(Math.round(n)), C, '');
+  const shown = S.joined.filter(r => !f.hide(r.sku)).map(r => r.sku), R = k => S.joined.find(r => r.sku === k);
+  const b5 = R('29-2-6=2-'), pl = R('71-1-1=10');
+  check('B0B5T68119 (Amazon not checked yet): only 29-2-6=2- in Recommendations (sells 244); "29-2-6=2 -", 29-2-6=2--, Amazon.Found… and the deleted 29-2-6=2 are not; the same 90 units at Amazon counted ONCE (send stays 244 a 90 d pace − 90)',
+    shown.join('|') === '29-2-6=2-|71-1-1=10|72-2-2=5' && b5.totalNetwork === 90 && b5.recSend === Math.max(0, Math.ceil(Math.max(244 / 90, 80 / 30) * 60) - 90) && b5.dupPool.same.length === 3 && !b5.dupPool.added.length, { shown, b5: [b5.recSend, b5.dupPool] });
+  check('…B0POOLPOOL: 71-1-1=10 (newest that sells) ships for both: pace (30 + 60) / 90 = 1 a day → 60 days = 60, at Amazon 20 + 10 = 30 (its own + the other listing\'s own units) → send 30; nothing counted twice; the same again → same numbers',
+    pl.dailySales === 1 && pl.target === 60 && pl.recSend === 30 && Math.abs(pl.netDays - 30) < 1e-9 && pl.dupPool.added.length === 1 && pl.dupPool.added[0].units === 10 && f.same, { pl: [pl.dailySales, pl.target, pl.recSend, pl.netDays], same: f.same });
+  const tg = f.tag('29-2-6=2-');
+  check('…our SKU (72-2-2=5) before a code Amazon made (Amazon.Found…) that sells more; under the one we ship: "❔ check" when not sure, the other SKUs with ⭐ Ship this one instead (a deleted one: ✓ gone)',
+    f.G.find(g => g.asin === 'B0OURSKU01').keeper === '72-2-2=5' && /❔ check/.test(tg) && (tg.match(/⭐ Ship this one instead/g) || []).length === 3 && /✓ gone from Amazon/.test(tg) && /<details class="dup-others"[^>]* open>/.test(tg)
+      && /async function dupShipInstead\(asin, sku\)/.test(ah) && /awdApplyDupPool\(\); \/\/ 📈 then the one we ship/.test(ah), tg.slice(0, 300));
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
