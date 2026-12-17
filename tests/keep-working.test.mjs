@@ -19166,5 +19166,37 @@ console.log('\n🌙 Stock Out Shelving: not grabbed by 11:30 PM → auto-deleted
   sq.exec("DELETE FROM ship_stockout_log WHERE sku='88-1-9=10'; DELETE FROM inventory_pull_delete_log");
 }
 
+console.log('\n✕ Sold Out: unlink a listing deleted on the marketplace — not in the search any more, ↩ Link back (owner 2026-12-17, 27-5-2)');
+{
+  const realF = globalThis.fetch;
+  const VR = [[['132327110127', '10 Pack XFITTING 3/4 Tee', '27-5-2=10XX'], ['132327110128', '1 Pack XFITTING 3/4 Tee', '27-5-2=1'], ['132327110129', '5 Pack XFITTING 3/4 Tee', '27-5-2=5']],
+    [['B0CYQSH57X', 'Amazon 10 pack', '27-5-2=10']], [], []];
+  globalThis.fetch = async (u, o) => { u = String(u); const J = x => new Response(JSON.stringify(x), { headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('oauth2')) return J({ access_token: 't', expires_in: 3600 });
+    if (u.includes('values:batchGet') && u.includes('EbaySKU')) return J({ valueRanges: VR.map(v => ({ values: v })) });
+    return realF(u, o); };
+  let a, un, b, back, c, lg, pk;
+  try {
+    a = await get('/inventory/soldout/lookup?q=27-5-2');
+    un = await post('/inventory/soldout/unlink', { items: [{ platform: 'eBay', listingId: '132327110127', sku: '27-5-2=10XX', title: '10 Pack XFITTING 3/4 Tee' }, { platform: 'eBay', listingId: '132327110128', sku: '27-5-2=1' }], why: 'Deleted on eBay' });
+    b = await get('/inventory/soldout/lookup?q=27-5-2');
+    back = await post('/inventory/soldout/relink', { items: [{ platform: 'eBay', listingId: '132327110128', sku: '27-5-2=1' }] });
+    c = await get('/inventory/soldout/lookup?q=27-5-2');
+    lg = await get('/inventory/soldout/unlink-log');
+    const pt = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+    pk = await (await call('/inventory/soldout/unlink', { method: 'POST', headers: { 'X-Cred-Token': pt, 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ platform: 'eBay', listingId: '132327110129', sku: '27-5-2=5' }] }) })).json();
+  } finally { globalThis.fetch = realF; }
+  const ids = d => (d.results || []).map(x => x.listingId).join();
+  check('27-5-2: 4 listings; ✕ Unlink the 2 deleted eBay ones → the search shows 2, the 2 under "unlinked" (who / when / why); ↩ Link back one → 3; every change in the log; a picker can\'t (Mgmt)',
+    a.ok && (a.results || []).length === 4 && un.ok && un.n === 2 && ids(b) === '132327110129,B0CYQSH57X' && (b.unlinked || []).length === 2 && b.unlinked[0].why === 'Deleted on eBay' && b.unlinked[0].by === 'TS'
+      && back.ok && ids(c) === '132327110128,132327110129,B0CYQSH57X' && (c.unlinked || []).map(x => x.listingId).join() === '132327110127'
+      && lg.ok && lg.log.map(x => x.action).join() === 'linked back,unlinked,unlinked' && pk.ok === false, { a: ids(a), b: ids(b), c: ids(c), un, pk });
+  const { readFileSync: rf } = await import('node:fs');
+  const ih = rf(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8'), xa = rf(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('…page: ✕ Unlink on each listing (asks why), 🙈 N unlinked with ↩ Link back; 🧩 check mark',
+    /class="so-unlink" onclick="event\.preventDefault\(\);event\.stopPropagation\(\);soUnlink\(/.test(ih) && /window\.soRelink = async function/.test(ih) && /🙈 ' \+ soUnl\.length \+ ' unlinked listing/.test(ih) && /key: 'unlink'[^\n]*sel: '#so-results \.so-unlink, #so-unl'/.test(xa), null);
+  sq.exec('DELETE FROM soldout_unlinked; DELETE FROM soldout_unlink_log');
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

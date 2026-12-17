@@ -233,6 +233,7 @@ document.addEventListener('input', function (e) {
         { key: 'watch', label: '⚠️ Listing Watch', sel: '#lw-card' },
         { key: 'qty', label: '🚫 Change listing quantities', sel: '#inv-panel-soldout > .icard:has(#so-results)' },
         { key: 'addlisting', label: '+ Add a missing listing', sel: '#inv-panel-soldout button[onclick="soToggleAdd()"], #so-add' },
+        { key: 'unlink', label: '✕ Unlink a deleted listing / 🙈 unlinked (↩ Link back)', sel: '#so-results .so-unlink, #so-unl' },
         { key: 'log', label: '📜 Quantity changes', sel: '#inv-panel-soldout > .icard:has(#so-log)' } ] }] },
     { key: 'packship', file: 'packship.html', name: '📦 Pack & Ship', needs: 'any sign-in', card: card('packship.html'), tabs: [
       { key: 'pickscan', label: '🧭 Picking by scan', sel: '#ps-tab-pickscan', parts: [
