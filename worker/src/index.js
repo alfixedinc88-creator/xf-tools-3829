@@ -12373,6 +12373,10 @@ const _app = {
       if (url.pathname === '/inventory/soldout/qty'     && method === 'POST') return await soldoutGetQty(request, env);
       if (url.pathname === '/inventory/soldout/log'     && method === 'GET')  return await soldoutLog(env);
       if (url.pathname === '/inventory/soldout/add-listing' && method === 'POST') return await soldoutAddListing(request, env);
+      if (url.pathname === '/inventory/soldout/unlink' && method === 'POST') return await soldoutUnlink(request, env, credSession, false); // ✕ deleted on the marketplace → not in the search
+      if (url.pathname === '/inventory/soldout/relink' && method === 'POST') return await soldoutUnlink(request, env, credSession, true);  // ↩ link back
+      if (url.pathname === '/inventory/soldout/unlink-log' && method === 'GET') { await soUnlinkTables(env);
+        return _soResp({ ok: true, log: (await env.DB.prepare('SELECT action, platform, listing_id AS listingId, sku, title, why, by_user AS by, at FROM soldout_unlink_log ORDER BY id DESC LIMIT 200').all()).results || [] }); }
       return cors(new Response(JSON.stringify({ ok: false, error: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }));
     }
 
@@ -37688,7 +37692,40 @@ function _soResp(body, status) {
 
 async function soldoutLookup(url, env) {
   const r = await repricerSkuLookup(url, env, { exact: true });
-  return r; // same results shape: { ok, results:[{platform, listingId, title, sku, baseSku}], count }
+  // same results shape: { ok, results:[{platform, listingId, title, sku, baseSku}], count } — minus the ✕ unlinked ones (listed apart as unlinked)
+  const d = await r.clone().json().catch(() => null);
+  if (!d || !Array.isArray(d.results)) return r;
+  await soUnlinkTables(env);
+  const un = {}; ((await env.DB.prepare('SELECT k, platform, listing_id, sku, title, why, by_user, at FROM soldout_unlinked').all()).results || []).forEach(x => { un[x.k] = x; });
+  const unlinked = [], results = d.results.filter(x => { const u = un[soUnKey(x.platform, x.listingId, x.sku)]; if (!u) return true;
+    unlinked.push({ ...x, why: u.why || '', by: u.by_user || '', at: u.at || '' }); return false; });
+  return _soResp({ ...d, results, count: results.length, unlinked });
+}
+// ✕ Owner (2026-12-17, Sold Out 27-5-2: eBay "This item cannot be accessed because the listing has been deleted or you are not the seller"):
+// "some listings have been deleted on our marketplace — I want something to unlink it, so next time the search doesn't show it". The listing
+// (marketplace + item # / ASIN + SKU) is kept here with who / when / why and left out of the Sold Out search; ↩ Link back undoes it.
+// Every unlink / link back is in soldout_unlink_log. Nothing is changed on the marketplace or in the SKU sheets.
+const soUnKey = (p, id, sku) => [p, id, sku].map(x => String(x == null ? '' : x).trim().toUpperCase()).join('|');
+async function soUnlinkTables(env) {
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS soldout_unlinked (k TEXT PRIMARY KEY, platform TEXT, listing_id TEXT, sku TEXT, title TEXT, why TEXT, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS soldout_unlink_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, platform TEXT, listing_id TEXT, sku TEXT, title TEXT, why TEXT, by_user TEXT, at TEXT)').run();
+}
+async function soldoutUnlink(request, env, session, back) {
+  await soUnlinkTables(env);
+  const b = await request.json().catch(() => ({})), t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 100).map(x => ({ platform: t(x && x.platform, 20), listingId: t(x && x.listingId, 60), sku: t(x && x.sku, 80), title: t(x && x.title, 200) }))
+    .filter(x => x.platform && (x.listingId || x.sku));
+  if (!items.length) return _soResp({ ok: false, error: 'Which listing?' }, 400);
+  const who = t(session && (session.displayName || session.username), 40) || '?', now = new Date().toISOString(), why = t(b.why, 200);
+  const st = [];
+  for (const x of items) {
+    const k = soUnKey(x.platform, x.listingId, x.sku);
+    st.push(back ? env.DB.prepare('DELETE FROM soldout_unlinked WHERE k = ?').bind(k)
+      : env.DB.prepare('INSERT OR REPLACE INTO soldout_unlinked (k, platform, listing_id, sku, title, why, by_user, at) VALUES (?,?,?,?,?,?,?,?)').bind(k, x.platform, x.listingId, x.sku, x.title, why, who, now));
+    st.push(env.DB.prepare('INSERT INTO soldout_unlink_log (action, platform, listing_id, sku, title, why, by_user, at) VALUES (?,?,?,?,?,?,?,?)').bind(back ? 'linked back' : 'unlinked', x.platform, x.listingId, x.sku, x.title, why, who, now));
+  }
+  await env.DB.batch(st);
+  return _soResp({ ok: true, n: items.length, by: who, at: now });
 }
 
 function _xmlEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
