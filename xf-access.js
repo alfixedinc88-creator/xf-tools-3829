@@ -72,6 +72,7 @@ document.addEventListener('input', function (e) {
         { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '#page-inventory .awd-brand-btn' },
         { key: 'nosend', label: '🚷 Not sending — no sales / XFITTING brand (off Recommendations, left out of exports)', sel: '#page-inventory .awd-nosend-btn' } ] },
       { key: 'recommendations', label: 'Recommendations', sel: '#tab-recommendations', parts: [
+        { key: 'blocklist', label: '🗂 Not sending / brand list (change the why, ↩ release, history)', sel: '.awd-blk-open' },
         { key: 'addall', label: 'Add All Visible', sel: '#page-recommendations button[onclick="addAllVisible()"]' } ] },
       { key: 'builder', label: 'Shipment Builder', sel: '#tab-builder', parts: [
         { key: 'bldtabs', label: '📦 Builder 1 / Builder 2 tabs (a 2nd shipment, e.g. FBA direct)', sel: '#awd-bld-tabs' },
