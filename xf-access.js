@@ -69,7 +69,8 @@ document.addEventListener('input', function (e) {
       { key: 'inventory', label: 'Inventory', sel: '#tab-inventory', parts: [
         { key: 'export', label: 'Export CSV', sel: '#page-inventory button[onclick="exportInvCSV()"]' },
         { key: 'amzbc', label: '🏷 Amazon barcode ✅ / ☐ per listing (saved for every screen, the vendor sheet too)', sel: '#page-inventory .inv-amzbc, #page-inventory .inv-amzbc-h' },
-        { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '#page-inventory .awd-brand-btn' } ] },
+        { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '#page-inventory .awd-brand-btn' },
+        { key: 'nosend', label: '🚷 Not sending — no sales / XFITTING brand (off Recommendations, left out of exports)', sel: '#page-inventory .awd-nosend-btn' } ] },
       { key: 'recommendations', label: 'Recommendations', sel: '#tab-recommendations', parts: [
         { key: 'addall', label: 'Add All Visible', sel: '#page-recommendations button[onclick="addAllVisible()"]' } ] },
       { key: 'builder', label: 'Shipment Builder', sel: '#tab-builder', parts: [
@@ -98,6 +99,7 @@ document.addEventListener('input', function (e) {
         { key: 'export', label: 'Export (.txt / .xlsx)', sel: '.sum-card > .card:has(#ship-name)' },
         { key: 'uploadlink', label: '⬆ Open Amazon to upload the file (after Export)', sel: '#awd-upload-go' },
         { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '.awd-brand-btn, .awd-brand-mark' },
+        { key: 'nosend', label: '🚷 Not sending — no sales / XFITTING brand (off Recommendations, left out of exports)', sel: '.awd-nosend-btn, .awd-nosend-mark' },
         { key: 'prepfix', label: '🧰 Fix "Prep category is missing" on Amazon', sel: '#awd-prep-card' } ] },
       { key: 'settings', label: 'Settings', sel: '#tab-settings', parts: [
         { key: 'planner', label: 'Planner Settings', sel: '#page-settings > div > .card > :not(.card)' },

@@ -16107,6 +16107,32 @@ console.log('\n🚫 AWD: mark an ASIN "needs brand approval" — flagged, asked 
   sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
 }
 
+// Owner (2026-12-18): "added one more click say something like deciding not to send because of no sale and it is our weird XFITTING brand, so, if we click on it,
+// it works like 'need approve for brand', don't recommend it to ship to our AWD or FBA anymore".
+console.log('\n🚷 AWD: "not sending — no sales / XFITTING brand" works like 🚫 brand approval: off Recommendations, asked before adding, left out of exports; ↩ Send again');
+{
+  const m1 = await post('/awd/brand-block', { code: 'B0NOSEND01', sku: '55-1-1=10', kind: 'nosend', why: 'no sales — our XFITTING brand' }), L1 = await get('/awd/brand-block');
+  const b1 = await post('/awd/brand-block', { code: 'B0BRAND001', sku: '55-1-2=10', why: 'hacked' }), L1b = await get('/awd/brand-block');
+  const c1 = await post('/awd/brand-block', { code: 'B0NOSEND01', sku: '55-1-1=10', clear: true }), L2 = await get('/awd/brand-block');
+  const log = sq.prepare('SELECT code, action, kind, by_user FROM awd_brand_block_log ORDER BY id').all().map(r => r.code + ':' + r.action + ':' + (r.kind || '-') + ':' + r.by_user);
+  check('saved on the server as 🚷 (kind nosend, who / why / when) next to a 🚫 brand one; ↩ Send again takes it off; every mark / send-again kept in the record',
+    m1.ok && (L1.list || []).some(x => x.code === 'B0NOSEND01' && x.kind === 'nosend' && /XFITTING/.test(x.why) && x.by === 'TS') && (L1b.list || []).some(x => x.code === 'B0BRAND001' && x.kind === '')
+      && c1.ok && !(L2.list || []).some(x => x.code === 'B0NOSEND01') && log.join() === 'B0NOSEND01:marked:nosend:TS,B0BRAND001:marked:-:TS,B0NOSEND01:send again:nosend:TS', log);
+  const { readFileSync: rfN } = await import('node:fs');
+  const ah = rfN(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rfN(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { shipment: { '55-1-1=10': { qty: 4, row: { sku: '55-1-1=10', asin: 'B0NOSEND01' } } } }, AWD_BRAND = { B0NOSEND01: { code: 'B0NOSEND01', why: 'no sales — our XFITTING brand', by: 'TS', kind: 'nosend' } };
+  const F = new Function('S', 'AWD_BRAND', 'findRow', 'awdH', 'esc', [grab('awdBrandCode'), grab('awdBrandOf'), grab('awdBrandIsNo'), grab('awdBrandTag'), grab('awdNoSendBtn'), grab('awdBrandAsk')].join('\n') + '\nreturn { awdBrandOf, awdBrandTag, awdNoSendBtn, awdBrandAsk };')(S, AWD_BRAND, k => S.shipment[k] && S.shipment[k].row, v => String(v), v => String(v));
+  const tg = F.awdBrandTag('55-1-1=10'), rr = grab('renderRecs');
+  check('…the row shows "🚷 NOT SENDING — no sales — our XFITTING brand · TS — not exported · ↩ Send again"; + Add asks "we decided NOT to send it"; it is hidden from Recommendations and left out of the export (the same list as 🚫)',
+    /🚷 NOT SENDING — no sales — our XFITTING brand · TS — not exported/.test(tg) && /↩ Send again/.test(tg) && /we decided NOT to send it/.test(F.awdBrandAsk('B0NOSEND01', '55-1-1=10', AWD_BRAND.B0NOSEND01))
+      && !!F.awdBrandOf('55-1-1=10') && /if \(f === 'brand'\) return !!bb0; if \(bb0\) return false;/.test(rr) && /items = items\.filter\(\(\[k\]\) => brandOut\.indexOf\(k\) < 0\);/.test(ah), tg);
+  check('…a 🚷 button next to 🚫 on Recommendations and 📦 Inventory, "🚷 Not sending" in the builder; its own Pages & Tabs check marks',
+    /awdNoSendBtn\(r\.sku\)/.test(rr) && /awdNoSendBtn\(r\.sku,'awd-nosend-inv'\)/.test(grab('renderInv')) && /class="awd-nosend-mark"/.test(grab('bldSkuTools')) && /awdBrandMark\('X', false, 'nosend'\)/.test(F.awdNoSendBtn('X'))
+      && /sel: '#page-inventory \.awd-nosend-btn'/.test(xa) && /sel: '\.awd-nosend-btn, \.awd-nosend-mark'/.test(xa), F.awdNoSendBtn('X'));
+  sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
+}
+
 // Owner (2026-12-02, screenshot of 🖨 Not printed?): "I want a Fix without print button right next to it — when we cancel the label in Veeqo our app
 // doesn't pick it up; we have the Fix button so we can clear it out instead of it staying there".
 console.log('\n🖨 Not printed?: ✓ Fix — no print on each label (cancelled in Veeqo → off the list, on record)');
