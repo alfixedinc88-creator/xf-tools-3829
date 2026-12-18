@@ -1015,7 +1015,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
         <select class="fsel" id="rec-sort" onchange="renderRecs()" title="Order of the list"><option value="days">Order: fewest Net Days first</option><option value="sales">🔥 Order: sells most on Amazon first (a day)</option><option value="sold90">🔥 Order: Sold 90d most first</option><option value="sold90asc">Order: Sold 90d least first</option></select>
         <span style="font-size:12px;color:var(--gray-500)" id="rec-count"></span>
         <span style="font-size:12px;font-weight:700" id="rec-bcount"></span>
-        <div class="mla" style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm" onclick="addAllVisible()">Add All Visible</button><button class="btn btn-primary btn-sm" onclick="awd_switchTab('builder')">Shipment Builder →</button></div>
+        <div class="mla" style="display:flex;gap:8px"><button class="btn btn-secondary btn-sm awd-blk-open" onclick="awdBlockList()" title="Every listing we decided not to send (🚷) or that needs brand approval (🚫) — change the why, ↩ release it back to shipping, every change kept">🗂 Not sending / brand list</button><button class="btn btn-secondary btn-sm" onclick="addAllVisible()">Add All Visible</button><button class="btn btn-primary btn-sm" onclick="awd_switchTab('builder')">Shipment Builder →</button></div>
       </div>
       <div class="card"><div class="tw"><table><thead><tr>
         <th><input type="checkbox" id="rec-all" onchange="toggleAllVis(this.checked)"></th>
@@ -5585,13 +5585,13 @@ function awdBrandOf(sku, row) { return AWD_BRAND[awdBrandCode(sku, row)] || null
 // for brand': don't recommend it to ship to our AWD or FBA anymore". The same list as 🚫 (kind 'nosend'): hidden from Recommendations, asked before adding,
 // left out of every export, kept with who / when / why; ↩ Send again puts it back.
 function awdBrandIsNo(b) { return !!(b && b.kind === 'nosend'); }
-function awdNoSendBtn(sku, cls) { return '<button class="awd-nosend-btn' + (cls ? ' ' + cls : '') + '" onclick="awdBrandMark(\'' + esc(sku) + '\', false, \'nosend\')" title="Not sending — no sales, our XFITTING brand: not recommended for AWD / FBA any more (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #CBD5E1;border-radius:5px;background:#F8FAFC;color:#475569;font-size:11px;cursor:pointer">🚷</button>'; }
+function awdNoSendBtn(sku, cls) { return '<button class="awd-nosend-btn' + (cls ? ' ' + cls : '') + '" onclick="awdBrandMark(\'' + esc(sku) + '\', false, \'nosend\')" title="Not sending — no sales - our weird XFITTING brand: not recommended for AWD / FBA any more (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #CBD5E1;border-radius:5px;background:#F8FAFC;color:#475569;font-size:11px;cursor:pointer">🚷</button>'; }
 function awdBrandAsk(code, sku, b) { return awdBrandIsNo(b) ? '🚷 ' + code + ' — we decided NOT to send it (' + (b.why || '') + ' — ' + (b.by || '') + ').\n\nThe export leaves it out. Add it anyway?'
   : '🚫 ' + code + ' needs BRAND APPROVAL (' + (b.why || '') + ' — ' + (b.by || '') + ').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?'; }
 function awdBrandMark(sku, clear, kind) {
   const row = (typeof findRow === 'function' && findRow(sku)) || (S.shipment[sku] || {}).row, code = awdBrandCode(sku, row);
   let why = ''; const no = kind === 'nosend', cur = AWD_BRAND[code];
-  if (!clear && no) { why = prompt('🚷 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' — NOT sending it to Amazon (AWD / FBA) any more.\n\nIt is taken off Recommendations and left out of every export until you tap ↩ Send again. Why? (kept in the record)', 'no sales — our XFITTING brand'); if (why == null) return; }
+  if (!clear && no) { why = prompt('🚷 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' — NOT sending it to Amazon (AWD / FBA) any more.\n\nIt is taken off Recommendations and left out of every export until you tap ↩ Send again. Why? (kept in the record)', 'no sales - our weird XFITTING brand'); if (why == null) return; }
   else if (clear && awdBrandIsNo(cur)) { if (!confirm('↩ Send ' + code + ' to Amazon again (back on Recommendations)?')) return; }
   else if (!clear) { why = prompt('🚫 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' needs BRAND APPROVAL before Amazon takes it.\n\nIt will be left out of every export until you tap ↩ Approved now. Why? (kept in the record)', 'needs brand approval — listing brand changed (hacked)'); if (why == null) return; }
   else if (!confirm('↩ ' + code + ' is approved now — ship it again?')) return;
@@ -5599,6 +5599,43 @@ function awdBrandMark(sku, clear, kind) {
     if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
     if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: no ? 'nosend' : '' };
     awd_planner_toast(clear ? '↩ ' + code + ' can ship again' : (no ? '🚷 ' + code + ' — not sending; off Recommendations, left out of every export' : '🚫 ' + code + ' marked — left out of every export'), 'success'); renderRecs(); if (typeof renderInv === 'function') renderInv(); renderBuilder();
+  }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
+}
+// 🗂 Owner (2026-12-18): "keep those records somewhere in case for some reason we have to go inside to change it, or release it back to continue to ship in".
+// Every 🚷 / 🚫 listing on record (also ones not in today's reports): SKU, why, who, when · ✏️ change the why · ↩ release (ships again) · the history of every change.
+async function awdBlockList() {
+  let box = ge('awd-blk-box');
+  if (!box) { box = document.createElement('div'); box.id = 'awd-blk-box'; box.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto';
+    box.onclick = e => { if (e.target === box) box.remove(); }; document.body.appendChild(box); }
+  box.innerHTML = '<div style="background:#fff;border-radius:12px;padding:16px;max-width:900px;width:100%">⏳ Loading…</div>';
+  let L = [], H = [];
+  try { const [a, b] = await Promise.all([wFetch(W + '/awd/brand-block').then(r => r.json()), wFetch(W + '/awd/brand-block?log=1').then(r => r.json())]);
+    L = (a && a.list) || []; H = (b && b.log) || []; Object.keys(AWD_BRAND).forEach(k => delete AWD_BRAND[k]); L.forEach(x => { AWD_BRAND[String(x.code).toUpperCase()] = x; }); }
+  catch (e) { box.innerHTML = '<div style="background:#fff;border-radius:12px;padding:16px">📶 Could not load — check WiFi <button onclick="this.closest(\'#awd-blk-box\').remove()">Close</button></div>'; return; }
+  const d = v => v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const nm = x => { const r = (S.joined || []).find(j => String(j.asin || '').toUpperCase() === x.code); return r ? r.name || '' : ''; };
+  const row = x => { const no = x.kind === 'nosend', q = JSON.stringify(x.code).replace(/"/g, '&quot;');
+    return '<tr class="awd-blk-row"><td style="white-space:nowrap">' + (no ? '🚷 Not sending' : '🚫 Brand approval') + '</td><td style="font-family:monospace">' + awdH(x.code) + '<div style="font-size:10.5px;color:var(--gray-500)">' + awdH(x.sku || '') + '</div></td>'
+      + '<td style="font-size:11.5px;max-width:220px">' + awdH(nm(x)) + '</td><td>' + awdH(x.why || '') + '</td><td style="white-space:nowrap;font-size:11.5px">' + awdH(x.by || '') + '<br>' + d(x.at) + '</td>'
+      + '<td style="white-space:nowrap"><button class="btn btn-sm btn-secondary awd-blk-edit" onclick="awdBlockEdit(' + q + ')">✏️ Change why</button> <button class="btn btn-sm btn-primary awd-blk-release" onclick="awdBlockRelease(' + q + ')">↩ ' + (no ? 'Send again' : 'Approved now') + '</button></td></tr>'; };
+  const A = { marked: 'marked', changed: '✏️ changed', 'send again': '↩ released (send again)', approved: '↩ released (approved)' };
+  box.innerHTML = '<div style="background:#fff;border-radius:12px;padding:16px;max-width:1000px;width:100%;font-size:12.5px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="font-size:15px">🗂 Not sending (🚷) / needs brand approval (🚫) — ' + L.length + ' on record</b><button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="this.closest(\'#awd-blk-box\').remove()">✕ Close</button></div>'
+    + '<div style="color:var(--gray-500);margin-bottom:6px">These are never recommended and are left out of every export. ↩ puts one back on Recommendations; every change is kept below.</div>'
+    + (L.length ? '<div class="tw"><table><thead><tr><th>Kind</th><th>ASIN / SKU</th><th>Product</th><th>Why</th><th>By / when</th><th></th></tr></thead><tbody>' + L.map(row).join('') + '</tbody></table></div>' : '<div style="padding:10px;color:var(--gray-500)">Nothing on record.</div>')
+    + '<details class="awd-blk-hist" style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">📜 History — every mark / change / release (' + H.length + ')</summary><div class="tw"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>ASIN / SKU</th><th>Why</th></tr></thead><tbody>'
+    + H.map(h => '<tr><td style="white-space:nowrap">' + d(h.at) + '</td><td>' + awdH(h.by || '') + '</td><td>' + (h.kind === 'nosend' ? '🚷 ' : '🚫 ') + awdH(A[h.action] || h.action || '') + '</td><td style="font-family:monospace">' + awdH(h.code) + ' <span style="color:var(--gray-500)">' + awdH(h.sku || '') + '</span></td><td>' + awdH(h.why || '') + '</td></tr>').join('') + '</tbody></table></div></details></div>';
+}
+function awdBlockEdit(code) {
+  const x = AWD_BRAND[code]; if (!x) return; const why = prompt('✏️ ' + code + (x.sku ? ' (' + x.sku + ')' : '') + ' — the why (kept in the record):', x.why || ''); if (why == null) return;
+  wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku: x.sku || '', why, kind: x.kind || '' }) }).then(r => r.json()).then(d => {
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; } awd_planner_toast('✏️ ' + code + ' changed', 'success'); awdBlockList(); if (S.loaded) { renderRecs(); if (typeof renderInv === 'function') renderInv(); }
+  }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
+}
+function awdBlockRelease(code) {
+  const x = AWD_BRAND[code]; if (!x || !confirm('↩ ' + code + (x.sku ? ' (' + x.sku + ')' : '') + ' — ship it to Amazon again (back on Recommendations)?')) return;
+  wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku: x.sku || '', clear: true }) }).then(r => r.json()).then(d => {
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; } delete AWD_BRAND[code]; awd_planner_toast('↩ ' + code + ' can ship again', 'success'); awdBlockList();
+    if (S.loaded) { renderRecs(); if (typeof renderInv === 'function') renderInv(); if (typeof renderBuilder === 'function') renderBuilder(); }
   }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
 }
 function awdBrandTag(sku, row) {

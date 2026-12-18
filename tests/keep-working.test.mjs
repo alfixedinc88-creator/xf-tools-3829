@@ -16130,6 +16130,22 @@ console.log('\n🚷 AWD: "not sending — no sales / XFITTING brand" works like 
   check('…a 🚷 button next to 🚫 on Recommendations and 📦 Inventory, "🚷 Not sending" in the builder; its own Pages & Tabs check marks',
     /awdNoSendBtn\(r\.sku\)/.test(rr) && /awdNoSendBtn\(r\.sku,'awd-nosend-inv'\)/.test(grab('renderInv')) && /class="awd-nosend-mark"/.test(grab('bldSkuTools')) && /awdBrandMark\('X', false, 'nosend'\)/.test(F.awdNoSendBtn('X'))
       && /sel: '#page-inventory \.awd-nosend-btn'/.test(xa) && /sel: '\.awd-nosend-btn, \.awd-nosend-mark'/.test(xa), F.awdNoSendBtn('X'));
+  // Owner (2026-12-18, photo of the 🚷 box): "change it to 'no sales - our weird XFITTING brand'"
+  check('…the 🚷 box is filled in with "no sales - our weird XFITTING brand" (the owner\'s words); a mark sent with no why is saved with the same words',
+    /'no sales - our weird XFITTING brand'\); if \(why == null\) return; \}/.test(grab('awdBrandMark')) && /'no sales - our weird XFITTING brand' : 'needs brand approval'/.test(rfN(workerPath, 'utf8')), null);
+  // Owner (2026-12-18): "keep those records somewhere in case for some reason we have to go inside to change it, or release it back to continue to ship in"
+  await post('/awd/brand-block', { code: 'B0NOSEND02', sku: '55-1-3=10', kind: 'nosend', why: 'no sales - our weird XFITTING brand' });
+  await post('/awd/brand-block', { code: 'B0NOSEND02', sku: '55-1-3=10', kind: 'nosend', why: 'no sales, keep for eBay only' });
+  const L3 = await get('/awd/brand-block'), H3 = await get('/awd/brand-block?log=1');
+  await post('/awd/brand-block', { code: 'B0NOSEND02', sku: '55-1-3=10', clear: true });
+  const H4 = await get('/awd/brand-block?log=1'), h4 = (H4.log || []).filter(x => x.code === 'B0NOSEND02').map(x => x.action + ':' + x.kind + ':' + x.why);
+  check('🗂 the record: each 🚷 / 🚫 listing kept on the server (SKU, why, who, when); ✏️ change the why = "changed" (still 🚷); ↩ release = off the list, ships again; ?log=1 = every mark / change / release, newest first',
+    (L3.list || []).some(x => x.code === 'B0NOSEND02' && x.kind === 'nosend' && x.why === 'no sales, keep for eBay only' && x.by === 'TS') && (H3.log || [])[0].action === 'changed'
+      && h4.join('|') === 'send again:nosend:|changed:nosend:no sales, keep for eBay only|marked:nosend:no sales - our weird XFITTING brand', h4);
+  const bl = grab('awdBlockList');
+  check('…🗂 Not sending / brand list button on Recommendations: every listing on record with ✏️ Change why and ↩ Send again / Approved now, and 📜 History of every change; its own Pages & Tabs check mark',
+    /class="btn btn-secondary btn-sm awd-blk-open" onclick="awdBlockList\(\)"/.test(ah) && /awd-blk-edit" onclick="awdBlockEdit\(/.test(bl) && /awd-blk-release" onclick="awdBlockRelease\(/.test(bl) && /brand-block\?log=1/.test(bl) && /📜 History — every mark \/ change \/ release/.test(bl)
+      && /clear: true/.test(grab('awdBlockRelease')) && /kind: x\.kind/.test(grab('awdBlockEdit')) && /sel: '\.awd-blk-open'/.test(xa), null);
   sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
 }
 

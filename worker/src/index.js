@@ -24177,16 +24177,19 @@ async function awdBrandBlock(request, env, session) {
   // 🚷 Owner (2026-12-18): "one more click — deciding not to send because of no sale, and it is our weird XFITTING brand … works like 'need approve for
   // brand', don't recommend it to ship to our AWD or FBA anymore": the same list, kind 'nosend' (🚫 brand approval = kind '')
   await schemaEnsure(env, ["ALTER TABLE awd_brand_block ADD COLUMN kind TEXT DEFAULT ''", "ALTER TABLE awd_brand_block_log ADD COLUMN kind TEXT DEFAULT ''"]).catch(() => {});
+  // 🗂 ?log=1 (owner 2026-12-18: "keep those records somewhere in case we have to go inside to change it, or release it back to continue to ship in"): every mark /
+  // change / release, newest first
+  if (request.method === 'GET' && new URL(request.url).searchParams.get('log') === '1') return J({ ok: true, log: await d1All(env, "SELECT code, sku, action, why, by_user AS by, at, COALESCE(kind, '') AS kind FROM awd_brand_block_log ORDER BY id DESC LIMIT 500", []).catch(() => []) });
   if (request.method === 'GET') return J({ ok: true, list: await d1All(env, "SELECT code, sku, why, by_user AS by, at, COALESCE(kind, '') AS kind FROM awd_brand_block ORDER BY at DESC", []).catch(() => []) });
   const b = await request.json().catch(() => ({})), code = String(b.code || '').trim().toUpperCase().slice(0, 40), sku = String(b.sku || '').trim().slice(0, 80);
   if (!code) return J({ ok: false, error: 'Which ASIN?' }, 400);
   const kind = b.kind === 'nosend' ? 'nosend' : '';
-  const who = String((session && (session.displayName || session.username)) || '?').slice(0, 40), now = new Date().toISOString(), why = String(b.why || (kind ? 'not sending — no sales, our XFITTING brand' : 'needs brand approval')).trim().slice(0, 200);
-  const was = b.clear ? await env.DB.prepare("SELECT COALESCE(kind, '') AS kind FROM awd_brand_block WHERE code = ?").bind(code).first().catch(() => null) : null;
+  const who = String((session && (session.displayName || session.username)) || '?').slice(0, 40), now = new Date().toISOString(), why = String(b.why || (kind ? 'no sales - our weird XFITTING brand' : 'needs brand approval')).trim().slice(0, 200);
+  const was = await env.DB.prepare("SELECT COALESCE(kind, '') AS kind FROM awd_brand_block WHERE code = ?").bind(code).first().catch(() => null);
   if (b.clear) await env.DB.prepare('DELETE FROM awd_brand_block WHERE code = ?').bind(code).run();
   else await env.DB.prepare('INSERT OR REPLACE INTO awd_brand_block (code, sku, why, by_user, at, kind) VALUES (?,?,?,?,?,?)').bind(code, sku, why, who, now, kind).run();
   const k2 = b.clear ? ((was && was.kind) || '') : kind;
-  await env.DB.prepare('INSERT INTO awd_brand_block_log (code, sku, action, why, by_user, at, kind) VALUES (?,?,?,?,?,?,?)').bind(code, sku, b.clear ? (k2 ? 'send again' : 'approved') : 'marked', b.clear ? '' : why, who, now, k2).run();
+  await env.DB.prepare('INSERT INTO awd_brand_block_log (code, sku, action, why, by_user, at, kind) VALUES (?,?,?,?,?,?,?)').bind(code, sku, b.clear ? (k2 ? 'send again' : 'approved') : (was ? 'changed' : 'marked'), b.clear ? '' : why, who, now, k2).run();
   return J({ ok: true, code, kind, cleared: !!b.clear, by: who, at: now });
 }
 async function awdSkuOverride(request, env, session) {
