@@ -1855,7 +1855,7 @@ function renderDupWork() {
     + '<span style="font-size:11px;font-weight:700;color:#7C3AED">' + g.rows.length + ' listings · ' + g.rows.filter(x => fin(g, x)).length + ' done' + (g.known ? ' · ' + g.liveN + ' live on Amazon' : ' · ⏳ checking Amazon') + '</span>'
     + (g.topOlder ? '<span style="font-size:11px;font-weight:700;color:#B45309">⚠ ' + h(g.topOlder) + ' sells more but is older — ✓ Keep it if it is the one we ship</span>' : '')
     // 🚫 brand approval needed for this ASIN (the listing got hacked) — the same mark as Recommendations: hidden there, left out of every export
-    + (bb ? '<span class="dupw-brand" style="padding:2px 7px;border-radius:6px;background:#7C2D12;color:#fff;font-size:11px;font-weight:800">🚫 brand approval needed · ' + h(bb.by || '') + '</span> <a href="#" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ', true);setTimeout(renderDupWork,800);return false" style="font-size:11px">↩ Approved now</a>'
+    + (bb ? '<span class="dupw-brand" style="padding:2px 7px;border-radius:6px;background:' + (awdBrandIsNo(bb) ? '#475569' : '#7C2D12') + ';color:#fff;font-size:11px;font-weight:800">' + (awdBrandIsNo(bb) ? '🚷 not sending · ' : '🚫 brand approval needed · ') + h(bb.by || '') + '</span> <a href="#" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ', true);setTimeout(renderDupWork,800);return false" style="font-size:11px">↩ Approved now</a>'
       : '<button class="btn btn-sm btn-secondary dupw-brandbtn" onclick="awdBrandMark(' + JSON.stringify(r0.sku).replace(/"/g, '&quot;') + ');setTimeout(renderDupWork,1500)" title="The listing got hacked (brand changed) — we can\'t send it in: hidden from Recommendations, left out of every export">🚫 Brand approval needed</button>')
     + (adm ? '<span class="mla" style="margin-left:auto"><button class="btn btn-sm dupw-amzdel" style="background:#991B1B;color:#fff" onclick="dupwDelete(' + as0 + ')">🗑 Delete the ticked on Amazon</button></span>' : '') + '</div>'
     + '<table style="margin-top:6px"><thead><tr>' + (adm ? '<th style="width:26px"></th>' : '') + '<th>SKU (listing)</th><th>📅 Made</th><th class="r">FBA</th><th class="r">Total at Amazon</th><th class="r">Sold 90d</th><th>What it looks like</th><th>Done?</th></tr></thead><tbody>'
@@ -1951,7 +1951,7 @@ function renderInv(){
     const actionBtn=staged
       ?'<span style="font-size:11px;color:var(--green,#0E7F3E);font-weight:600;white-space:nowrap">&#10003; In Shipment</span>'
       :`<button class="btn btn-sm btn-secondary" style="white-space:nowrap;font-size:11px" onclick="invAddToBuilder('${esc(r.sku)}')">+ Add</button>`;
-    const brandB=typeof awdBrandOf==='function'?(awdBrandOf(r.sku,r)?awdBrandTag(r.sku,r):`<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>`):'';
+    const brandB=typeof awdBrandOf==='function'?(awdBrandOf(r.sku,r)?awdBrandTag(r.sku,r):`<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>`+awdNoSendBtn(r.sku,'awd-nosend-inv')):'';
     const brandTag=brandB.indexOf('awd-brand-tag')>=0?brandB:'',brandBtn=brandTag?'':brandB;
     return`<tr>
     <td class="sku">${brandTag}${r.sku}</td>
@@ -2237,7 +2237,7 @@ function invAddToBuilder(sku){
   if(!row)return;
   if(S.shipment[sku]){awd_planner_toast(sku+' already in shipment','error');return;}
   const bb=typeof awdBrandOf==='function'?awdBrandOf(sku,row):null; // 🚫 asked first, as on Recommendations
-  if(bb&&!confirm('🚫 '+(row.asin||sku)+' needs BRAND APPROVAL ('+(bb.why||'')+' — '+(bb.by||'')+').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?'))return;
+  if(bb&&!confirm(awdBrandIsNo(bb)?awdBrandAsk(row.asin||sku,sku,bb):'🚫 '+(row.asin||sku)+' needs BRAND APPROVAL ('+(bb.why||'')+' — '+(bb.by||'')+').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?'))return; // 🚷 not sending: asked the same way
   stage(row);
   updateBadges();renderRecs();renderInv();renderBuilder();
   awd_planner_toast('Added: '+sku,'success');
@@ -4527,7 +4527,7 @@ function addSku(sku) {
   const r = findRow(sku);
   if (!r) return;
   const bb = typeof awdBrandOf === 'function' && awdBrandOf(sku, r); // 🚫 needs brand approval (owner 2026-12-02)
-  if (bb && !confirm('🚫 ' + (r.asin || sku) + ' needs BRAND APPROVAL (' + (bb.why || '') + ' — ' + (bb.by || '') + ').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?')) return;
+  if (bb && !confirm(awdBrandIsNo(bb) ? awdBrandAsk(r.asin || sku, sku, bb) : '🚫 ' + (r.asin || sku) + ' needs BRAND APPROVAL (' + (bb.why || '') + ' — ' + (bb.by || '') + ').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?')) return;
   const ws = checkWarehouseStock(sku);
   if (ws.status === 'awaiting') {
     awd_planner_toast('⚠ No warehouse stock for ' + sku, 'error');
@@ -4752,7 +4752,7 @@ function renderRecs() {
           ? `<button class="btn btn-sm btn-secondary" onclick="removeSku('${esc(r.sku)}')">Remove</button>`
           : `<button class="btn btn-sm btn-primary" onclick="addSku('${esc(r.sku)}')">+Add</button>`}
         ${awdOtherBuilders().filter(x => x[0] === r.sku).map(x => '<div class="awd-in-other" style="font-size:10px;color:#7C3AED;font-weight:700">📦 in Builder ' + x[2] + ' (' + fn(x[1].qty) + ')</div>').join('')}
-        &nbsp;${discBtn}${typeof awdBrandOf === 'function' && !awdBrandOf(r.sku, r) ? `<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>` : ''}
+        &nbsp;${discBtn}${typeof awdBrandOf === 'function' && !awdBrandOf(r.sku, r) ? `<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>` + awdNoSendBtn(r.sku) : ''}
       </td>
     </tr>${awdStockRow(r, 15)}`;
   }).join('');
@@ -5581,19 +5581,30 @@ function awdBrandLoad(force) {
 }
 function awdBrandCode(sku, row) { row = row || (typeof findRow === 'function' ? findRow(sku) : null) || (S.shipment[sku] || {}).row; return String((row && row.asin) || sku || '').trim().toUpperCase(); }
 function awdBrandOf(sku, row) { return AWD_BRAND[awdBrandCode(sku, row)] || null; }
-function awdBrandMark(sku, clear) {
+// 🚷 Owner (2026-12-18): "one more click — deciding not to send because of no sale, and it is our weird XFITTING brand; click it and it works like 'need approve
+// for brand': don't recommend it to ship to our AWD or FBA anymore". The same list as 🚫 (kind 'nosend'): hidden from Recommendations, asked before adding,
+// left out of every export, kept with who / when / why; ↩ Send again puts it back.
+function awdBrandIsNo(b) { return !!(b && b.kind === 'nosend'); }
+function awdNoSendBtn(sku, cls) { return '<button class="awd-nosend-btn' + (cls ? ' ' + cls : '') + '" onclick="awdBrandMark(\'' + esc(sku) + '\', false, \'nosend\')" title="Not sending — no sales, our XFITTING brand: not recommended for AWD / FBA any more (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #CBD5E1;border-radius:5px;background:#F8FAFC;color:#475569;font-size:11px;cursor:pointer">🚷</button>'; }
+function awdBrandAsk(code, sku, b) { return awdBrandIsNo(b) ? '🚷 ' + code + ' — we decided NOT to send it (' + (b.why || '') + ' — ' + (b.by || '') + ').\n\nThe export leaves it out. Add it anyway?'
+  : '🚫 ' + code + ' needs BRAND APPROVAL (' + (b.why || '') + ' — ' + (b.by || '') + ').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?'; }
+function awdBrandMark(sku, clear, kind) {
   const row = (typeof findRow === 'function' && findRow(sku)) || (S.shipment[sku] || {}).row, code = awdBrandCode(sku, row);
-  let why = '';
-  if (!clear) { why = prompt('🚫 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' needs BRAND APPROVAL before Amazon takes it.\n\nIt will be left out of every export until you tap ↩ Approved now. Why? (kept in the record)', 'needs brand approval — listing brand changed (hacked)'); if (why == null) return; }
+  let why = ''; const no = kind === 'nosend', cur = AWD_BRAND[code];
+  if (!clear && no) { why = prompt('🚷 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' — NOT sending it to Amazon (AWD / FBA) any more.\n\nIt is taken off Recommendations and left out of every export until you tap ↩ Send again. Why? (kept in the record)', 'no sales — our XFITTING brand'); if (why == null) return; }
+  else if (clear && awdBrandIsNo(cur)) { if (!confirm('↩ Send ' + code + ' to Amazon again (back on Recommendations)?')) return; }
+  else if (!clear) { why = prompt('🚫 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' needs BRAND APPROVAL before Amazon takes it.\n\nIt will be left out of every export until you tap ↩ Approved now. Why? (kept in the record)', 'needs brand approval — listing brand changed (hacked)'); if (why == null) return; }
   else if (!confirm('↩ ' + code + ' is approved now — ship it again?')) return;
-  wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku, why, clear: !!clear }) }).then(r => r.json()).then(d => {
+  wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku, why, clear: !!clear, kind: no ? 'nosend' : '' }) }).then(r => r.json()).then(d => {
     if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
-    if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at };
-    awd_planner_toast(clear ? '↩ ' + code + ' can ship again' : '🚫 ' + code + ' marked — left out of every export', 'success'); renderRecs(); if (typeof renderInv === 'function') renderInv(); renderBuilder();
+    if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: no ? 'nosend' : '' };
+    awd_planner_toast(clear ? '↩ ' + code + ' can ship again' : (no ? '🚷 ' + code + ' — not sending; off Recommendations, left out of every export' : '🚫 ' + code + ' marked — left out of every export'), 'success'); renderRecs(); if (typeof renderInv === 'function') renderInv(); renderBuilder();
   }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
 }
 function awdBrandTag(sku, row) {
   const b = awdBrandOf(sku, row); if (!b) return '';
+  if (b.kind === 'nosend') return '<div class="awd-brand-tag awd-nosend-tag" title="' + awdH((b.why || '') + ' — ' + (b.by || '') + ' ' + (b.at ? new Date(b.at).toLocaleDateString() : '')) + '" style="margin:2px 0;padding:2px 7px;border-radius:6px;background:#475569;color:#fff;font-size:10.5px;font-weight:800;display:inline-block">🚷 NOT SENDING — ' + awdH(b.why || 'no sales') + ' · ' + awdH(b.by || '') + ' — not exported'
+    + ' <a href="#" onclick="awdBrandMark(\'' + esc(sku) + '\', true);return false" style="color:#E2E8F0;font-weight:700">↩ Send again</a></div><br>';
   return '<div class="awd-brand-tag" title="' + awdH((b.why || '') + ' — ' + (b.by || '') + ' ' + (b.at ? new Date(b.at).toLocaleDateString() : '')) + '" style="margin:2px 0;padding:2px 7px;border-radius:6px;background:#7C2D12;color:#fff;font-size:10.5px;font-weight:800;display:inline-block">🚫 NEEDS BRAND APPROVAL — not exported'
     + ' <a href="#" onclick="awdBrandMark(\'' + esc(sku) + '\', true);return false" style="color:#FED7AA;font-weight:700">↩ Approved now</a></div><br>';
 }
@@ -5618,7 +5629,7 @@ function awdSkuEdit(sku) {
 function bldSkuTools(sku, row) {
   const asin = row && row.asin ? String(row.asin) : '';
   return '<div style="margin-top:2px;font-size:10.5px;white-space:nowrap"><a href="#" onclick="awdSkuEdit(\'' + esc(sku) + '\');return false" style="color:#1D4ED8">✏️ Amazon SKU</a>'
-    + (typeof awdBrandOf === 'function' && !awdBrandOf(sku, row) ? ' · <a href="#" class="awd-brand-mark" onclick="awdBrandMark(\'' + esc(sku) + '\');return false" style="color:#9A3412">🚫 Needs brand approval</a>' : '')
+    + (typeof awdBrandOf === 'function' && !awdBrandOf(sku, row) ? ' · <a href="#" class="awd-brand-mark" onclick="awdBrandMark(\'' + esc(sku) + '\');return false" style="color:#9A3412">🚫 Needs brand approval</a> · <a href="#" class="awd-nosend-mark" onclick="awdBrandMark(\'' + esc(sku) + '\', false, \'nosend\');return false" style="color:#475569">🚷 Not sending</a>' : '')
     + ' · <a href="https://sellercentral.amazon.com/myinventory/inventory?fulfilledBy=all&page=1&pageSize=25&searchField=all&searchTerm=' + encodeURIComponent(asin || String(sku).replace(/-+$/, '')) + '" target="_blank" rel="noopener" style="color:#1D4ED8">🔎 ' + awdH(asin || 'find it') + ' on Amazon ↗</a></div>'; // no ASIN → search by our SKU
 }
 async function awdAmzCheckSkus(skus) {
@@ -5640,7 +5651,7 @@ function exportShipment(format) {
   }
   // 🚫 needs brand approval → never in the file (owner 2026-12-02)
   const brandOut = typeof awdBrandOf === 'function' ? items.filter(([k, i]) => awdBrandOf(k, i.row)).map(([k]) => k) : [];
-  if (brandOut.length) { items = items.filter(([k]) => brandOut.indexOf(k) < 0); awd_planner_toast('🚫 Left out (needs brand approval): ' + brandOut.join(', '), 'error'); if (!items.length) return; }
+  if (brandOut.length) { items = items.filter(([k]) => brandOut.indexOf(k) < 0); awd_planner_toast('🚫 / 🚷 Left out (needs brand approval / not sending): ' + brandOut.join(', '), 'error'); if (!items.length) return; }
   const amzOf = {}, notAmz = [], fixed = [];
   items.forEach(([k]) => { const c = typeof AWD_AMZ_CHK !== 'undefined' ? AWD_AMZ_CHK[String(k).toUpperCase()] : null;
     const o = typeof AWD_SKU_OVR !== 'undefined' ? AWD_SKU_OVR[String(k).toUpperCase()] : null; // ✏️ typed in the builder — always first
