@@ -1688,16 +1688,19 @@ function loadDemo(){
 
 // 🔁 One ASIN, 2+ FBA listings (owner 2026-12-15): the groups, each listing's stock at Amazon and sales, which one sells most / which have nothing
 function dupAsinGroups() {
-  const by = {}, DW = typeof DUPW !== 'undefined' ? DUPW : { dates: {}, decisions: {} };
+  const by = {}, DW = typeof DUPW !== 'undefined' ? DUPW : { dates: {}, decisions: {} }, forRecs = !!(arguments[0] && arguments[0].recs);
+  const isFbm = r => (DW.dates[r.sku] || {}).chan === 'FBM';
   // 🚚 Owner (2026-12-15): "I only want FBA listings — I might accidentally delete the FBM listing": a listing Amazon says we ship ourselves (FBM) is left out
-  (S.joined || []).forEach(r => { const a = String(r.asin || '').trim().toUpperCase(); if (!/^B0[0-9A-Z]{8}$/.test(a) && !/^[0-9]{10}$/.test(a)) return; if ((DW.dates[r.sku] || {}).chan === 'FBM') return; (by[a] = by[a] || []).push(r); });
+  // of the Same ASIN / Listing clean-up lists (nothing there can delete it). 🔁 Recommendations ({ recs: true }, owner 2026-12-18, B0B9KXVWMW: 1-1/2XB was
+  // still recommended though 23-3-1=1- has the units at AWD) count it too: it is never the one we ship, and it is not sent while the ASIN has another listing.
+  (S.joined || []).forEach(r => { const a = String(r.asin || '').trim().toUpperCase(); if (!/^B0[0-9A-Z]{8}$/.test(a) && !/^[0-9]{10}$/.test(a)) return; if (!forRecs && isFbm(r)) return; (by[a] = by[a] || []).push(r); });
   return Object.keys(by).filter(a => by[a].length > 1).map(a => {
     const L = by[a].slice().sort((x, y) => (y.sold90 || 0) - (x.sold90 || 0) || (y.totalNetwork || 0) - (x.totalNetwork || 0)), mine = new Set(L.map(r => r.sku));
     // 🟢 live on Amazon now (owner 2026-12-15: "go through our live Amazon inventory, only what is still live; the not-found ones we deleted already"):
     // Amazon has it under exactly this SKU — or under another spelling that is NOT another row here. Not found / 🗑 deleted = gone. null = not checked yet.
     const liveOf = r => { if ((DW.decisions[r.sku] || {}).decision === 'deleted') return false; const d = DW.dates[r.sku]; if (!d) return null; return !!d.real && (d.real === r.sku || !mine.has(d.real)); };
-    const rows = L.map(r => ({ r, live: liveOf(r), made: Date.parse((DW.dates[r.sku] || {}).created || '') || 0 }));
-    const live = rows.filter(x => x.live !== false), known = rows.every(x => x.live !== null);
+    const rows = L.map(r => ({ r, live: liveOf(r), made: Date.parse((DW.dates[r.sku] || {}).created || '') || 0, fbm: isFbm(r) }));
+    const live = rows.filter(x => x.live !== false && !x.fbm), known = rows.every(x => x.live !== null);
     // ⭐ the one we ship (owner 2026-12-15: "we don't send two FBA listings for the same ASIN — most likely the newest is the one we use; the one that sells
     // the most and was made newest is the one to keep"): ✓ Keep if set; else the newest live one that sold in 90 days; else the newest; else the most sold
     const kept = live.filter(x => (DW.decisions[x.r.sku] || {}).decision === 'keep').sort((x, y) => y.made - x.made)[0];
@@ -1713,7 +1716,8 @@ function dupAsinGroups() {
     const topOlder = !kept && top && pick && top.r.sku !== pick.r.sku && (top.r.sold90 || 0) > (pick.r.sold90 || 0) ? top.r.sku : '';
     return { asin: a, name: (L.find(x => x.name) || {}).name || '', keeper, why, known, liveN: live.length, clean: known && live.length <= 1, topOlder,
       sure: !!kept || (known && !topOlder), // ❔ not sure (Amazon not checked yet, or an older one sells more): the others are shown under it to pick
-      rows: rows.map(x => ({ r: x.r, live: x.live, gone: x.live === false, best: x.r.sku === keeper, dead: !(x.r.sold90 > 0) && !(x.r.totalNetwork > 0) && !(x.r.fbaInb > 0) })) };
+      kept: kept ? kept.r.sku : '', keptBy: kept ? (DW.decisions[kept.r.sku] || {}).by || '' : '',
+      rows: rows.map(x => ({ r: x.r, live: x.live, fbm: x.fbm, gone: x.live === false, best: x.r.sku === keeper, dead: !(x.r.sold90 > 0) && !(x.r.totalNetwork > 0) && !(x.r.fbaInb > 0) })) };
   }).sort((x, y) => y.rows.length - x.rows.length || x.asin.localeCompare(y.asin));
 }
 // 🔁 for Recommendations / Add All Visible (owner 2026-12-15): of an ASIN with 2+ listings only the one we ship is listed — the others (and the ones
@@ -1722,27 +1726,36 @@ function dupAsinGroups() {
 // as many SKUs … the app still tells us to ship more in for the other SKU". No more waiting for Amazon to be checked for every listing (it could stay
 // ⏳ and every listing showed): the one we ship is picked from the reports right away (better once Amazon's dates are in), the others are listed under it.
 function dupHideSku(sku) { if (!S.loaded || typeof DUPW === 'undefined') return false; const m = dupHideSku._m || (dupHideSku._m = dupHideMap()); return !!m[sku]; }
-function dupHideMap() { const m = {}; dupAsinGroups().forEach(g => { g.rows.forEach(x => { if (x.gone || (g.keeper && x.r.sku !== g.keeper)) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others → under the one we ship
-function dupShipTag(sku) { if (typeof DUPW === 'undefined') return ''; const g = dupAsinGroups().find(x => x.keeper === sku); if (!g) return '';
+function dupHideMap() { const m = {}; dupAsinGroups({ recs: true }).forEach(g => { g.rows.forEach(x => { if (x.gone || (g.keeper && x.r.sku !== g.keeper)) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others → under the one we ship
+function dupShipTag(sku) { if (typeof DUPW === 'undefined') return ''; const g = dupAsinGroups({ recs: true }).find(x => x.keeper === sku); if (!g) return '';
   const r = (g.rows.find(x => x.r.sku === sku) || {}).r || {}, P = r.dupPool, oth = g.rows.filter(x => x.r.sku !== sku), as = JSON.stringify(g.asin).replace(/"/g, '&quot;');
   return '<div class="dup-ship-tag" title="' + awdH(g.rows.length + ' listings of ' + g.asin + ' — this is the one we ship (' + g.why + ')') + '" style="font-size:10px;font-weight:700;color:#7C3AED">🔁 the one we ship (of ' + g.rows.length + ' listings · ' + awdH(g.why) + ')'
     + (g.sure ? '' : ' <span class="dup-unsure" style="color:#B45309" title="' + awdH(!g.known ? 'Amazon not checked yet for every listing (made dates)' : g.topOlder + ' sells more but is older') + '">❔ check</span>') + '</div>'
     + (P && (P.sales.length || P.added.length) ? '<div class="dup-pool" style="font-size:10px;color:#1A56DB" title="Amazon sells this ASIN under any of its listings: their sales are this one\'s now (it is the only one we send)">📈 pace incl. the other listings\' sales'
       + (P.sales.length ? ': ' + P.sales.map(x => awdH(x.sku) + ' ' + fn(x.sold90) + ' (90 d)').join(' · ') : '') + (P.added.length ? ' · + ' + P.added.map(x => fn(x.units) + ' at Amazon under ' + awdH(x.sku)).join(' · ') : '') + '</div>' : '')
     + (P && P.same.length ? '<div style="font-size:10px;color:var(--gray-500)" title="Amazon shows the same units under these listings (one barcode) — counted once">= same units at Amazon as ' + P.same.map(awdH).join(', ') + ' (counted once)</div>' : '')
-    + '<details class="dup-others" style="font-size:10.5px;color:var(--gray-600)"' + (g.sure ? '' : ' open') + '><summary style="cursor:pointer">other SKUs on this ASIN (' + oth.length + ') — not shipped</summary>'
-    + oth.map(x => { const o = x.r, sk = JSON.stringify(o.sku).replace(/"/g, '&quot;'); return '<div style="padding:1px 0"><span style="font-family:monospace">' + awdH(o.sku) + '</span> · sold 90 d ' + fn(o.sold90 || 0) + ' · at Amazon ' + fn(o.totalNetwork || 0)
-      + (x.gone ? ' · ✓ gone from Amazon' : ' <button class="dup-instead" onclick="dupShipInstead(' + as + ',' + sk + ')" style="padding:0 5px;border:1px solid #C4B5FD;border-radius:5px;background:#F5F3FF;color:#6D28D9;font-size:10px;cursor:pointer">⭐ Ship this one instead</button>') + '</div>'; }).join('') + '</details>'; }
+    // ✓ Owner (2026-12-18): "after we confirm on the listing, don't show it anymore in the future, only showing the one we say keep ship it in" —
+    // once picked (✓ Keep) the other SKUs are not listed any more (a small ↺ change brings them back, e.g. the day the ASIN moves to another SKU)
+    + (g.kept === sku && !((typeof window !== 'undefined' && window._dupOpen) || {})[g.asin] ? '<div class="dup-kept" style="font-size:10px;color:var(--gray-500)">✓ picked' + (g.keptBy ? ' by ' + awdH(g.keptBy) : '') + ' · ' + oth.length + ' other SKU' + (oth.length === 1 ? '' : 's') + ' hidden'
+      + ' <a href="javascript:void 0" onclick="(window._dupOpen=window._dupOpen||{})[' + as + ']=1;renderRecs()" style="color:#6D28D9">↺ change</a></div>'
+    : (g.kept === sku ? '' : '<button class="dup-keep" onclick="dupShipInstead(' + as + ',' + JSON.stringify(sku).replace(/"/g, '&quot;') + ')" title="Confirm: this is the listing we keep sending in for ' + awdH(g.asin) + ' — the others are not listed any more" style="margin:1px 0;padding:0 5px;border:1px solid #86EFAC;border-radius:5px;background:#F0FDF4;color:#166534;font-size:10px;cursor:pointer">✓ Keep this one</button>')
+    // 📦 Owner (2026-12-18): "if other SKU same ASIN have some inventory in our FBA or our AWD warehouse, showing it under it too" — each one's FBA / AWD units
+    + '<details class="dup-others" style="font-size:10.5px;color:var(--gray-600)"' + (g.sure && !oth.some(x => !x.gone && (x.r.totalNetwork || 0) > 0) ? '' : ' open') + '><summary style="cursor:pointer">other SKUs on this ASIN (' + oth.length + ') — not shipped</summary>'
+    + oth.map(x => { const o = x.r, sk = JSON.stringify(o.sku).replace(/"/g, '&quot;'), awdU = (o.awdAvail || 0) + (o.awdReserved || 0) + (o.awdOutbound || 0);
+      return '<div style="padding:1px 0"><span style="font-family:monospace">' + awdH(o.sku) + '</span> · sold 90 d ' + fn(o.sold90 || 0) + ' · at Amazon ' + fn(o.totalNetwork || 0)
+      + ((o.totalNetwork || 0) > 0 ? ' <b style="color:#B45309">(FBA ' + fn(awdDupFbaSide(o)) + ' · AWD ' + fn(awdU) + ')</b>' : '')
+      + (x.gone ? ' · ✓ gone from Amazon' : x.fbm ? ' · 🚚 FBM listing (we ship it ourselves) — never sent to Amazon' : ' <button class="dup-instead" onclick="dupShipInstead(' + as + ',' + sk + ')" style="padding:0 5px;border:1px solid #C4B5FD;border-radius:5px;background:#F5F3FF;color:#6D28D9;font-size:10px;cursor:pointer">⭐ Ship this one instead</button>') + '</div>'; }).join('') + '</details>'); }
 // ⭐ Ship this one instead (owner 2026-12-17: "so we can pick which one we keep sending in, until we have to change that ASIN to a different SKU"):
 // it becomes ✓ Keep (saved for everyone, in the 🗑 Listing clean-up log); any other ✓ Keep on that ASIN is taken off.
 async function dupShipInstead(asin, sku) {
-  const g = dupAsinGroups().find(x => x.asin === asin); if (!g || !confirm('Ship ' + sku + ' for ' + asin + ' from now on?\n\nThe other SKUs of this ASIN stay off Recommendations.')) return;
+  const g = dupAsinGroups({ recs: true }).find(x => x.asin === asin); if (!g || !confirm('Ship ' + sku + ' for ' + asin + ' from now on?\n\nThe other SKUs of this ASIN stay off Recommendations.')) return;
   const post = b => wFetch(W + '/awd/listing-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
   try {
     for (const x of g.rows) if (x.r.sku !== sku && (DUPW.decisions[x.r.sku] || {}).decision === 'keep') { const d0 = await post({ sku: x.r.sku, asin, decision: '' }); if (d0 && d0.ok) delete DUPW.decisions[x.r.sku]; }
     const d = await post({ sku, asin, decision: 'keep', note: '⭐ picked on Recommendations' });
     if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
     DUPW.decisions[sku] = { decision: 'keep', note: '⭐ picked on Recommendations', by: d.by, at: d.at, asin };
+    if (window._dupOpen) delete window._dupOpen[asin]; // ✓ picked → the other SKUs are hidden again
     awdDupRefresh(); renderRecs(); updateBadges(); renderDupWork(); awd_planner_toast('⭐ ' + sku + ' is the one we ship for ' + asin, 'success');
   } catch (e) { awd_planner_toast('Not saved — check WiFi', 'error'); }
 }
@@ -1754,7 +1767,7 @@ function awdApplyDupPool() {
   if (!S.loaded || typeof dupAsinGroups !== 'function') return;
   (S.joined || []).forEach(r => { if (r._pooled && r._pre) Object.assign(r, r._pre); r._pooled = false; r.dupPool = null; });
   dupHideSku._m = null;
-  dupAsinGroups().forEach(g => {
+  dupAsinGroups({ recs: true }).forEach(g => {
     if (!g.keeper) return; const k = g.rows.find(x => x.r.sku === g.keeper); if (!k) return; const r = k.r, sib = g.rows.filter(x => x.r !== r).map(x => x.r);
     const sig = x => [x.fbaFul, x.fcProc, x.fcTrans, x.awdAvail, x.awdReserved, x.awdOutbound, x.fbaInb].map(v => v || 0).join('|');
     const seen = new Set([sig(r)]), same = [], added = []; let extra = 0, extraFba = 0;
