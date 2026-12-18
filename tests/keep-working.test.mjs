@@ -19228,6 +19228,34 @@ console.log('\n🔁 Recommendations: ONE SKU per ASIN right away (not waiting fo
       && /async function dupShipInstead\(asin, sku\)/.test(ah) && /awdApplyDupPool\(\); \/\/ 📈 then the one we ship/.test(ah), tg.slice(0, 300));
 }
 
+// Owner (2026-12-18, B0B9KXVWMW): "SKU 1-1/2XB not supposed to be in our Recommendations — we already have a listing with a different SKU (23-3-1=1-) which
+// already has inventory in AWD … each ASIN only one listing SKU … show the other SKUs with inventory in FBA / AWD under it … after we confirm, don't show it anymore".
+console.log('\n🔁 Recommendations: an FBM listing of an ASIN is never sent; other SKUs\' FBA / AWD units shown; once ✓ picked the others are hidden (owner 2026-12-18, B0B9KXVWMW)');
+{
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('function renderDupAsin() {'));
+  const C = { targetDays: 120 };
+  const row = (sku, asin, fba, awd, s90, s30) => { const tot = fba + awd, d90 = s90 / 90, d30 = (s30 || 0) / 30, p = Math.max(d90, d30), tg = p > 0 ? Math.ceil(p * 120) : 0;
+    return { sku, asin, name: 'n', fbaFul: fba, awdAvail: awd, totalNetwork: tot, sold90: s90, sold30: s30 || 0, daily90: d90, daily30: d30, dailySales: p, target: tg, recSend: Math.max(0, tg - tot), netDays: p > 0 ? tot / p : 999, fbaDays: p > 0 ? fba / p : 999 }; };
+  const mk = decisions => { const S = { loaded: true, joined: [row('1-1/2XB', 'B0B9KXVWMW', 0, 0, 0, 2), row('23-3-1=1-', 'B0B9KXVWMW', 15, 60, 16, 5), row('1-1/2X B', 'B0B9KXVWMW', 0, 0, 0)] };
+    const DUPW = { loaded: true, decisions, dates: { '1-1/2XB': { real: '1-1/2XB', chan: 'FBM', created: '2025-09-01' }, '23-3-1=1-': { real: '23-3-1=1-', chan: 'FBA', created: '2023-01-01' }, '1-1/2X B': { real: '1-1/2X B', chan: 'FBA', created: '2022-01-01' } } };
+    const f = new Function('S', 'DUPW', 'awdH', 'fn', 'C', 'W', 'window', src + '; awdApplyDupPool(); return { G: dupAsinGroups(), GR: dupAsinGroups({ recs: true }), hide: k => { dupHideSku._m = null; return dupHideSku(k); }, tag: dupShipTag };')(S, DUPW, v => String(v), n => String(Math.round(n)), C, '', {});
+    return { S, f }; };
+  const a = mk({}), shown = a.S.joined.filter(r => !a.f.hide(r.sku)).map(r => r.sku), tg = a.f.tag('23-3-1=1-');
+  check('B0B9KXVWMW: only 23-3-1=1- (the listing with the units at AWD) is in Recommendations — 1-1/2XB (Amazon says FBM) and 1-1/2X B are not',
+    shown.join('|') === '23-3-1=1-' && a.f.GR.find(g => g.asin === 'B0B9KXVWMW').keeper === '23-3-1=1-', { shown, tg: tg.slice(0, 200) });
+  check('…under it: 1-1/2XB "🚚 FBM listing — never sent" (no ⭐ for it), 1-1/2X B with ⭐ Ship this one instead, a ✓ Keep this one button; the Same ASIN / Listing clean-up lists still leave the FBM listing out (never deleted)',
+    /1-1\/2XB<\/span>[^<]*· 🚚 FBM listing \(we ship it ourselves\) — never sent/.test(tg) && (tg.match(/⭐ Ship this one instead/g) || []).length === 1 && /class="dup-keep"/.test(tg)
+      && !a.f.G.find(g => g.asin === 'B0B9KXVWMW').rows.some(x => x.r.sku === '1-1/2XB'), tg);
+  const b = mk({}); b.S.joined.push(row('23-3-1=1', 'B0B9KXVWMW', 0, 30, 0)); // another listing that still has units at AWD
+  const tb = b.f.tag('23-3-1=1-');
+  check('…another SKU of the ASIN with units at Amazon is shown with its FBA / AWD units (FBA 0 · AWD 30), the list open', /23-3-1=1<\/span> · sold 90 d 0 · at Amazon 30 <b[^>]*>\(FBA 0 · AWD 30\)<\/b>/.test(tb) && /<details class="dup-others"[^>]* open>/.test(tb), tb);
+  const c = mk({ '23-3-1=1-': { decision: 'keep', by: 'Chen' } }), tc = c.f.tag('23-3-1=1-');
+  check('…once ✓ picked (Keep) only the one we ship shows: "✓ picked by Chen · 2 other SKUs hidden", no other SKUs listed (↺ change brings them back); still the only one in Recommendations',
+    /✓ picked by Chen · 2 other SKUs hidden/.test(tc) && !/dup-others|Ship this one instead|dup-keep/.test(tc) && /↺ change/.test(tc) && c.S.joined.filter(r => !c.f.hide(r.sku)).map(r => r.sku).join('|') === '23-3-1=1-', tc);
+}
+
 // Owner (2026-12-17): "check, the 'picking by scan' and 'packing' it take it forever, check and fix".
 console.log('\n⚡ Picking by scan / Packing: a label never waits for the old UPC sheet, the order re-check skips the Auto Label story');
 {
