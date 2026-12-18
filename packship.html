@@ -3246,6 +3246,7 @@ window.psLinkOrder = function(mode, confirmed) {
   _psPostWithTimeout(PS_WORKER + '/ship/link-order', { tracking: tracking, order: order, initials: psInitials, confirm: !!confirmed }).then(function(d) {
     if (d && d.needConfirm) { if (confirm('⚠ ' + d.message)) return psLinkOrder(mode, true); if (msg) { msg.style.color = 'var(--text3)'; msg.textContent = 'Not linked.'; } return; }
     if (!d || !d.ok) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '✗ ' + ((d && d.error) || 'Not linked'); } return; }
+    if (mode === 'pks') { if (typeof _psToast === 'function') _psToast('🔗 Label linked to order ' + d.orderNum, 'ok'); return psPksStart(tracking, true); } // 🧭 the order opens (the pick was saved with the first scan)
     if (mode === 'pick') _psRenderPickProduct(tracking, d.lineItems, d.orderNum); else _psRenderScanProduct(tracking, d.lineItems);
     var itEl = document.getElementById(mode === 'pick' ? 'ps-pick-product-items' : 'ps-scan-product-items');
     if (itEl) itEl.insertAdjacentHTML('afterbegin', '<div style="grid-column:1/-1;font-size:12px;padding:6px 8px;margin-bottom:4px;border-radius:8px;background:#ecfdf5;color:#065f46">🔗 Linked to order <b>' + String(d.orderNum).replace(/</g, '&lt;') + '</b>'
@@ -6927,6 +6928,7 @@ window.psPksScan = function(v) {
   psPksItem(v);
 };
 function psPksStart(tr) {
+  var linked = arguments[1] === true; // 🔗 psPksStart(tr, true): the label was just linked to its order (its pick is already saved)
   var out = document.getElementById('ps-pks-out');
   var ce = (typeof _psCancelOrderCache !== 'undefined') && _psCancelOrderCache[tr];
   if (ce && typeof psShowCancelOrderAlert === 'function') { psShowCancelOrderAlert(ce, 'picking'); return; } // 🗑 marked for cancellation → stop
@@ -6937,18 +6939,22 @@ function psPksStart(tr) {
   // come back (was: only after the pick was saved — that save can ask Veeqo and take seconds). The pick is saved at the same time, on
   // its own; only when the order's items are not in our log yet (the pick brings them in from Veeqo) is the order read again after it.
   // &pick=1: the server leaves out the Activity History (Label Check shows it; picking doesn't need it).
-  var pkg = function() { return fetch(PS_WORKER + '/ship/package?pick=1&tracking=' + encodeURIComponent(tr), { headers: { 'X-Cred-Token': psCredToken } }).then(function(r) { return r.json(); }); };
+  var pkg = function(veeqo) { return fetch(PS_WORKER + '/ship/package?pick=1&tracking=' + encodeURIComponent(tr) + (veeqo ? '&veeqo=1' : ''), { headers: { 'X-Cred-Token': psCredToken } }).then(function(r) { return r.json(); }); };
   var pkgP = pkg().catch(function() { return null; });
-  var dupMsg = '';
-  var pickP = _psPostWithTimeout(PS_WORKER + '/ship/pick', { tracking: tr, initials: psInitials }).then(function(d) {
+  var dupMsg = '', askVeeqo = false;
+  var pickP = linked ? Promise.resolve() : _psPostWithTimeout(PS_WORKER + '/ship/pick', { tracking: tr, initials: psInitials }).then(function(d) { // 🔗 just linked: the pick is already saved
+    if (!d || d.duplicate || !d.ok) askVeeqo = true; // 🧭 the pick did not look the order up in Veeqo (already picked today) → the order is asked for again with Veeqo (owner 2026-12-18)
     if (d && d.duplicate) { dupMsg = '⚠ Already picked ' + _psAlEsc((d.scannedDate || '') + ' ' + (typeof psFmtTime === 'function' ? psFmtTime(d.scannedAt) : '')) + (d.initials ? ' by ' + _psAlEsc(d.initials) : '') + ' — check it is not picked twice';
       if (PKS === me) psPksMsg(dupMsg, 'warn'); }
-  }).catch(function() {});
+  }).catch(function() { askVeeqo = true; });
   var has = function(d) { return d && d.found && (d.items || []).length; };
-  pkgP.then(function(d) { return has(d) ? d : pickP.then(function() { return pkg(); }); }).then(function(d) {
+  pkgP.then(function(d) { return has(d) ? d : pickP.then(function() { return pkg(askVeeqo); }); }).then(function(d) {
     if (PKS !== me) return;
+    // 🔗 Owner (2026-12-18, photo of USPS label 9400150206242059987366: "why?"): a label bought outside Veeqo (Stamps.com, the website) has no
+    // order in Veeqo under that tracking # — link it to its order # right here (was: "go pick it on 🧺 Picking"), then it opens.
     if (!d || !d.found || !(d.items || []).length) { psPksStep('1️⃣ Scan the SHIPPING LABEL'); PKS = null;
-      psPksMsg('No items found for ' + _psAlEsc(tr) + ' yet — pick it on 🧺 Picking (it can link the order), then scan it here again', 'bad'); return; }
+      psPksMsg('No items found for ' + _psAlEsc(tr) + ' — Veeqo has no order with this tracking #<div style="font-weight:400;margin-top:8px">' + _psLinkBoxHtml(tr, 'pks') + '</div>', 'bad');
+      var li = document.getElementById('ps-link-pks'); if (li) li.focus(); return; }
     me.orderNum = (d.order && d.order.orderNum) || '';
     me.lines = psPksLines(d.items).sort(psPksCmp);
     me.cur = 0; me.loading = false; psPksRender(); psPksStep('2️⃣ Go to the shelf — scan the shelf (column) label, then each bag'); if (dupMsg) psPksMsg(dupMsg, 'warn');
