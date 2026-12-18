@@ -26205,6 +26205,12 @@ async function shipPackageCheck(url, env, ctx) {
   const forPick = url.searchParams.get('pick') === '1';
   let history = [];
   if (!forPick) try { const h = await (await shipTrackingHistory(new URL('https://x/ship/tracking-history?tracking=' + encodeURIComponent(t)), env)).json(); history = (h && h.events) || []; } catch (_) {}
+  // 🧭 &veeqo=1 (owner 2026-12-18, photo: label 9400150206242059987366 → "No items found … pick it on 🧺 Picking"): the label was not in our
+  // saved copy, and the pick did not ask Veeqo (it was already picked today) — ask Veeqo now (it saves the order for every later scan).
+  if (!rows.length && forPick && url.searchParams.get('veeqo') === '1') try {
+    if (await shipVeeqoOrder(env, t, shipTodayKey(), detectShipCarrier(t)))
+      rows = (await env.DB.prepare('SELECT * FROM ship_manifest_log WHERE UPPER(tracking) = ? ORDER BY date DESC LIMIT 5').bind(t).all()).results || [];
+  } catch (_) {}
   if (!rows.length) return J({ ok: true, found: false, tracking: t, carrier: detectShipCarrier(t), history });
   const r = rows[0];
   let lines = []; try { lines = JSON.parse(r.line_items || '[]') || []; } catch (_) {}

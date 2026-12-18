@@ -19271,5 +19271,26 @@ console.log('\n⚡ Picking by scan / Packing: a label never waits for the old UP
       && /'\/ship\/order-lookup\?q=' \+ encodeURIComponent\(q\) \+ '&days=' \+ days, \{/.test(ph), null);
 }
 
+// Owner (2026-12-18, photo: USPS label 9400150206242059987366 on 🧭 Picking by scan → "No items found … pick it on 🧺 Picking", "why?").
+console.log('\n🔗 Picking by scan: a label with no saved order asks Veeqo, else links its order # right there');
+{
+  const T = '9400150206242059987399', f0 = globalThis.fetch; let vq = 0;
+  globalThis.fetch = async (u, o) => { if (String(u).includes('api.veeqo.com/orders')) { vq++;
+    return new Response(JSON.stringify([{ id: 9001, number: 'XF9001', channel: { name: 'Website' }, deliver_to: { state: 'OH', city: 'Stryker', zip1: '43557' },
+      allocations: [{ shipment: { id: 1, tracking_number: { tracking_number: T } }, line_items: [{ quantity: 1, sellable: { sku_code: '27-2-7=1' } }] }],
+      line_items: [{ quantity: 1, sellable: { sku_code: '27-2-7=1' } }] }]), { headers: { 'Content-Type': 'application/json' } }); } return f0(u, o); };
+  env.VEEQO_API_KEY = 'k';
+  let a, b;
+  try { a = await get('/ship/package?pick=1&tracking=' + T); const v0 = vq; b = await get('/ship/package?pick=1&veeqo=1&tracking=' + T); a.vq = v0; }
+  finally { globalThis.fetch = f0; delete env.VEEQO_API_KEY; }
+  check('without &veeqo=1 nothing is asked (fast); with it (the pick did not look it up — already picked today) the order comes from Veeqo: 27-2-7=1 ×1',
+    a.found === false && a.vq === 0 && b.found && (b.items || []).length === 1 && /27-2-7=1/.test(b.items[0].sku) && b.items[0].qty === 1 && b.order.orderNum === 'XF9001', { a, b: b && b.items });
+  const { readFileSync: rfL } = await import('node:fs');
+  const ph = rfL(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8');
+  check('…the page asks with &veeqo=1 only when the pick did not ask Veeqo; "No items found" shows the 🔗 order # link box right there, and a link opens the order (no second pick)',
+    /if \(!d \|\| d\.duplicate \|\| !d\.ok\) askVeeqo = true;/.test(ph) && /pickP\.then\(function\(\) \{ return pkg\(askVeeqo\); \}\)/.test(ph)
+      && /_psLinkBoxHtml\(tr, 'pks'\)/.test(ph) && /if \(mode === 'pks'\) \{[^\n]*return psPksStart\(tracking, true\); \}/.test(ph) && /var pickP = linked \? Promise\.resolve\(\)/.test(ph), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
