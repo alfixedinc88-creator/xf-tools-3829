@@ -1826,6 +1826,9 @@ async function dupwLoad(force) {
 async function dupwDates() {
   if (DUPW.datesBusy || !S.loaded) return;
   let want = []; dupAsinGroups().forEach(g => g.rows.forEach(x => { if (!DUPW.dates[x.r.sku]) want.push(x.r.sku); }));
+  // 🚚 Owner (2026-12-19, B0D38CSYJP 201-3-11=2XX — Amazon: "Available (FBM)", the only listing of its ASIN): every SKU that would be recommended is
+  // asked too (FBA or FBM), not only ASINs with 2+ listings — after them, each once (kept on the server; FBM asked again after 3 days)
+  const w0 = new Set(want); (S.joined || []).forEach(r => { if ((r.recSend || 0) > 0 && !DUPW.dates[r.sku] && !w0.has(r.sku)) { w0.add(r.sku); want.push(r.sku); } });
   if (!want.length) return; DUPW.datesBusy = true; const el = ge('dupw-dates');
   try { for (let i = 0; i < 120 && want.length; i++) {
       if (el) el.textContent = ' · 📅 getting the dates from Amazon — ' + want.length + ' to go…';
@@ -1838,6 +1841,9 @@ async function dupwDates() {
   catch (e) { if (el) el.textContent = ' · 📅 dates not read (WiFi?)'; }
   DUPW.datesBusy = false; renderDupWork(); if (ge('page-dupasin') && ge('page-dupasin').classList.contains('active')) renderDupAsin(); dupwRecsAgain();
 }
+// 🚚 Owner (2026-12-19, B0D38CSYJP 201-3-11=2XX): "why is this FBM still in the Recommendations? not supposed to happen" — Amazon says we ship it
+// ourselves (FBM) and Amazon has none of it (FBA / AWD / on the way) → never recommended, even when it is the only listing of its ASIN. Shown as a count.
+function awdFbmOnly(r) { const d = r && typeof DUPW !== 'undefined' && DUPW.dates && DUPW.dates[r.sku]; return !!d && d.chan === 'FBM' && !((r.totalNetwork || 0) > 0) && !((r.fbaInb || 0) > 0) && !((r.awdOutbound || 0) > 0); }
 function dupwRecsAgain() { if (typeof awdDupRefresh === 'function') awdDupRefresh(); if (ge('page-recommendations') && ge('page-recommendations').classList.contains('active') && typeof renderRecs === 'function') renderRecs(); }
 // ↻ Check Amazon again (owner 2026-12-15: "go through our live Amazon inventory right now"): every listing asked again from now
 async function dupwRecheck() { DUPW.forceSince = new Date().toISOString(); DUPW.dates = {}; renderDupWork(); await dupwDates(); }
@@ -1992,6 +1998,7 @@ function visRecs(){
     if(f==='ok'&&(r.netDays<=60||r.netDays>120))return false;
     if(f==='soldout'&&!r.soldOut)return false;
     if(typeof awdRetiredOf==='function'&&awdRetiredOf(r.sku))return false; // 🔚 retired SKU: never added
+    if(typeof awdFbmOnly==='function'&&awdFbmOnly(r))return false; // 🚚 FBM listing: never added
     {const bb0=typeof awdBrandOf==='function'&&awdBrandOf(r.sku,r);if(f==='brand'?!bb0:bb0)return false;}
     if(typeof dupHideSku==='function'&&dupHideSku(r.sku))return false; // 🔁 only the listing we ship (owner 2026-12-15) // 🚫 brand approval needed: not in the list (owner 2026-12-15)
     return true;
@@ -4714,6 +4721,7 @@ function renderRecs() {
   const q = ge('rec-q') ? ge('rec-q').value.toLowerCase() : '';
   const f = ge('rec-f') ? ge('rec-f').value : '';
 
+  let fbmN = 0;
   dupHideSku._m = null; if (typeof DUPW !== 'undefined' && !DUPW.loaded && !DUPW.busy && typeof dupwLoad === 'function') dupwLoad(); // 🔁 which listing we ship
   const data = S.joined.filter(r => {
     if (AWD_DONE_NOW[r.sku.toUpperCase()]) return !(q && !r.sku.toLowerCase().includes(q) && !(r.asin||'').toLowerCase().includes(q) && !(r.name||'').toLowerCase().includes(q)); // ✓ done now: crossed out until refresh
@@ -4728,6 +4736,7 @@ function renderRecs() {
     // can't send it in)": hidden; the 🚫 filter shows them (↩ Approved now puts one back)
     const bb0 = typeof awdBrandOf === 'function' && awdBrandOf(r.sku, r);
     if (typeof awdRetiredOf === 'function' && awdRetiredOf(r.sku)) return f === 'brand'; // 🔚 retired SKU: hidden (the 🚫 filter shows it)
+    if (typeof awdFbmOnly === 'function' && awdFbmOnly(r)) { fbmN++; return false; } // 🚚 FBM listing (we ship it ourselves): never sent to Amazon
     if (f === 'brand') return !!bb0; if (bb0) return false;
     if (dupHideSku(r.sku)) return false; // 🔁 one ASIN, 2+ listings: only the one we ship (owner 2026-12-15)
     return true;
@@ -4735,7 +4744,7 @@ function renderRecs() {
   awdRecSold90Arrow();
 
   const cntEl = ge('rec-count');
-  if (cntEl) cntEl.textContent = data.length + ' SKU' + (data.length !== 1 ? 's' : '');
+  if (cntEl) cntEl.textContent = data.length + ' SKU' + (data.length !== 1 ? 's' : '') + (fbmN ? ' · 🚚 ' + fbmN + ' FBM listing' + (fbmN !== 1 ? 's' : '') + ' not shown (Amazon says we ship ' + (fbmN !== 1 ? 'them' : 'it') + ' ourselves)' : '');
   awdRecBCount();
   const tb = ge('rec-tbody');
   if (!tb) return;

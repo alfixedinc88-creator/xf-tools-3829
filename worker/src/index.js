@@ -23782,12 +23782,13 @@ async function awdListingCleanup(request, url, env, session) {
       // "not found" is asked again after a day (a listing can come back / a spelling can change)
       if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5)) return; // null = read before the other spellings were tried → ask again
       if (r.real && r.chan == null) return; // 🚚 read before FBA / FBM was asked → ask again
+      if (r.chan === 'FBM' && Date.now() - Date.parse(r.at || 0) > 3 * 864e5) return; // 🚚 FBM: asked again after 3 days (a listing switched to FBA is sent again; owner 2026-12-19)
       o[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', at: r.at, real: r.real || '', chan: r.chan || '' }; }); } return o; };
   // 🚚 FBA / FBM from Amazon's fulfillmentAvailability: DEFAULT = we ship it (FBM), AMAZON_* = FBA
   const chanOf = fa => { const c = (fa || []).map(x => String((x && x.fulfillmentChannelCode) || '')).filter(Boolean); return c.some(x => x !== 'DEFAULT') ? 'FBA' : c.includes('DEFAULT') ? 'FBM' : ''; };
   if (request.method === 'GET') {
     const decisions = {}; (await d1All(env, 'SELECT * FROM amz_listing_cleanup', []).catch(() => [])).forEach(r => { decisions[r.sku] = { decision: r.decision || '', note: r.note || '', by: r.by_user || '', at: r.at || '', asin: r.asin || '' }; });
-    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status, real, chan, at FROM amz_listing_dates', []).catch(() => [])).forEach(r => { if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5) || (r.real && r.chan == null)) return; dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', real: r.real || '', chan: r.chan || '' }; });
+    const dates = {}; (await d1All(env, 'SELECT sku, created, updated, status, real, chan, at FROM amz_listing_dates', []).catch(() => [])).forEach(r => { if (r.real == null || (!r.real && Date.now() - Date.parse(r.at || 0) > 864e5) || (r.real && r.chan == null) || (r.chan === 'FBM' && Date.now() - Date.parse(r.at || 0) > 3 * 864e5)) return; dates[r.sku] = { created: r.created || '', updated: r.updated || '', status: r.status || '', real: r.real || '', chan: r.chan || '' }; });
     return J({ ok: true, decisions, dates, log: await d1All(env, 'SELECT sku, asin, decision, note, by_user AS by, at FROM amz_listing_cleanup_log ORDER BY id DESC LIMIT 200', []).catch(() => []) });
   }
   const b = await request.json().catch(() => ({}));
