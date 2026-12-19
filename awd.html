@@ -1700,8 +1700,8 @@ function dupAsinGroups() {
     // 🟢 live on Amazon now (owner 2026-12-15: "go through our live Amazon inventory, only what is still live; the not-found ones we deleted already"):
     // Amazon has it under exactly this SKU — or under another spelling that is NOT another row here. Not found / 🗑 deleted = gone. null = not checked yet.
     const liveOf = r => { if ((DW.decisions[r.sku] || {}).decision === 'deleted') return false; const d = DW.dates[r.sku]; if (!d) return null; return !!d.real && (d.real === r.sku || !mine.has(d.real)); };
-    const rows = L.map(r => ({ r, live: liveOf(r), made: Date.parse((DW.dates[r.sku] || {}).created || '') || 0, fbm: isFbm(r) }));
-    const live = rows.filter(x => x.live !== false && !x.fbm), known = rows.every(x => x.live !== null);
+    const rows = L.map(r => ({ r, live: liveOf(r), made: Date.parse((DW.dates[r.sku] || {}).created || '') || 0, fbm: isFbm(r), ret: typeof awdRetiredOf === 'function' && !!awdRetiredOf(r.sku) })); // 🔚 retired: never the one we ship
+    const live = rows.filter(x => x.live !== false && !x.fbm && !x.ret), known = rows.every(x => x.live !== null);
     // ⭐ the one we ship (owner 2026-12-15: "we don't send two FBA listings for the same ASIN — most likely the newest is the one we use; the one that sells
     // the most and was made newest is the one to keep"): ✓ Keep if set; else the newest live one that sold in 90 days; else the newest; else the most sold
     const kept = live.filter(x => (DW.decisions[x.r.sku] || {}).decision === 'keep').sort((x, y) => y.made - x.made)[0];
@@ -1718,7 +1718,7 @@ function dupAsinGroups() {
     return { asin: a, name: (L.find(x => x.name) || {}).name || '', keeper, why, known, liveN: live.length, clean: known && live.length <= 1, topOlder,
       sure: !!kept || (known && !topOlder), // ❔ not sure (Amazon not checked yet, or an older one sells more): the others are shown under it to pick
       kept: kept ? kept.r.sku : '', keptBy: kept ? (DW.decisions[kept.r.sku] || {}).by || '' : '',
-      rows: rows.map(x => ({ r: x.r, live: x.live, fbm: x.fbm, gone: x.live === false, best: x.r.sku === keeper, dead: !(x.r.sold90 > 0) && !(x.r.totalNetwork > 0) && !(x.r.fbaInb > 0) })) };
+      rows: rows.map(x => ({ r: x.r, live: x.live, fbm: x.fbm, ret: x.ret, gone: x.live === false, best: x.r.sku === keeper, dead: !(x.r.sold90 > 0) && !(x.r.totalNetwork > 0) && !(x.r.fbaInb > 0) })) };
   }).sort((x, y) => y.rows.length - x.rows.length || x.asin.localeCompare(y.asin));
 }
 // 🔁 for Recommendations / Add All Visible (owner 2026-12-15): of an ASIN with 2+ listings only the one we ship is listed — the others (and the ones
@@ -1727,7 +1727,7 @@ function dupAsinGroups() {
 // as many SKUs … the app still tells us to ship more in for the other SKU". No more waiting for Amazon to be checked for every listing (it could stay
 // ⏳ and every listing showed): the one we ship is picked from the reports right away (better once Amazon's dates are in), the others are listed under it.
 function dupHideSku(sku) { if (!S.loaded || typeof DUPW === 'undefined') return false; const m = dupHideSku._m || (dupHideSku._m = dupHideMap()); return !!m[sku]; }
-function dupHideMap() { const m = {}; dupAsinGroups({ recs: true }).forEach(g => { g.rows.forEach(x => { if (x.gone || (g.keeper && x.r.sku !== g.keeper)) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others → under the one we ship
+function dupHideMap() { const m = {}; dupAsinGroups({ recs: true }).forEach(g => { g.rows.forEach(x => { if (x.gone || (g.keeper && x.r.sku !== g.keeper) || x.ret || (x.fbm && g.rows.some(y => y.ret))) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others → under the one we ship; 🔚 retired SKU → never (its FBM listing is not sent in its place while the new listing isn't there yet)
 function dupShipTag(sku) { if (typeof DUPW === 'undefined') return ''; const g = dupAsinGroups({ recs: true }).find(x => x.keeper === sku); if (!g) return '';
   const r = (g.rows.find(x => x.r.sku === sku) || {}).r || {}, P = r.dupPool, oth = g.rows.filter(x => x.r.sku !== sku), as = JSON.stringify(g.asin).replace(/"/g, '&quot;');
   return '<div class="dup-ship-tag" title="' + awdH(g.rows.length + ' listings of ' + g.asin + ' — this is the one we ship (' + g.why + ')') + '" style="font-size:10px;font-weight:700;color:#7C3AED">🔁 the one we ship (of ' + g.rows.length + ' listings · ' + awdH(g.why) + ')'
@@ -1745,7 +1745,7 @@ function dupShipTag(sku) { if (typeof DUPW === 'undefined') return ''; const g =
     + oth.map(x => { const o = x.r, sk = JSON.stringify(o.sku).replace(/"/g, '&quot;'), awdU = (o.awdAvail || 0) + (o.awdReserved || 0) + (o.awdOutbound || 0);
       return '<div style="padding:1px 0"><span style="font-family:monospace">' + awdH(o.sku) + '</span> · sold 90 d ' + fn(o.sold90 || 0) + ' · at Amazon ' + fn(o.totalNetwork || 0)
       + ((o.totalNetwork || 0) > 0 ? ' <b style="color:#B45309">(FBA ' + fn(awdDupFbaSide(o)) + ' · AWD ' + fn(awdU) + ')</b>' : '')
-      + (x.gone ? ' · ✓ gone from Amazon' : x.fbm ? ' · 🚚 FBM listing (we ship it ourselves) — never sent to Amazon' : ' <button class="dup-instead" onclick="dupShipInstead(' + as + ',' + sk + ')" style="padding:0 5px;border:1px solid #C4B5FD;border-radius:5px;background:#F5F3FF;color:#6D28D9;font-size:10px;cursor:pointer">⭐ Ship this one instead</button>') + '</div>'; }).join('') + '</details>'); }
+      + (x.gone ? ' · ✓ gone from Amazon' : x.fbm ? ' · 🚚 FBM listing (we ship it ourselves) — never sent to Amazon' : x.ret ? ' · 🔚 retired SKU — never sent (we ship this one instead)' : ' <button class="dup-instead" onclick="dupShipInstead(' + as + ',' + sk + ')" style="padding:0 5px;border:1px solid #C4B5FD;border-radius:5px;background:#F5F3FF;color:#6D28D9;font-size:10px;cursor:pointer">⭐ Ship this one instead</button>') + '</div>'; }).join('') + '</details>'); }
 // ⭐ Ship this one instead (owner 2026-12-17: "so we can pick which one we keep sending in, until we have to change that ASIN to a different SKU"):
 // it becomes ✓ Keep (saved for everyone, in the 🗑 Listing clean-up log); any other ✓ Keep on that ASIN is taken off.
 async function dupShipInstead(asin, sku) {
@@ -1955,7 +1955,7 @@ function renderInv(){
     const brandB=typeof awdBrandOf==='function'?(awdBrandOf(r.sku,r)?awdBrandTag(r.sku,r):`<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>`+awdNoSendBtn(r.sku,'awd-nosend-inv')):'';
     const brandTag=brandB.indexOf('awd-brand-tag')>=0?brandB:'',brandBtn=brandTag?'':brandB;
     return`<tr>
-    <td class="sku">${brandTag}${r.sku}</td>
+    <td class="sku">${brandTag}${r.sku}${typeof awdRetireTag === 'function' && awdRetiredOf(r.sku) ? '<br>' + awdRetireTag(r.sku) : ''}</td>
     <td style="font-size:12px;color:var(--gray-600);max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.name}">${r.name||'—'}</td>
     <td class="asin">${r.asin||'—'}</td>
     <td class="inv-amzbc">${typeof bldAmzCell==='function'?bldAmzCell(r.sku,{row:r}):''}</td>
@@ -1967,7 +1967,7 @@ function renderInv(){
     <td class="r">${r.dailySales>0?r.dailySales.toFixed(1):'—'}</td>
     <td class="r">${fn(r.target)}</td>
     <td class="r">${r.recSend>0?'<strong style="color:var(--blue)">'+fn(r.recSend)+'</strong>':'<span style="color:var(--gray-300)">—</span>'}</td>
-    <td style="white-space:nowrap">${actionBtn}${brandBtn}</td>
+    <td style="white-space:nowrap">${actionBtn}${brandBtn}${typeof awdRetiredOf === 'function' && !awdRetiredOf(r.sku) ? awdRetireBtn(r.sku) : ''}</td>
   </tr>`;}).join('');
 }
 function exportInvCSV(){
@@ -1988,6 +1988,7 @@ function visRecs(){
     if(f==='warning'&&(r.netDays<=30||r.netDays>60))return false;
     if(f==='ok'&&(r.netDays<=60||r.netDays>120))return false;
     if(f==='soldout'&&!r.soldOut)return false;
+    if(typeof awdRetiredOf==='function'&&awdRetiredOf(r.sku))return false; // 🔚 retired SKU: never added
     {const bb0=typeof awdBrandOf==='function'&&awdBrandOf(r.sku,r);if(f==='brand'?!bb0:bb0)return false;}
     if(typeof dupHideSku==='function'&&dupHideSku(r.sku))return false; // 🔁 only the listing we ship (owner 2026-12-15) // 🚫 brand approval needed: not in the list (owner 2026-12-15)
     return true;
@@ -2238,6 +2239,7 @@ function invAddToBuilder(sku){
   const row=S.joined.find(r=>r.sku===sku);
   if(!row)return;
   if(S.shipment[sku]){awd_planner_toast(sku+' already in shipment','error');return;}
+  if(typeof awdRetiredOf==='function'&&awdRetiredOf(sku)&&!confirm('🔚 '+sku+' is RETIRED — we ship the new listing instead ('+(awdRetiredOf(sku).why||'')+').\n\nThe export leaves it out. Add it anyway?'))return;
   const bb=typeof awdBrandOf==='function'?awdBrandOf(sku,row):null; // 🚫 asked first, as on Recommendations
   if(bb&&!confirm(awdBrandIsNo(bb)?awdBrandAsk(row.asin||sku,sku,bb):'🚫 '+(row.asin||sku)+' needs BRAND APPROVAL ('+(bb.why||'')+' — '+(bb.by||'')+').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?'))return; // 🚷 not sending: asked the same way
   stage(row);
@@ -2766,7 +2768,7 @@ function renderBuilder(){if(typeof awdSkuOvrLoad==='function'&&typeof _awdSkuOvr
 
     const shortU = bldShortOf(sku); // ⛔ not enough on our shelves for this parent (owner 2026-12-01: a BIG warning)
     return`<tr${shortU ? ' class="bld-short-row" style="background:#FEE2E2;box-shadow:inset 5px 0 0 #DC2626"' : ''}>
-      <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(sku, r) : ''}${shortU ? bldShortTag(shortU) : ''}${sku}${typeof bldAmzSkuNote === 'function' ? bldAmzSkuNote(sku) : ''}${typeof bldSkuTools === 'function' ? bldSkuTools(sku, r) : ''}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
+      <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(sku, r) : ''}${typeof awdRetireTag === 'function' ? awdRetireTag(sku) : ''}${shortU ? bldShortTag(shortU) : ''}${sku}${typeof bldAmzSkuNote === 'function' ? bldAmzSkuNote(sku) : ''}${typeof bldSkuTools === 'function' ? bldSkuTools(sku, r) : ''}${stockWarning ? `<div style="font-size:10px;color:#C2410C;font-weight:600;margin-top:2px">${stockWarning}</div>` : ''}</td>
       <td class="bld-asin" style="font-family:monospace;font-size:12px;white-space:nowrap">${bldAsin(sku,item)?`<a href="https://www.amazon.com/dp/${encodeURIComponent(bldAsin(sku,item))}" target="_blank" rel="noopener" style="color:var(--blue,#2563eb)" title="Open on Amazon">${bldAsin(sku,item).replace(/[<>&"]/g,'')}</a>`:'<span style="color:var(--gray-400)">—</span>'}</td>
       <td style="font-size:12px;color:var(--gray-600);min-width:170px;max-width:280px" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="r">${db(r.netDays)}</td>
@@ -4534,6 +4536,7 @@ window.addEventListener('popstate', function(e) {
 function addSku(sku) {
   const r = findRow(sku);
   if (!r) return;
+  if (typeof awdRetiredOf === 'function' && awdRetiredOf(sku) && !confirm('🔚 ' + sku + ' is RETIRED — we ship the new listing instead (' + (awdRetiredOf(sku).why || '') + ').\n\nThe export leaves it out. Add it anyway?')) return;
   const bb = typeof awdBrandOf === 'function' && awdBrandOf(sku, r); // 🚫 needs brand approval (owner 2026-12-02)
   if (bb && !confirm(awdBrandIsNo(bb) ? awdBrandAsk(r.asin || sku, sku, bb) : '🚫 ' + (r.asin || sku) + ' needs BRAND APPROVAL (' + (bb.why || '') + ' — ' + (bb.by || '') + ').\n\nAmazon won\'t take it and the export leaves it out. Add it anyway?')) return;
   const ws = checkWarehouseStock(sku);
@@ -4715,6 +4718,7 @@ function renderRecs() {
     // 🚫 Owner (2026-12-15): "brand approval needed — those listings don't have to show in our recommendations any more (the listing got hacked, we
     // can't send it in)": hidden; the 🚫 filter shows them (↩ Approved now puts one back)
     const bb0 = typeof awdBrandOf === 'function' && awdBrandOf(r.sku, r);
+    if (typeof awdRetiredOf === 'function' && awdRetiredOf(r.sku)) return f === 'brand'; // 🔚 retired SKU: hidden (the 🚫 filter shows it)
     if (f === 'brand') return !!bb0; if (bb0) return false;
     if (dupHideSku(r.sku)) return false; // 🔁 one ASIN, 2+ listings: only the one we ship (owner 2026-12-15)
     return true;
@@ -4743,10 +4747,10 @@ function renderRecs() {
     const discBtn = `<button onclick="toggleDiscontinued('${esc(r.sku)}')" class="badge-disc" title="Mark as discontinued">✕</button>`;
     const reoDisc = reorderDiscOf(r.sku);
     const doneNow = AWD_DONE_NOW[r.sku.toUpperCase()];
-    if (doneNow) return `<tr class="awd-done" title="Done — gone after a refresh"><td><input type="checkbox" disabled></td><td class="sku">${r.sku}<div class="awd-done-tag">✓ ${doneNow} — gone after refresh</div></td><td class="rec-name" style="font-size:12px;min-width:240px;max-width:360px">${awdH(r.name || '')}</td><td class="asin">${r.asin||'—'}</td><td colspan="10"></td><td style="white-space:nowrap">${doneNow.indexOf('discontinued') >= 0 ? `<button onclick="toggleDiscontinued('${esc(r.sku)}')" class="badge-disc" title="Undo — not discontinued">↩ Undo</button>` : `<a href="#" onclick="awdBrandMark('${esc(r.sku)}', true);return false">↩ Undo</a>`}</td></tr>`;
+    if (doneNow) return `<tr class="awd-done" title="Done — gone after a refresh"><td><input type="checkbox" disabled></td><td class="sku">${r.sku}<div class="awd-done-tag">✓ ${doneNow} — gone after refresh</div></td><td class="rec-name" style="font-size:12px;min-width:240px;max-width:360px">${awdH(r.name || '')}</td><td class="asin">${r.asin||'—'}</td><td colspan="10"></td><td style="white-space:nowrap">${doneNow.indexOf('discontinued') >= 0 ? `<button onclick="toggleDiscontinued('${esc(r.sku)}')" class="badge-disc" title="Undo — not discontinued">↩ Undo</button>` : doneNow.indexOf('retired') >= 0 ? `<a href="#" onclick="awdRetire('${esc(r.sku)}', true);return false">↩ Undo</a>` : `<a href="#" onclick="awdBrandMark('${esc(r.sku)}', true);return false">↩ Undo</a>`}</td></tr>`;
     return `<tr${ws.status === 'awaiting' ? ' style="opacity:.75"' : ''}>
       <td><input type="checkbox" ${inB ? 'checked' : ''} onchange="togRec('${esc(r.sku)}',this.checked)"></td>
-      <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(r.sku, r) : ''}${r.sku}${typeof dupShipTag === 'function' ? dupShipTag(r.sku) : ''}${reoDisc ? '<div class="awd-reo-disc" title="Discontinued in Reorder' + (reoDisc.note ? ': ' + awdH(reoDisc.note) : '') + '" style="font-size:10px;font-weight:700;color:#6b7280">🚫 discontinued — ship what we have, not reordered</div>' : ''}</td>
+      <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(r.sku, r) : ''}${typeof awdRetireTag === 'function' ? awdRetireTag(r.sku) : ''}${r.sku}${typeof dupShipTag === 'function' ? dupShipTag(r.sku) : ''}${reoDisc ? '<div class="awd-reo-disc" title="Discontinued in Reorder' + (reoDisc.note ? ': ' + awdH(reoDisc.note) : '') + '" style="font-size:10px;font-weight:700;color:#6b7280">🚫 discontinued — ship what we have, not reordered</div>' : ''}</td>
       <td class="rec-name" style="font-size:12px;min-width:240px;max-width:360px;color:var(--gray-600)" title="${r.name||''}">${awdNameCell(r)}</td>
       <td class="asin">${r.asin||'—'}</td>
       <td>${db(r.netDays)}${awdDaysSub(r)}</td>
@@ -4763,7 +4767,7 @@ function renderRecs() {
           ? `<button class="btn btn-sm btn-secondary" onclick="removeSku('${esc(r.sku)}')">Remove</button>`
           : `<button class="btn btn-sm btn-primary" onclick="addSku('${esc(r.sku)}')">+Add</button>`}
         ${awdOtherBuilders().filter(x => x[0] === r.sku).map(x => '<div class="awd-in-other" style="font-size:10px;color:#7C3AED;font-weight:700">📦 in Builder ' + x[2] + ' (' + fn(x[1].qty) + ')</div>').join('')}
-        &nbsp;${discBtn}${typeof awdBrandOf === 'function' && !awdBrandOf(r.sku, r) ? `<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>` + awdNoSendBtn(r.sku) : ''}
+        &nbsp;${discBtn}${typeof awdBrandOf === 'function' && !awdBrandOf(r.sku, r) ? `<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>` + awdNoSendBtn(r.sku) : ''}${typeof awdRetiredOf === 'function' && !awdRetiredOf(r.sku) ? awdRetireBtn(r.sku) : ''}
       </td>
     </tr>${awdStockRow(r, 15)}`;
   }).join('');
@@ -5591,7 +5595,7 @@ function awdBrandLoad(force) {
   return _awdBrandP;
 }
 function awdBrandCode(sku, row) { row = row || (typeof findRow === 'function' ? findRow(sku) : null) || (S.shipment[sku] || {}).row; return String((row && row.asin) || sku || '').trim().toUpperCase(); }
-function awdBrandOf(sku, row) { return AWD_BRAND[awdBrandCode(sku, row)] || null; }
+function awdBrandOf(sku, row) { const b = AWD_BRAND[awdBrandCode(sku, row)]; return b && b.kind !== 'retire' ? b : null; } // 🔚 a retired SKU is its own mark (awdRetiredOf)
 // 🚷 Owner (2026-12-18): "one more click — deciding not to send because of no sale, and it is our weird XFITTING brand; click it and it works like 'need approve
 // for brand': don't recommend it to ship to our AWD or FBA anymore". The same list as 🚫 (kind 'nosend'): hidden from Recommendations, asked before adding,
 // left out of every export, kept with who / when / why; ↩ Send again puts it back.
@@ -5625,17 +5629,17 @@ async function awdBlockList() {
     L = (a && a.list) || []; H = (b && b.log) || []; Object.keys(AWD_BRAND).forEach(k => delete AWD_BRAND[k]); L.forEach(x => { AWD_BRAND[String(x.code).toUpperCase()] = x; }); }
   catch (e) { box.innerHTML = '<div style="background:#fff;border-radius:12px;padding:16px">📶 Could not load — check WiFi <button onclick="this.closest(\'#awd-blk-box\').remove()">Close</button></div>'; return; }
   const d = v => v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
-  const nm = x => { const r = (S.joined || []).find(j => String(j.asin || '').toUpperCase() === x.code); return r ? r.name || '' : ''; };
-  const row = x => { const no = x.kind === 'nosend', q = JSON.stringify(x.code).replace(/"/g, '&quot;');
-    return '<tr class="awd-blk-row"><td style="white-space:nowrap">' + (no ? '🚷 Not sending' : '🚫 Brand approval') + '</td><td style="font-family:monospace">' + awdH(x.code) + '<div style="font-size:10.5px;color:var(--gray-500)">' + awdH(x.sku || '') + '</div></td>'
+  const nm = x => { const r = (S.joined || []).find(j => String(j.asin || '').toUpperCase() === x.code || (x.kind === 'retire' && String(j.sku || '').toUpperCase() === x.code)); return r ? r.name || '' : ''; };
+  const row = x => { const no = x.kind === 'nosend', rt = x.kind === 'retire', q = JSON.stringify(x.code).replace(/"/g, '&quot;');
+    return '<tr class="awd-blk-row"><td style="white-space:nowrap">' + (rt ? '🔚 Retired SKU' : no ? '🚷 Not sending' : '🚫 Brand approval') + '</td><td style="font-family:monospace">' + awdH(x.code) + '<div style="font-size:10.5px;color:var(--gray-500)">' + awdH(x.sku || '') + '</div></td>'
       + '<td style="font-size:11.5px;max-width:220px">' + awdH(nm(x)) + '</td><td>' + awdH(x.why || '') + '</td><td style="white-space:nowrap;font-size:11.5px">' + awdH(x.by || '') + '<br>' + d(x.at) + '</td>'
-      + '<td style="white-space:nowrap"><button class="btn btn-sm btn-secondary awd-blk-edit" onclick="awdBlockEdit(' + q + ')">✏️ Change why</button> <button class="btn btn-sm btn-primary awd-blk-release" onclick="awdBlockRelease(' + q + ')">↩ ' + (no ? 'Send again' : 'Approved now') + '</button></td></tr>'; };
+      + '<td style="white-space:nowrap"><button class="btn btn-sm btn-secondary awd-blk-edit" onclick="awdBlockEdit(' + q + ')">✏️ Change why</button> <button class="btn btn-sm btn-primary awd-blk-release" onclick="awdBlockRelease(' + q + ')">↩ ' + (rt ? 'Use again' : no ? 'Send again' : 'Approved now') + '</button></td></tr>'; };
   const A = { marked: 'marked', changed: '✏️ changed', 'send again': '↩ released (send again)', approved: '↩ released (approved)' };
-  box.innerHTML = '<div style="background:#fff;border-radius:12px;padding:16px;max-width:1000px;width:100%;font-size:12.5px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="font-size:15px">🗂 Not sending (🚷) / needs brand approval (🚫) — ' + L.length + ' on record</b><button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="this.closest(\'#awd-blk-box\').remove()">✕ Close</button></div>'
+  box.innerHTML = '<div style="background:#fff;border-radius:12px;padding:16px;max-width:1000px;width:100%;font-size:12.5px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="font-size:15px">🗂 Not sending (🚷) / needs brand approval (🚫) / retired SKUs (🔚) — ' + L.length + ' on record</b><button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="this.closest(\'#awd-blk-box\').remove()">✕ Close</button></div>'
     + '<div style="color:var(--gray-500);margin-bottom:6px">These are never recommended and are left out of every export. ↩ puts one back on Recommendations; every change is kept below.</div>'
     + (L.length ? '<div class="tw"><table><thead><tr><th>Kind</th><th>ASIN / SKU</th><th>Product</th><th>Why</th><th>By / when</th><th></th></tr></thead><tbody>' + L.map(row).join('') + '</tbody></table></div>' : '<div style="padding:10px;color:var(--gray-500)">Nothing on record.</div>')
     + '<details class="awd-blk-hist" style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">📜 History — every mark / change / release (' + H.length + ')</summary><div class="tw"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>ASIN / SKU</th><th>Why</th></tr></thead><tbody>'
-    + H.map(h => '<tr><td style="white-space:nowrap">' + d(h.at) + '</td><td>' + awdH(h.by || '') + '</td><td>' + (h.kind === 'nosend' ? '🚷 ' : '🚫 ') + awdH(A[h.action] || h.action || '') + '</td><td style="font-family:monospace">' + awdH(h.code) + ' <span style="color:var(--gray-500)">' + awdH(h.sku || '') + '</span></td><td>' + awdH(h.why || '') + '</td></tr>').join('') + '</tbody></table></div></details></div>';
+    + H.map(h => '<tr><td style="white-space:nowrap">' + d(h.at) + '</td><td>' + awdH(h.by || '') + '</td><td>' + (h.kind === 'retire' ? '🔚 ' : h.kind === 'nosend' ? '🚷 ' : '🚫 ') + awdH(A[h.action] || h.action || '') + '</td><td style="font-family:monospace">' + awdH(h.code) + ' <span style="color:var(--gray-500)">' + awdH(h.sku || '') + '</span></td><td>' + awdH(h.why || '') + '</td></tr>').join('') + '</tbody></table></div></details></div>';
 }
 function awdBlockEdit(code) {
   const x = AWD_BRAND[code]; if (!x) return; const why = prompt('✏️ ' + code + (x.sku ? ' (' + x.sku + ')' : '') + ' — the why (kept in the record):', x.why || ''); if (why == null) return;
@@ -5648,6 +5652,27 @@ function awdBlockRelease(code) {
   wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku: x.sku || '', clear: true }) }).then(r => r.json()).then(d => {
     if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; } delete AWD_BRAND[code]; if (typeof awdDoneMark === 'function') awdDoneMark(code, x.sku, ''); awd_planner_toast('↩ ' + code + ' can ship again', 'success'); awdBlockList();
     if (S.loaded) { renderRecs(); if (typeof renderInv === 'function') renderInv(); if (typeof renderBuilder === 'function') renderBuilder(); }
+  }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
+}
+// 🔚 Owner (2026-12-19, B07659WX65: old SKU 100-1/2CINCH, a new listing with our SKU coming): "one more button so we make sure we are not going to send any
+// more inventory to this SKU … when the new listing pops up we just recommend the new one with the good SKU, but don't recommend this old SKU no more".
+// ONE SKU (not the whole ASIN like 🚷 / 🚫): kept in the same record (code = the SKU, kind 'retire'; who / when / why, 🗂 list, ↩ Use again). Never
+// recommended, never the listing we ship for its ASIN (the other listing is), asked before adding, left out of every export.
+function awdRetiredOf(sku) { const b = AWD_BRAND[String(sku || '').trim().toUpperCase()]; return b && b.kind === 'retire' ? b : null; }
+function awdRetireBtn(sku, cls) { return '<button class="awd-retire-btn' + (cls ? ' ' + cls : '') + '" onclick="awdRetire(\'' + esc(sku) + '\')" title="Retire this SKU — never send it again; the ASIN\'s other (new) listing is recommended instead" style="margin-left:4px;padding:1px 5px;border:1px solid #C4B5FD;border-radius:5px;background:#F5F3FF;color:#6D28D9;font-size:11px;cursor:pointer">🔚</button>'; }
+function awdRetireTag(sku) { const b = awdRetiredOf(sku); if (!b) return '';
+  return '<div class="awd-retire-tag" title="' + awdH((b.why || '') + ' — ' + (b.by || '') + ' ' + (b.at ? new Date(b.at).toLocaleDateString() : '')) + '" style="margin:2px 0;padding:2px 7px;border-radius:6px;background:#6D28D9;color:#fff;font-size:10.5px;font-weight:800;display:inline-block">🔚 OLD SKU — not sending (' + awdH(b.why || '') + ' · ' + awdH(b.by || '') + ')'
+    + ' <a href="#" onclick="awdRetire(\'' + esc(sku) + '\', true);return false" style="color:#EDE9FE;font-weight:700">↩ Use again</a></div><br>'; }
+function awdRetire(sku, clear) {
+  const code = String(sku || '').trim().toUpperCase(); if (!code) return; let why = '';
+  if (!clear) { why = prompt('🔚 Retire SKU ' + sku + ' — never send it to Amazon (AWD / FBA) again.\n\nOnly this SKU: the ASIN\'s other listing (the new one with our SKU) is recommended instead. ↩ Use again puts it back. Why? (kept in the record)', 'old SKU — we ship the new listing with our SKU instead'); if (why == null) return; }
+  else if (!confirm('↩ Use SKU ' + sku + ' again (back on Recommendations)?')) return;
+  wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku, why, kind: 'retire', clear: !!clear }) }).then(r => r.json()).then(d => {
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
+    if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: 'retire' };
+    if (typeof awdDoneMark === 'function') awdDoneMark(code, sku, clear ? '' : '🔚 retired SKU'); // ✓ crossed out until refresh
+    awd_planner_toast(clear ? '↩ ' + sku + ' can ship again' : '🔚 ' + sku + ' retired — not sent any more; the new listing is recommended instead', 'success');
+    if (typeof awdDupRefresh === 'function') awdDupRefresh(); renderRecs(); if (typeof renderInv === 'function') renderInv(); if (typeof renderBuilder === 'function') renderBuilder();
   }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
 }
 function awdBrandTag(sku, row) {
@@ -5678,7 +5703,7 @@ function awdSkuEdit(sku) {
 function bldSkuTools(sku, row) {
   const asin = row && row.asin ? String(row.asin) : '';
   return '<div style="margin-top:2px;font-size:10.5px;white-space:nowrap"><a href="#" onclick="awdSkuEdit(\'' + esc(sku) + '\');return false" style="color:#1D4ED8">✏️ Amazon SKU</a>'
-    + (typeof awdBrandOf === 'function' && !awdBrandOf(sku, row) ? ' · <a href="#" class="awd-brand-mark" onclick="awdBrandMark(\'' + esc(sku) + '\');return false" style="color:#9A3412">🚫 Needs brand approval</a> · <a href="#" class="awd-nosend-mark" onclick="awdBrandMark(\'' + esc(sku) + '\', false, \'nosend\');return false" style="color:#475569">🚷 Not sending</a>' : '')
+    + (typeof awdBrandOf === 'function' && !awdBrandOf(sku, row) ? ' · <a href="#" class="awd-brand-mark" onclick="awdBrandMark(\'' + esc(sku) + '\');return false" style="color:#9A3412">🚫 Needs brand approval</a> · <a href="#" class="awd-nosend-mark" onclick="awdBrandMark(\'' + esc(sku) + '\', false, \'nosend\');return false" style="color:#475569">🚷 Not sending</a>' : '') + (typeof awdRetiredOf === 'function' && !awdRetiredOf(sku) ? ' · <a href="#" class="awd-retire-mark" onclick="awdRetire(\'' + esc(sku) + '\');return false" style="color:#6D28D9">🔚 Retire this SKU</a>' : '')
     + ' · <a href="https://sellercentral.amazon.com/myinventory/inventory?fulfilledBy=all&page=1&pageSize=25&searchField=all&searchTerm=' + encodeURIComponent(asin || String(sku).replace(/-+$/, '')) + '" target="_blank" rel="noopener" style="color:#1D4ED8">🔎 ' + awdH(asin || 'find it') + ' on Amazon ↗</a></div>'; // no ASIN → search by our SKU
 }
 async function awdAmzCheckSkus(skus) {
@@ -5699,7 +5724,7 @@ function exportShipment(format) {
     return;
   }
   // 🚫 needs brand approval → never in the file (owner 2026-12-02)
-  const brandOut = typeof awdBrandOf === 'function' ? items.filter(([k, i]) => awdBrandOf(k, i.row)).map(([k]) => k) : [];
+  const brandOut = typeof awdBrandOf === 'function' ? items.filter(([k, i]) => awdBrandOf(k, i.row) || (typeof awdRetiredOf === 'function' && awdRetiredOf(k))).map(([k]) => k) : []; // 🔚 a retired SKU too
   if (brandOut.length) { items = items.filter(([k]) => brandOut.indexOf(k) < 0); awd_planner_toast('🚫 / 🚷 Left out (needs brand approval / not sending): ' + brandOut.join(', '), 'error'); if (!items.length) return; }
   const amzOf = {}, notAmz = [], fixed = [];
   items.forEach(([k]) => { const c = typeof AWD_AMZ_CHK !== 'undefined' ? AWD_AMZ_CHK[String(k).toUpperCase()] : null;

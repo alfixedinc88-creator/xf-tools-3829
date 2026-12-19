@@ -19298,6 +19298,48 @@ console.log('\n🔁 Recommendations: an FBM listing of an ASIN is never sent; ot
     /✓ picked by Chen · 2 other SKUs hidden/.test(tc) && !/dup-others|Ship this one instead|dup-keep/.test(tc) && /↺ change/.test(tc) && c.S.joined.filter(r => !c.f.hide(r.sku)).map(r => r.sku).join('|') === '23-3-1=1-', tc);
 }
 
+// Owner (2026-12-19, B07659WX65, SKUs M6-XZBT-GDXB (FBM) and 100-1/2CINCH (FBA, out of stock)): "add one more button so we make sure we are not going to send any
+// more inventory to this SKU 100-1/2CINCH, I am going to make one more new listing with our SKU, so when the new listing pops up we just recommend this new one
+// with the good SKU, but don't recommend this old SKU no more".
+console.log('\n🔚 Recommendations: Retire this SKU (ONE SKU, not the ASIN) — never sent again; the ASIN\'s new listing is recommended instead (owner 2026-12-19, B07659WX65)');
+{
+  const m1 = await post('/awd/brand-block', { code: '100-1/2CINCH', sku: '100-1/2CINCH', kind: 'retire' }), L1 = await get('/awd/brand-block');
+  const c1 = await post('/awd/brand-block', { code: '100-1/2CINCH', sku: '100-1/2CINCH', clear: true }), L2 = await get('/awd/brand-block'), H = await get('/awd/brand-block?log=1');
+  const h = (H.log || []).filter(x => x.code === '100-1/2CINCH').map(x => x.action + ':' + x.kind + ':' + x.by);
+  check('saved on the server per SKU (code = the SKU, kind retire, who / when, why filled in "old SKU — we ship the new listing with our SKU instead"); ↩ Use again takes it off; both kept in the record',
+    m1.ok && (L1.list || []).some(x => x.code === '100-1/2CINCH' && x.kind === 'retire' && /old SKU — we ship the new listing/.test(x.why) && x.by === 'TS') && c1.ok && !(L2.list || []).some(x => x.code === '100-1/2CINCH')
+      && h.join('|') === 'send again:retire:TS|marked:retire:TS', { h, L1: L1.list });
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8'), xa = rf(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('function renderDupAsin() {')) + '\n' + grab('awdRetiredOf');
+  const C = { targetDays: 120 };
+  const row = (sku, asin, fba, awd, s90, s30) => { const tot = fba + awd, d90 = s90 / 90, d30 = (s30 || 0) / 30, p = Math.max(d90, d30), tg = p > 0 ? Math.ceil(p * 120) : 0;
+    return { sku, asin, name: 'n', fbaFul: fba, awdAvail: awd, totalNetwork: tot, sold90: s90, sold30: s30 || 0, daily90: d90, daily30: d30, dailySales: p, target: tg, recSend: Math.max(0, tg - tot), netDays: p > 0 ? tot / p : 999, fbaDays: p > 0 ? fba / p : 999 }; };
+  const mk = (retired, withNew) => { const S = { loaded: true, joined: [row('M6-XZBT-GDXB', 'B07659WX65', 0, 0, 3, 1), row('100-1/2CINCH', 'B07659WX65', 0, 0, 30, 10)] };
+    const dates = { 'M6-XZBT-GDXB': { real: 'M6-XZBT-GDXB', chan: 'FBM', created: '2024-01-01' }, '100-1/2CINCH': { real: '100-1/2CINCH', chan: 'FBA', created: '2019-01-01' } };
+    if (withNew) { S.joined.push(row('30-9-9=1', 'B07659WX65', 0, 0, 0, 0)); dates['30-9-9=1'] = { real: '30-9-9=1', chan: 'FBA', created: '2026-12-20' }; }
+    const AWD_BRAND = retired ? { '100-1/2CINCH': { code: '100-1/2CINCH', sku: '100-1/2CINCH', why: 'old SKU', by: 'Chen', kind: 'retire' } } : {};
+    const f = new Function('S', 'DUPW', 'awdH', 'fn', 'C', 'W', 'window', 'AWD_BRAND', src + '; return { GR: dupAsinGroups({ recs: true }), hide: k => { dupHideSku._m = null; return dupHideSku(k); }, tag: dupShipTag, awdRetiredOf };')(S, { loaded: true, decisions: {}, dates }, v => String(v), n => String(Math.round(n)), C, '', {}, AWD_BRAND);
+    return { S, f, shown: S.joined.filter(r => !f.hide(r.sku) && !f.awdRetiredOf(r.sku)).map(r => r.sku) }; };
+  const a = mk(false, false), b = mk(true, false), c = mk(true, true), tc = c.f.tag('30-9-9=1');
+  check('B07659WX65: before — 100-1/2CINCH is recommended; 🔚 retired — it is never recommended (M6-XZBT-GDXB is FBM, so nothing is sent until the new listing is there)',
+    a.shown.join('|') === '100-1/2CINCH' && b.shown.join('|') === '', { a: a.shown, b: b.shown });
+  check('…the new listing with our SKU pops up → it is the one we ship (keeper) and the only one recommended; under it 100-1/2CINCH says "🔚 retired SKU — never sent" (no ⭐ for it)',
+    c.shown.join('|') === '30-9-9=1' && c.f.GR.find(g => g.asin === 'B07659WX65').keeper === '30-9-9=1' && /🔚 retired SKU — never sent/.test(tc) && !/⭐ Ship this one instead/.test(tc), { shown: c.shown, tc: tc.slice(0, 400) });
+  const S = { shipment: {} }, F = new Function('S', 'AWD_BRAND', 'awdH', 'esc', [grab('awdRetiredOf'), grab('awdRetireBtn'), grab('awdRetireTag'), grab('awdBrandCode'), grab('awdBrandOf')].join('\n') + '\nreturn { awdRetiredOf, awdRetireBtn, awdRetireTag, awdBrandOf };')(S,
+    { '100-1/2CINCH': { code: '100-1/2CINCH', sku: '100-1/2CINCH', why: 'old SKU', by: 'Chen', kind: 'retire' } }, v => String(v), v => String(v));
+  const rr = grab('renderRecs'), vr = grab('visRecs');
+  check('…a 🔚 button on Recommendations, 📦 Inventory and the builder ("🔚 Retire this SKU"); a retired row shows "🔚 OLD SKU — not sending · ↩ Use again"; the ASIN marks (🚷 / 🚫) don\'t pick it up; hidden from the list and Add All, asked before + Add, left out of the export; its own Pages & Tabs check marks',
+    /class="awd-retire-btn" onclick="awdRetire\('X'\)"/.test(F.awdRetireBtn('X')) && /🔚 OLD SKU — not sending \(old SKU · Chen\)/.test(F.awdRetireTag('100-1/2CINCH')) && /↩ Use again/.test(F.awdRetireTag('100-1/2CINCH'))
+      && F.awdRetireTag('30-9-9=1') === '' && F.awdBrandOf('100-1/2CINCH') === null
+      && /awdRetireBtn\(r\.sku\)/.test(rr) && /awdRetiredOf\(r\.sku\)\) return f === 'brand';/.test(rr) && /awdRetiredOf\(r\.sku\)\)return false;/.test(vr) && /awdRetireBtn\(r\.sku\)/.test(grab('renderInv'))
+      && /class="awd-retire-mark"/.test(grab('bldSkuTools')) && /is RETIRED/.test(grab('invAddToBuilder')) && /is RETIRED/.test(grab('addSku')) && /awdRetiredOf\(k\)/.test(ah)
+      && /kind: 'retire'/.test(grab('awdRetire')) && /🔚 Retired SKU/.test(grab('awdBlockList'))
+      && /sel: '#page-inventory \.awd-retire-btn'/.test(xa) && /sel: '\.awd-retire-btn, \.awd-retire-mark'/.test(xa), F.awdRetireTag('100-1/2CINCH'));
+  sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
+}
+
 // Owner (2026-12-19): "as soon as I confirm in the 'no sales - our weird XFITTING brand' / 'discontinued' / 'need brand approval' it will just make a cross line on
 // the box, so it will be easier for us to see which one we have already done, and next time when we refresh it will not be there anymore".
 console.log('\n✓ Recommendations: a row just marked 🚷 / 🚫 / ✕ stays, crossed out, until a refresh (then gone); Add All Visible never takes it');

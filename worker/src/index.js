@@ -24183,8 +24183,8 @@ async function awdBrandBlock(request, env, session) {
   if (request.method === 'GET') return J({ ok: true, list: await d1All(env, "SELECT code, sku, why, by_user AS by, at, COALESCE(kind, '') AS kind FROM awd_brand_block ORDER BY at DESC", []).catch(() => []) });
   const b = await request.json().catch(() => ({})), code = String(b.code || '').trim().toUpperCase().slice(0, 40), sku = String(b.sku || '').trim().slice(0, 80);
   if (!code) return J({ ok: false, error: 'Which ASIN?' }, 400);
-  const kind = b.kind === 'nosend' ? 'nosend' : '';
-  const who = String((session && (session.displayName || session.username)) || '?').slice(0, 40), now = new Date().toISOString(), why = String(b.why || (kind ? 'no sales - our weird XFITTING brand' : 'needs brand approval')).trim().slice(0, 200);
+  const kind = b.kind === 'nosend' || b.kind === 'retire' ? b.kind : ''; // 🔚 retire = ONE SKU (code = the SKU), owner 2026-12-19
+  const who = String((session && (session.displayName || session.username)) || '?').slice(0, 40), now = new Date().toISOString(), why = String(b.why || (kind === 'retire' ? 'old SKU — we ship the new listing with our SKU instead' : kind ? 'no sales - our weird XFITTING brand' : 'needs brand approval')).trim().slice(0, 200);
   const was = await env.DB.prepare("SELECT COALESCE(kind, '') AS kind FROM awd_brand_block WHERE code = ?").bind(code).first().catch(() => null);
   if (b.clear) await env.DB.prepare('DELETE FROM awd_brand_block WHERE code = ?').bind(code).run();
   else await env.DB.prepare('INSERT OR REPLACE INTO awd_brand_block (code, sku, why, by_user, at, kind) VALUES (?,?,?,?,?,?)').bind(code, sku, why, who, now, kind).run();
