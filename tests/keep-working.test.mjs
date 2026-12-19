@@ -19401,6 +19401,34 @@ console.log('\n⚡ Recommendations works smooth: the list is drawn in ~0.1 s (wa
       && b.at0.done === '🚷 not sending' && b.done === '' && b.b === null && /error:Not saved — check WiFi — B0NOSEND01 put back/.test(b.log), { a, b });
 }
 
+// Owner (2026-12-19, B0D38CSYJP SKU 201-3-11=2XX — Amazon: "Available (FBM)", the only listing of its ASIN, sold out at FBA): "why this FBM still in the
+// recommendations? not supposed to happen".
+console.log('\n🚚 Recommendations: an FBM listing is never recommended, also when it is the only listing of its ASIN (owner 2026-12-19, B0D38CSYJP)');
+{
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { joined: [{ sku: '201-3-11=2XX', asin: 'B0D38CSYJP', name: '2 Pack XFITTING 1" Pex A Ball Valve', netDays: 0, recSend: 25, totalNetwork: 0, soldOut: true },
+    { sku: '66-6-6=10', asin: 'B0KEEP0001', name: 'tee', netDays: 5, recSend: 3, totalNetwork: 4 }, { sku: '77-7-7=10', asin: 'B0FBMUNIT1', name: 'elbow', netDays: 5, recSend: 3, totalNetwork: 6 }] };
+  const DUPW = { loaded: true, decisions: {}, dates: { '201-3-11=2XX': { real: '201-3-11=2XX', chan: 'FBM' }, '66-6-6=10': { real: '66-6-6=10', chan: 'FBA' }, '77-7-7=10': { real: '77-7-7=10', chan: 'FBM' } } };
+  const F = new Function('S', 'DISC', 'AWD_DONE_NOW', 'DUPW', 'ge', 'awdRecSort', 'awdBrandOf', 'dupHideSku', grab('awdFbmOnly') + '\n' + grab('visRecs') + '\nreturn { awdFbmOnly, visRecs };')(
+    S, { skus: new Set() }, {}, DUPW, id => ({ value: id === 'rec-f' ? 'all' : '' }), () => 0, () => null, () => false);
+  check('201-3-11=2XX (Amazon says FBM, Amazon has none of it) is not recommended and Add All Visible leaves it out; an FBA one stays; an FBM one that still has units at Amazon stays (they are there to sell)',
+    F.awdFbmOnly(S.joined[0]) && !F.awdFbmOnly(S.joined[1]) && !F.awdFbmOnly(S.joined[2]) && F.visRecs().map(r => r.sku).join('|') === '66-6-6=10|77-7-7=10', F.visRecs().map(r => r.sku));
+  const rr = grab('renderRecs'), dd = grab('dupwDates');
+  check('…hidden on the list with a count next to it ("🚚 1 FBM listing not shown"), never silently; every SKU that would be recommended is asked FBA / FBM from Amazon (not only ASINs with 2+ listings)',
+    /awdFbmOnly\(r\)\) \{ fbmN\+\+; return false; \}/.test(rr) && /FBM listing' \+ \(fbmN !== 1 \? 's' : ''\) \+ ' not shown/.test(rr) && /\(r\.recSend \|\| 0\) > 0 && !DUPW\.dates\[r\.sku\] && !w0\.has\(r\.sku\)/.test(dd), null);
+  // the server: an FBM answer is asked again after 3 days (a listing switched to FBA is sent again); FBA is kept
+  const old = new Date(Date.now() - 4 * 864e5).toISOString(), now = new Date().toISOString();
+  sq.prepare("INSERT OR REPLACE INTO amz_listing_dates (sku, created, status, at, real, chan) VALUES (?, '2024-04-23', 'BUYABLE', ?, ?, 'FBM')").run('201-3-11=2XX', now, '201-3-11=2XX');
+  sq.prepare("INSERT OR REPLACE INTO amz_listing_dates (sku, created, status, at, real, chan) VALUES (?, '2024-04-23', 'BUYABLE', ?, ?, 'FBM')").run('FBM-OLD=1', old, 'FBM-OLD=1');
+  sq.prepare("INSERT OR REPLACE INTO amz_listing_dates (sku, created, status, at, real, chan) VALUES (?, '2024-04-23', 'BUYABLE', ?, ?, 'FBA')").run('FBA-OLD=1', old, 'FBA-OLD=1');
+  const g = await get('/awd/listing-cleanup'), D = g.dates || {};
+  check('…the server keeps Amazon\'s FBM answer 3 days, then asks again (a listing switched to FBA comes back); an FBA answer is kept',
+    (D['201-3-11=2XX'] || {}).chan === 'FBM' && !D['FBM-OLD=1'] && (D['FBA-OLD=1'] || {}).chan === 'FBA', D);
+  sq.exec("DELETE FROM amz_listing_dates WHERE sku IN ('201-3-11=2XX','FBM-OLD=1','FBA-OLD=1')");
+}
+
 // Owner (2026-12-19): "as soon as I confirm in the 'no sales - our weird XFITTING brand' / 'discontinued' / 'need brand approval' it will just make a cross line on
 // the box, so it will be easier for us to see which one we have already done, and next time when we refresh it will not be there anymore".
 console.log('\n✓ Recommendations: a row just marked 🚷 / 🚫 / ✕ stays, crossed out, until a refresh (then gone); Add All Visible never takes it');
