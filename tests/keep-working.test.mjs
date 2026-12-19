@@ -11270,7 +11270,7 @@ console.log('\n📷 Stock Out Big Company: ✓ Grabbed needs every box scanned �
     invModalClose: id => { delete els[id]; delete els['inv-psg-count']; delete els['inv-psg-res']; delete els['inv-psg-inp']; },
     invEsc: v => String(v == null ? '' : v), invFlash: (m, t) => flashes.push(t + ': ' + m), invMe: () => 'MG', invParent: p => String(p).split('=')[0].toUpperCase(),
     invAwdIsAdmin: () => false, W: '', invPost: async (u, o) => { posts.push(JSON.parse(o.body)); return { json: async () => ({ ok: true }) }; },
-    invBcPart: async c => ({ '810000000017': { part: '61-1-1=10' }, '810000000024': { part: '61-1-1=10' }, '810000000099': { part: '61-1-1=100' }, '820000000011': { part: '77-7-7=5' } })[c] || null,
+    invBcPart: async c => ({ '810000000017': { part: '61-1-1=10' }, '810000000024': { part: '61-1-1=10' }, '810000000099': { part: '61-1-1=100' }, '820000000011': { part: '77-7-7=5' }, '810139093222': { part: '61-1-1=10(DARRYL NEW LISTING, LISTING WITH ONE X)' } })[c] || null,
     invAutoResolveStockoutIfNeeded() {}, invSavePullList() {}, invRenderPullList() {}, invSubmitOnePullItem: i => subs.push(i), setTimeout: f => f(), confirm: () => true, prompt: () => 'no barcode', window: globalThis // as in a browser: window.x is a global
   };
   const list = [{ partNum: '61-1-1=10', location: 'C2=1-1-1', cases: '3', dest: 'company', forPart: '61-1-1=10', awdShipment: 'STAR-T' }, { partNum: '61-1-1=10', location: 'C2=1-1-2', cases: '2', dest: 'shelving' }];
@@ -11321,6 +11321,12 @@ console.log('\n📷 Stock Out Big Company: ✓ Grabbed needs every box scanned �
   check('…the scan-to-grab box and 🔁 Replace go through the box scan (box 1 counted); "It\'s really …" (a box whose label is wrong) is Admin only now, kept as a scan mismatch with the Admin\'s name',
     /invPullScanOpen\(i, code\); \/\/ 📷 this box counts as box 1/.test(ih) && /invPullScanOpen\(i, code\); if \(it\.grabbed\)/.test(ih) && /invPullScanOpen\(i, code\); \/\/ 📷 the box scanned counts as box 1/.test(ih)
       && /\(opts\.length && invAwdIsAdmin\(\) \?/.test(ih) && /if \(!invAwdIsAdmin\(\)\) \{ invFlash\('🔒 Only an Admin can grab a box whose label/.test(ih) && /if \(!bx\.grabbed && !bx\.scanVerified && !bx\.noneFound\) \{ invPullScanOpen\(i\); return; \}/.test(ih), null);
+  // 📝 Owner (2026-12-19, 26-3-6=50X @ C1=1-3-2: "why WRONG BOX? it was the right SKU"): the box's barcode is saved as "…=50X(DARRYL NEW LISTING …)"
+  { const L2 = [{ partNum: '61-1-1=10', location: 'C1=1-3-2', cases: '1', dest: 'shelving' }];
+    const W2 = new Function(...Object.keys(env), 'invPullList', code + '; return window;')(...Object.values(env), L2); const n0 = subs.length;
+    W2.invTogglePullCheck(0); W2.invPullScanBox('810139093222'); await tick(); await tick(); W2.invPullScanBox('810139093222'); await tick(); await tick();
+    check('…a box whose barcode is saved with a note in brackets ("61-1-1=10(DARRYL NEW LISTING, …)") is the RIGHT box for 61-1-1=10 — never "WRONG BOX, wrong bag size" (owner 2026-12-19, 26-3-6=50X)',
+      L2[0].grabbed === true && L2[0].scanVerified && subs.length === n0 + 1 && !/WRONG BOX/.test((els['inv-psg-res'] || {}).innerHTML || ''), { L2, res: (els['inv-psg-res'] || {}).innerHTML }); }
   ['invTogglePullCheck', 'invPullScanOpen', 'invPullScanClose', 'invPullScanBox', 'invPullScanSkip'].forEach(k => { delete globalThis[k]; });
 }
 
