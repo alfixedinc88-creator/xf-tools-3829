@@ -1009,7 +1009,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
         <button class="btn btn-sm btn-secondary" onclick="awdPlanCfgSave()">Save for everyone</button> <span id="pc-by" style="color:var(--gray-400)"></span>
       </div>
       <div class="fbar">
-        <div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="rec-q" placeholder="Search SKU, ASIN, product…" oninput="renderRecs()"></div>
+        <div class="sw"><svg class="sic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" class="si" id="rec-q" placeholder="Search SKU, ASIN, product…" oninput="awdRecQ()"></div>
         <select class="fsel" id="rec-f" onchange="renderRecs()"><option value="all">All</option><option value="critical">🔴 Critical (≤30d)</option><option value="warning">🟠 Warning (31–60d)</option><option value="ok">🟡 OK (61–120d)</option><option value="soldout">❌ Sold out at Amazon (nothing in FBA)</option><option value="brand">🚫 Brand approval needed (hidden from the list)</option></select>
         <!-- 🔥 Owner (2026-11-30): "for all the sold out, I can arrange by the sales on Amazon too … pick the ones that sell most, because AWD only
              takes 150 each shipment" -->
@@ -1728,7 +1728,10 @@ function dupAsinGroups() {
 // ⏳ and every listing showed): the one we ship is picked from the reports right away (better once Amazon's dates are in), the others are listed under it.
 function dupHideSku(sku) { if (!S.loaded || typeof DUPW === 'undefined') return false; const m = dupHideSku._m || (dupHideSku._m = dupHideMap()); return !!m[sku]; }
 function dupHideMap() { const m = {}; dupAsinGroups({ recs: true }).forEach(g => { g.rows.forEach(x => { if (x.gone || (g.keeper && x.r.sku !== g.keeper) || x.ret || (x.fbm && g.rows.some(y => y.ret))) m[x.r.sku] = g; }); }); return m; } // gone from Amazon → never; the others → under the one we ship; 🔚 retired SKU → never (its FBM listing is not sent in its place while the new listing isn't there yet)
-function dupShipTag(sku) { if (typeof DUPW === 'undefined') return ''; const g = dupAsinGroups({ recs: true }).find(x => x.keeper === sku); if (!g) return '';
+// ⚡ Owner (2026-12-19): "everything we do on the Recommendations page takes a while, make sure it works smooth" — while the list is drawn (dupShipTag._on)
+// the groups are worked out ONCE for the whole list, not again for every row (2,500 SKUs: ~3 s → a few ms); outside a draw it works as before.
+function dupShipTag(sku) { if (typeof DUPW === 'undefined') return '';
+  const g = dupShipTag._on ? (dupShipTag._k || (dupShipTag._k = dupAsinGroups({ recs: true }).reduce((m, x) => { if (x.keeper && !m[x.keeper]) m[x.keeper] = x; return m; }, {})))[sku] : dupAsinGroups({ recs: true }).find(x => x.keeper === sku); if (!g) return '';
   const r = (g.rows.find(x => x.r.sku === sku) || {}).r || {}, P = r.dupPool, oth = g.rows.filter(x => x.r.sku !== sku), as = JSON.stringify(g.asin).replace(/"/g, '&quot;');
   return '<div class="dup-ship-tag" title="' + awdH(g.rows.length + ' listings of ' + g.asin + ' — this is the one we ship (' + g.why + ')') + '" style="font-size:10px;font-weight:700;color:#7C3AED">🔁 the one we ship (of ' + g.rows.length + ' listings · ' + awdH(g.why) + ')'
     + (g.sure ? '' : ' <span class="dup-unsure" style="color:#B45309" title="' + awdH(!g.known ? 'Amazon not checked yet for every listing (made dates)' : g.topOlder + ' sells more but is older') + '">❔ check</span>') + '</div>'
@@ -3803,7 +3806,9 @@ function bldPcs(sku,qty){const cp=S.cpackMap[String(sku).toUpperCase()],q=+qty||
 function ge(id){return document.getElementById(id);}
 function gf(row,col){if(!row||!col)return'';return(row[col]??row[col.toLowerCase()]??row[col.toUpperCase()]??'').toString().trim();}
 function pn(v){const n=parseFloat((v||'').toString().replace(/,/g,''));return isNaN(n)||n<0?0:n;}
-function fn(n,d=0){if(n===null||n===undefined||isNaN(n))return'—';return Number(n.toFixed(d)).toLocaleString();}
+// ⚡ (owner 2026-12-19, "make sure it works smooth"): one number format kept, not a new one for every number on the page — the same text as toLocaleString()
+const _fnFmt = typeof Intl !== 'undefined' ? new Intl.NumberFormat() : null;
+function fn(n,d=0){if(n===null||n===undefined||isNaN(n))return'—';const v=Number(n.toFixed(d));return _fnFmt?_fnFmt.format(v):v.toLocaleString();}
 function esc(s){return(s||'').replace(/\\/g,'\\\\').replace(/'/g,'\\x27');}
 function dlCSV(rows,fname){
   const csv=rows.map(r=>r.map(c=>{const s=String(c??'');return s.includes(',')||s.includes('"')||s.includes('\n')?'"'+s.replace(/"/g,'""')+'"':s;}).join(',')).join('\n');
@@ -4388,9 +4393,13 @@ function checkWarehouseStock(amazonSKU) {
   var exactCases = exactRows.reduce(function(s,r){ return s + (r.casesNum||0); }, 0);
 
   // Collect bulk rows (needs labels — same base SKU, different or no variant)
+  // ⚡ (owner 2026-12-19, "make sure it works smooth"): the shelf keys are grouped by base SKU once per stock load (same keys, same order as before),
+  // not scanned in full again for every row of the list (2,500 SKUs: ~2 s → a few ms)
+  var ix = checkWarehouseStock._ix;
+  if (!ix || ix.src !== WH.stock || ix.at !== WH.at) { ix = checkWarehouseStock._ix = { src: WH.stock, at: WH.at, by: {} }; Object.keys(WH.stock).forEach(function(key) { var bk = baseSKU_awd(key); (ix.by[bk] = ix.by[bk] || []).push(key); }); }
   var bulkRows = [];
-  Object.keys(WH.stock).forEach(function(key) {
-    if (key !== norm && baseSKU_awd(key) === base) {
+  (ix.by[base] || []).forEach(function(key) {
+    if (key !== norm) {
       WH.stock[key].forEach(function(r) { bulkRows.push(r); });
     }
   });
@@ -4730,12 +4739,14 @@ function renderRecs() {
   awdRecBCount();
   const tb = ge('rec-tbody');
   if (!tb) return;
+  const tok = renderRecs._tok = (renderRecs._tok || 0) + 1; // ⚡ a newer draw stops the rest of an older one
   if (!data.length) {
     tb.innerHTML = '<tr><td colspan="15"><div class="empty" style="padding:30px"><div class="ico">📋</div><h3>No recommendations</h3></div></td></tr>';
     return;
   }
   awdRecStockCells._b = awdFamInBuilder(); // the Shipment Builder by parent SKU, once for the whole table
-  tb.innerHTML = data.map(r => {
+  dupShipTag._on = true; dupShipTag._k = null; // ⚡ the "one we ship" groups once for the whole table
+  let H; try { H = data.map(r => {
     const inB = !!S.shipment[r.sku];
     const ws = checkWarehouseStock(r.sku);
     const statusBadge =
@@ -4770,8 +4781,16 @@ function renderRecs() {
         &nbsp;${discBtn}${typeof awdBrandOf === 'function' && !awdBrandOf(r.sku, r) ? `<button class="awd-brand-btn" onclick="awdBrandMark('${esc(r.sku)}')" title="Needs brand approval — Amazon won't take it (left out of every export)" style="margin-left:4px;padding:1px 5px;border:1px solid #FDBA74;border-radius:5px;background:#FFF7ED;color:#9A3412;font-size:11px;cursor:pointer">🚫</button>` + awdNoSendBtn(r.sku) : ''}${typeof awdRetiredOf === 'function' && !awdRetiredOf(r.sku) ? awdRetireBtn(r.sku) : ''}
       </td>
     </tr>${awdStockRow(r, 15)}`;
-  }).join('');
+  }); } finally { dupShipTag._on = false; dupShipTag._k = null; }
+  // ⚡ Owner (2026-12-19): "everything we do on the Recommendations page takes a while, make sure it works smooth" — the top of the list is on screen at
+  // once, the rest is added right after in steps (the page answers clicks / typing in between). Same rows, same order.
+  const FIRST = 120, STEP = 300; let i = FIRST;
+  tb.innerHTML = H.slice(0, FIRST).join('');
+  const more = () => { if (renderRecs._tok !== tok || i >= H.length) return; tb.insertAdjacentHTML('beforeend', H.slice(i, i += STEP).join('')); setTimeout(more, 0); };
+  if (H.length > FIRST) setTimeout(more, 0);
 }
+// ⚡ typing in the search box: the list is drawn once you stop for a moment, not again for every letter
+function awdRecQ() { clearTimeout(awdRecQ._t); awdRecQ._t = setTimeout(renderRecs, 180); }
 
 function renderDashboard() {
   if (!S.loaded) {
@@ -5610,12 +5629,19 @@ function awdBrandMark(sku, clear, kind) {
   else if (clear && awdBrandIsNo(cur)) { if (!confirm('↩ Send ' + code + ' to Amazon again (back on Recommendations)?')) return; }
   else if (!clear) { why = prompt('🚫 ' + code + (code !== String(sku).toUpperCase() ? ' (' + sku + ')' : '') + ' needs BRAND APPROVAL before Amazon takes it.\n\nIt will be left out of every export until you tap ↩ Approved now. Why? (kept in the record)', 'needs brand approval — listing brand changed (hacked)'); if (why == null) return; }
   else if (!confirm('↩ ' + code + ' is approved now — ship it again?')) return;
+  // ⚡ Owner (2026-12-19): "everything we do on the Recommendations page takes a while, make sure it works smooth" — crossed out at once (like ✕
+  // discontinued); the save goes in the background, Inventory / builder are re-drawn after, one at a time. Not saved → put back as it was and told.
+  const done0 = {}; (S.joined || []).forEach(r => { const k = r.sku.toUpperCase(); if (k in AWD_DONE_NOW) done0[k] = AWD_DONE_NOW[k]; });
+  if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: '', at: new Date().toISOString(), kind: no ? 'nosend' : '' };
+  if (typeof awdDoneMark === 'function') awdDoneMark(code, sku, clear ? '' : (no ? '🚷 not sending' : '🚫 needs brand approval')); // ✓ crossed out until refresh
+  renderRecs();
+  const undo = msg => { if (cur) AWD_BRAND[code] = cur; else delete AWD_BRAND[code]; awdDoneMark(code, sku, ''); Object.keys(done0).forEach(k => { AWD_DONE_NOW[k] = done0[k]; }); renderRecs(); awd_planner_toast(msg + ' — ' + code + ' put back', 'error'); };
   wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku, why, clear: !!clear, kind: no ? 'nosend' : '' }) }).then(r => r.json()).then(d => {
-    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
-    if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: no ? 'nosend' : '' };
-    if (typeof awdDoneMark === 'function') awdDoneMark(code, sku, clear ? '' : (no ? '🚷 not sending' : '🚫 needs brand approval')); // ✓ crossed out until refresh
-    awd_planner_toast(clear ? '↩ ' + code + ' can ship again' : (no ? '🚷 ' + code + ' — not sending; off Recommendations, left out of every export' : '🚫 ' + code + ' marked — left out of every export'), 'success'); renderRecs(); if (typeof renderInv === 'function') renderInv(); renderBuilder();
-  }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
+    if (!d || !d.ok) { undo((d && d.error) || 'Not saved'); return; }
+    if (!clear) AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: no ? 'nosend' : '' };
+    awd_planner_toast(clear ? '↩ ' + code + ' can ship again' : (no ? '🚷 ' + code + ' — not sending; off Recommendations, left out of every export' : '🚫 ' + code + ' marked — left out of every export'), 'success');
+    const steps = [() => { if (typeof renderInv === 'function') renderInv(); }, () => renderBuilder()], go = () => { const f = steps.shift(); if (!f) return; try { f(); } catch (e) { console.warn(e); } setTimeout(go, 0); }; setTimeout(go, 0);
+  }).catch(() => undo('Not saved — check WiFi'));
 }
 // 🗂 Owner (2026-12-18): "keep those records somewhere in case for some reason we have to go inside to change it, or release it back to continue to ship in".
 // Every 🚷 / 🚫 listing on record (also ones not in today's reports): SKU, why, who, when · ✏️ change the why · ↩ release (ships again) · the history of every change.
