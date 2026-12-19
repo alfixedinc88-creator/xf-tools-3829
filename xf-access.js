@@ -70,7 +70,8 @@ document.addEventListener('input', function (e) {
         { key: 'export', label: 'Export CSV', sel: '#page-inventory button[onclick="exportInvCSV()"]' },
         { key: 'amzbc', label: '🏷 Amazon barcode ✅ / ☐ per listing (saved for every screen, the vendor sheet too)', sel: '#page-inventory .inv-amzbc, #page-inventory .inv-amzbc-h' },
         { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '#page-inventory .awd-brand-btn' },
-        { key: 'nosend', label: '🚷 Not sending — no sales / XFITTING brand (off Recommendations, left out of exports)', sel: '#page-inventory .awd-nosend-btn' } ] },
+        { key: 'nosend', label: '🚷 Not sending — no sales / XFITTING brand (off Recommendations, left out of exports)', sel: '#page-inventory .awd-nosend-btn' },
+        { key: 'retire', label: '🔚 Retire this SKU — never sent again (the ASIN\'s new listing ships instead)', sel: '#page-inventory .awd-retire-btn' } ] },
       { key: 'recommendations', label: 'Recommendations', sel: '#tab-recommendations', parts: [
         { key: 'blocklist', label: '🗂 Not sending / brand list (change the why, ↩ release, history)', sel: '.awd-blk-open' },
         { key: 'addall', label: 'Add All Visible', sel: '#page-recommendations button[onclick="addAllVisible()"]' } ] },
@@ -101,6 +102,7 @@ document.addEventListener('input', function (e) {
         { key: 'uploadlink', label: '⬆ Open Amazon to upload the file (after Export)', sel: '#awd-upload-go' },
         { key: 'brandblock', label: '🚫 Needs brand approval (mark an ASIN — left out of exports)', sel: '.awd-brand-btn, .awd-brand-mark' },
         { key: 'nosend', label: '🚷 Not sending — no sales / XFITTING brand (off Recommendations, left out of exports)', sel: '.awd-nosend-btn, .awd-nosend-mark' },
+        { key: 'retire', label: '🔚 Retire this SKU — never sent again (the ASIN\'s new listing ships instead)', sel: '.awd-retire-btn, .awd-retire-mark' },
         { key: 'prepfix', label: '🧰 Fix "Prep category is missing" on Amazon', sel: '#awd-prep-card' } ] },
       { key: 'settings', label: 'Settings', sel: '#tab-settings', parts: [
         { key: 'planner', label: 'Planner Settings', sel: '#page-settings > div > .card > :not(.card)' },
