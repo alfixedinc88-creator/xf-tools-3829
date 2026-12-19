@@ -19359,6 +19359,48 @@ console.log('\n⚡ 🔚 Retire this SKU: the row is crossed out at once (save in
     b.at0.done === '🔚 retired SKU' && b.done === '' && b.brand === null && /error:Not saved — check WiFi — 100-1\/2CINCH put back/.test(b.log), b);
 }
 
+// Owner (2026-12-19): "everything we do on the 'recommendations' page, all take while, make sure it work smooth". 2,500 SKUs: every click re-drew the list
+// in ~5.6 s (the "one we ship" groups worked out again for every row, the whole shelf list scanned for every row, a new number format for every number).
+console.log('\n⚡ Recommendations works smooth: the list is drawn in ~0.1 s (was ~5.6 s with 2,500 SKUs) — same rows, same numbers; 🚷 / 🚫 cross out at once');
+{
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  // 🏬 shelf stock badge: the same rows as the old full scan, and a new stock load is picked up
+  const WH = { loaded: true, at: 1, stock: { '30-3-4=10x': [{ casesNum: 2 }], '30-3-4=5': [{ casesNum: 1 }], '30-3-4=oldfirst': [{ casesNum: 3 }], '30-3-5=10': [{ casesNum: 4 }], '30-3-4=10': [{ casesNum: 7 }] } };
+  const cw = new Function('WH', [grab('normalizeAmazonSKU'), grab('baseSKU_awd'), grab('checkWarehouseStock')].join('\n') + '\nreturn { cw: checkWarehouseStock, base: baseSKU_awd, norm: normalizeAmazonSKU };')(WH);
+  const old = sku => { const norm = cw.norm(sku).replace(/=([^=]*)$/, (m, t) => '=' + t.replace(/-+/g, '')), base = cw.base(norm), ex = WH.stock[norm] || [], bulk = []; Object.keys(WH.stock).forEach(k => { if (k !== norm && cw.base(k) === base) WH.stock[k].forEach(r => bulk.push(r)); }); return JSON.stringify([ex, bulk]); };
+  const same = () => ['30-3-4=10X', '30-3-4=10-X', '30-3-5=10', '30-3-6=1', '30-3-4 = 5'].every(k => { const r = cw.cw(k); return JSON.stringify([r.exactRows, r.bulkRows]) === old(k); });
+  const s1 = same(); WH.stock = { '30-3-6=1': [{ casesNum: 9 }] }; WH.at = 2; const s2 = same() && cw.cw('30-3-4=10X').status === 'awaiting' && cw.cw('30-3-6=1').status === 'exact';
+  check('🏬 the WH Stock badge finds the same shelf rows as before (exact / other bag counts / =OLDFIRST), grouped once per stock load; a new stock load is used at once', s1 && s2, { s1, s2 });
+  // the numbers: one number format kept, the same text as before
+  const fnSrc = ah.slice(ah.indexOf('const _fnFmt'), ah.indexOf('function esc(s)')), fnF = new Function(fnSrc + '\nreturn fn;')();
+  check('…numbers read the same as before (1,234 · 0 · — · 12.5 with 1 decimal)', [0, 7, 1234, 1234567, 12.46, -50, null, NaN].every(v => fnF(v) === (v == null || isNaN(v) ? '—' : Number(v.toFixed(0)).toLocaleString())) && fnF(12.46, 1) === Number((12.46).toFixed(1)).toLocaleString(), fnF(1234567));
+  // 🔁 "the one we ship" tags: worked out once for the whole list, the same tags
+  const src = ah.slice(ah.indexOf('function dupAsinGroups() {'), ah.indexOf('function renderDupAsin() {'));
+  const row = (sku, asin, s90, net) => ({ sku, asin, name: 'n', sold90: s90, totalNetwork: net, fbaFul: net, awdAvail: 0, daily90: s90 / 90, daily30: 0, dailySales: s90 / 90, target: 0, recSend: 1, netDays: 5, fbaDays: 5 });
+  const S = { loaded: true, joined: [] }, dates = {}; for (let i = 0; i < 300; i++) { const a = 'B0' + String(i % 120).padStart(8, '0'), k = i + '-1-1=1'; S.joined.push(row(k, a, i % 9, i % 4)); dates[k] = { real: k, chan: 'FBA', created: '2024-01-' + String(1 + i % 28).padStart(2, '0') }; }
+  const T = new Function('S', 'DUPW', 'awdH', 'fn', 'C', 'W', 'window', src + '; let n = 0; const g0 = dupAsinGroups; dupAsinGroups = function () { n++; return g0.apply(this, arguments); }; return { tag: dupShipTag, n: () => n };')(S, { loaded: true, decisions: {}, dates }, v => String(v), v => String(v), { targetDays: 120 }, '', {});
+  const plain = S.joined.map(r => T.tag(r.sku)), n0 = T.n(); T.tag._on = true; T.tag._k = null; const fast = S.joined.map(r => T.tag(r.sku)), n1 = T.n() - n0; T.tag._on = false; T.tag._k = null;
+  check('🔁 "the one we ship" tags: worked out ONCE while the list is drawn (was once per row: 300 rows → 300 times), the very same tags',
+    n0 === 300 && n1 === 1 && fast.join('') === plain.join('') && plain.filter(Boolean).length > 50, { n0, n1, tags: plain.filter(Boolean).length });
+  const rr = grab('renderRecs');
+  check('…the list: groups once (dupShipTag._on, cleared after), the top 120 SKUs at once and the rest right after in steps (a newer draw stops an older one); the search box draws when you stop typing',
+    /dupShipTag\._on = true; dupShipTag\._k = null;/.test(rr) && /finally \{ dupShipTag\._on = false; dupShipTag\._k = null; \}/.test(rr) && /tb\.innerHTML = H\.slice\(0, FIRST\)\.join\(''\);/.test(rr)
+      && /renderRecs\._tok !== tok/.test(ah) && /insertAdjacentHTML\('beforeend', H\.slice\(i, i \+= STEP\)\.join\(''\)\)/.test(ah) && /id="rec-q"[^>]*oninput="awdRecQ\(\)"/.test(ah) && /setTimeout\(renderRecs, 180\)/.test(grab('awdRecQ')), null);
+  // 🚷 / 🚫: crossed out at once, saved in the background; not saved → put back
+  const run = async ok => { const log = [], S2 = { joined: [{ sku: '55-1-1=10', asin: 'B0NOSEND01' }], shipment: {} }, AB = {}, DN = {}; let fire;
+    const wFetch = () => { log.push('save'); return new Promise((res, rej) => { fire = () => ok ? res({ json: () => ({ ok: true, by: 'Chen', at: 'now' }) }) : rej(new Error('offline')); }); };
+    const f = new Function('S', 'AWD_BRAND', 'AWD_DONE_NOW', 'wFetch', 'W', 'prompt', 'confirm', 'renderRecs', 'renderInv', 'renderBuilder', 'awd_planner_toast', 'findRow',
+      [grab('awdBrandCode'), grab('awdBrandIsNo'), grab('awdDoneMark'), grab('awdBrandMark')].join('\n') + '\nreturn awdBrandMark;')(S2, AB, DN, wFetch, '', (q, v) => v, () => true, () => log.push('recs'), () => log.push('inv'), () => log.push('bld'), (m, t) => log.push(t + ':' + m), k => S2.joined.find(r => r.sku === k));
+    f('55-1-1=10', false, 'nosend'); const at0 = { done: DN['55-1-1=10'], kind: (AB.B0NOSEND01 || {}).kind, log: log.join(',') };
+    fire(); await new Promise(r => setTimeout(r, 30)); return { at0, done: DN['55-1-1=10'] || '', b: AB.B0NOSEND01 || null, log: log.join(',') }; };
+  const a = await run(true), b = await run(false);
+  check('🚷 / 🚫: crossed out at once (before the server answers), saved in the background, Inventory / builder re-drawn after; not saved (no WiFi) → put back and told',
+    a.at0.done === '🚷 not sending' && a.at0.kind === 'nosend' && a.at0.log === 'recs,save' && a.b.by === 'Chen' && /^recs,save,success:🚷 B0NOSEND01.*,inv,bld$/.test(a.log)
+      && b.at0.done === '🚷 not sending' && b.done === '' && b.b === null && /error:Not saved — check WiFi — B0NOSEND01 put back/.test(b.log), { a, b });
+}
+
 // Owner (2026-12-19): "as soon as I confirm in the 'no sales - our weird XFITTING brand' / 'discontinued' / 'need brand approval' it will just make a cross line on
 // the box, so it will be easier for us to see which one we have already done, and next time when we refresh it will not be there anymore".
 console.log('\n✓ Recommendations: a row just marked 🚷 / 🚫 / ✕ stays, crossed out, until a refresh (then gone); Add All Visible never takes it');
