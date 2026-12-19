@@ -5667,13 +5667,23 @@ function awdRetire(sku, clear) {
   const code = String(sku || '').trim().toUpperCase(); if (!code) return; let why = '';
   if (!clear) { why = prompt('🔚 Retire SKU ' + sku + ' — never send it to Amazon (AWD / FBA) again.\n\nOnly this SKU: the ASIN\'s other listing (the new one with our SKU) is recommended instead. ↩ Use again puts it back. Why? (kept in the record)', 'old SKU — we ship the new listing with our SKU instead'); if (why == null) return; }
   else if (!confirm('↩ Use SKU ' + sku + ' again (back on Recommendations)?')) return;
+  // ⚡ Owner (2026-12-19): "when we click on 'retire this SKU' it takes a while to cross out the item and we can't do anything on it" — crossed out at once
+  // (like ✕ discontinued), the save goes in the background; the slower re-draws (which listing we ship, Inventory, builder) come after, one at a time,
+  // so the page never stands still. Not saved → put back as it was and told.
+  const was = AWD_BRAND[code], wasDone = AWD_DONE_NOW[code];
+  const set = (on, b) => { if (on) AWD_BRAND[code] = b; else delete AWD_BRAND[code]; };
+  set(!clear, { code, sku, why, by: '', at: new Date().toISOString(), kind: 'retire' });
+  if (typeof awdDoneMark === 'function') awdDoneMark(code, sku, clear ? '' : '🔚 retired SKU'); // ✓ crossed out until refresh
+  renderRecs();
+  const later = () => { const steps = [() => { if (typeof awdDupRefresh === 'function') awdDupRefresh(); }, () => renderRecs(), () => { if (typeof renderInv === 'function') renderInv(); }, () => { if (typeof renderBuilder === 'function') renderBuilder(); }];
+    const go = () => { const f = steps.shift(); if (!f) return; try { f(); } catch (e) { console.warn(e); } setTimeout(go, 0); }; setTimeout(go, 0); };
+  const undo = msg => { if (was) AWD_BRAND[code] = was; else delete AWD_BRAND[code]; if (wasDone) AWD_DONE_NOW[code] = wasDone; else delete AWD_DONE_NOW[code]; renderRecs(); awd_planner_toast(msg, 'error'); };
   wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku, why, kind: 'retire', clear: !!clear }) }).then(r => r.json()).then(d => {
-    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
-    if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: 'retire' };
-    if (typeof awdDoneMark === 'function') awdDoneMark(code, sku, clear ? '' : '🔚 retired SKU'); // ✓ crossed out until refresh
+    if (!d || !d.ok) { undo(((d && d.error) || 'Not saved') + ' — ' + sku + ' put back'); return; }
+    if (!clear) AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: 'retire' };
     awd_planner_toast(clear ? '↩ ' + sku + ' can ship again' : '🔚 ' + sku + ' retired — not sent any more; the new listing is recommended instead', 'success');
-    if (typeof awdDupRefresh === 'function') awdDupRefresh(); renderRecs(); if (typeof renderInv === 'function') renderInv(); if (typeof renderBuilder === 'function') renderBuilder();
-  }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
+    later();
+  }).catch(() => undo('Not saved — check WiFi — ' + sku + ' put back'));
 }
 function awdBrandTag(sku, row) {
   const b = awdBrandOf(sku, row); if (!b) return '';

@@ -19340,6 +19340,25 @@ console.log('\n🔚 Recommendations: Retire this SKU (ONE SKU, not the ASIN) —
   sq.exec('DELETE FROM awd_brand_block; DELETE FROM awd_brand_block_log');
 }
 
+// Owner (2026-12-19): "when we click on 'retire this SKU' it takes a while to cross out the item and we can't do anything on it".
+console.log('\n⚡ 🔚 Retire this SKU: the row is crossed out at once (save in the background, slower re-draws after); not saved → put back and told');
+{
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const run = async ok => { const log = [], S = { joined: [{ sku: '100-1/2CINCH', asin: 'B07659WX65' }] }, AWD_BRAND = {}, AWD_DONE_NOW = {}; let fire;
+    const wFetch = () => { log.push('save'); return new Promise((res, rej) => { fire = () => ok ? res({ json: () => ({ ok: true, by: 'Chen', at: 'now' }) }) : rej(new Error('offline')); }); };
+    const f = new Function('S', 'AWD_BRAND', 'AWD_DONE_NOW', 'wFetch', 'W', 'prompt', 'confirm', 'renderRecs', 'renderInv', 'renderBuilder', 'awdDupRefresh', 'awd_planner_toast',
+      grab('awdDoneMark') + '\n' + grab('awdRetire') + '\nreturn awdRetire;')(S, AWD_BRAND, AWD_DONE_NOW, wFetch, '', (q, v) => v, () => true, () => log.push('recs'), () => log.push('inv'), () => log.push('bld'), () => log.push('dup'), (m, t) => log.push(t + ':' + m));
+    f('100-1/2CINCH'); const at0 = { done: AWD_DONE_NOW['100-1/2CINCH'], brand: (AWD_BRAND['100-1/2CINCH'] || {}).kind, log: log.join(',') };
+    fire(); await new Promise(r => setTimeout(r, 30)); return { at0, done: AWD_DONE_NOW['100-1/2CINCH'] || '', brand: AWD_BRAND['100-1/2CINCH'] || null, log: log.join(',') }; };
+  const a = await run(true), b = await run(false);
+  check('clicked → crossed out right away (before the server answers), the save goes in the background; saved → the slower re-draws come after, one at a time',
+    a.at0.done === '🔚 retired SKU' && a.at0.brand === 'retire' && a.at0.log === 'recs,save' && a.brand.by === 'Chen' && /^recs,save,success:🔚 100-1\/2CINCH retired.*,dup,recs,inv,bld$/.test(a.log), a);
+  check('…not saved (no WiFi) → the row is put back as it was and "Not saved — check WiFi — 100-1/2CINCH put back" is shown',
+    b.at0.done === '🔚 retired SKU' && b.done === '' && b.brand === null && /error:Not saved — check WiFi — 100-1\/2CINCH put back/.test(b.log), b);
+}
+
 // Owner (2026-12-19): "as soon as I confirm in the 'no sales - our weird XFITTING brand' / 'discontinued' / 'need brand approval' it will just make a cross line on
 // the box, so it will be easier for us to see which one we have already done, and next time when we refresh it will not be there anymore".
 console.log('\n✓ Recommendations: a row just marked 🚷 / 🚫 / ✕ stays, crossed out, until a refresh (then gone); Add All Visible never takes it');
