@@ -239,6 +239,7 @@ input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:var(--bl
 .badge-await { background:#FFF7ED;color:#EA580C;border:1px solid #FDBA74;border-radius:4px;font-size:10px;font-weight:700;padding:2px 7px;white-space:nowrap; }
 .badge-labeled { background:#F0FDF4;color:#16A34A;border:1px solid #86EFAC;border-radius:4px;font-size:10px;font-weight:700;padding:2px 7px; }
 .badge-needslabel { background:#EFF6FF;color:#2563EB;border:1px solid #93C5FD;border-radius:4px;font-size:10px;font-weight:700;padding:2px 7px; }
+.awd-done td { background:#F9FAFB;color:var(--gray-400); } .awd-done td.sku, .awd-done td.rec-name, .awd-done td.asin { text-decoration:line-through;text-decoration-thickness:2px; } .awd-done-tag { display:inline-block;margin-top:2px;padding:1px 6px;border-radius:5px;background:#DCFCE7;color:#166534;font-size:10.5px;font-weight:700; } /* ✓ done now — crossed out until refresh (owner 2026-12-19) */
 .badge-disc { background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;border-radius:4px;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;user-select:none;white-space:nowrap; } .badge-disc:hover { background:#DC2626;color:#fff; }
 .badge-disc:hover { background:#FEF2F2;color:#DC2626;border-color:#FCA5A5; }
 
@@ -1980,6 +1981,7 @@ function exportInvCSV(){
 function visRecs(){
   const q=ge('rec-q').value.toLowerCase(),f=ge('rec-f').value;
   return S.joined.filter(r=>{
+    if(typeof DISC!=='undefined'&&DISC.skus.has(r.sku.toUpperCase()))return false; // ✕ discontinued: never added by Add All Visible (it was not shown, but was added — owner 2026-12-19)
     if(r.netDays>=999&&r.recSend===0)return false;
     if(q&&!r.sku.toLowerCase().includes(q)&&!r.asin.toLowerCase().includes(q)&&!r.name.toLowerCase().includes(q))return false;
     if(f==='critical'&&r.netDays>30)return false;
@@ -4345,10 +4347,16 @@ async function saveDiscontinuedSKU(sku, remove) {
 }
 
 // ── TOGGLE DISCONTINUED ──
+// ✓ Owner (2026-12-19): "as soon as I confirm 'no sales - our weird XFITTING brand' / discontinued / need brand approval it just makes a cross line on the
+// row, so it is easier to see which ones we have already done, and next time we refresh it is not there anymore". Marked on this page visit → the row
+// stays, crossed out (✓ done …); a refresh / reload starts empty → hidden, as before. Never added by Add All Visible (that list leaves them out).
+var AWD_DONE_NOW = {};
+function awdDoneMark(code, sku, label) { const C = String(code || '').toUpperCase(), K = String(sku || '').toUpperCase();
+  (S.joined || []).forEach(r => { if (String(r.asin || '').toUpperCase() === C || r.sku.toUpperCase() === K) { if (label) AWD_DONE_NOW[r.sku.toUpperCase()] = label; else delete AWD_DONE_NOW[r.sku.toUpperCase()]; } }); }
 async function toggleDiscontinued(sku) {
   var upper = sku.toUpperCase();
   var removing = DISC.skus.has(upper);
-  if (removing) { DISC.skus.delete(upper); } else { DISC.skus.add(upper); }
+  if (removing) { DISC.skus.delete(upper); delete AWD_DONE_NOW[upper]; } else { DISC.skus.add(upper); AWD_DONE_NOW[upper] = '✕ discontinued'; }
   awd_planner_toast(removing ? 'SKU restored: ' + sku : 'SKU marked discontinued: ' + sku, 'success');
   renderRecs();
   renderDashboard();
@@ -4696,6 +4704,7 @@ function renderRecs() {
 
   dupHideSku._m = null; if (typeof DUPW !== 'undefined' && !DUPW.loaded && !DUPW.busy && typeof dupwLoad === 'function') dupwLoad(); // 🔁 which listing we ship
   const data = S.joined.filter(r => {
+    if (AWD_DONE_NOW[r.sku.toUpperCase()]) return !(q && !r.sku.toLowerCase().includes(q) && !(r.asin||'').toLowerCase().includes(q) && !(r.name||'').toLowerCase().includes(q)); // ✓ done now: crossed out until refresh
     if (DISC.skus.has(r.sku.toUpperCase())) return false;
     if (r.netDays >= 999 && r.recSend === 0) return false;
     if (q && !r.sku.toLowerCase().includes(q) && !(r.asin||'').toLowerCase().includes(q) && !(r.name||'').toLowerCase().includes(q)) return false;
@@ -4733,6 +4742,8 @@ function renderRecs() {
       ws.status === 'unknown'  ? '<span style="color:var(--gray-400);font-size:11px">Loading…</span>' : '';
     const discBtn = `<button onclick="toggleDiscontinued('${esc(r.sku)}')" class="badge-disc" title="Mark as discontinued">✕</button>`;
     const reoDisc = reorderDiscOf(r.sku);
+    const doneNow = AWD_DONE_NOW[r.sku.toUpperCase()];
+    if (doneNow) return `<tr class="awd-done" title="Done — gone after a refresh"><td><input type="checkbox" disabled></td><td class="sku">${r.sku}<div class="awd-done-tag">✓ ${doneNow} — gone after refresh</div></td><td class="rec-name" style="font-size:12px;min-width:240px;max-width:360px">${awdH(r.name || '')}</td><td class="asin">${r.asin||'—'}</td><td colspan="10"></td><td style="white-space:nowrap">${doneNow.indexOf('discontinued') >= 0 ? `<button onclick="toggleDiscontinued('${esc(r.sku)}')" class="badge-disc" title="Undo — not discontinued">↩ Undo</button>` : `<a href="#" onclick="awdBrandMark('${esc(r.sku)}', true);return false">↩ Undo</a>`}</td></tr>`;
     return `<tr${ws.status === 'awaiting' ? ' style="opacity:.75"' : ''}>
       <td><input type="checkbox" ${inB ? 'checked' : ''} onchange="togRec('${esc(r.sku)}',this.checked)"></td>
       <td class="sku">${typeof awdBrandTag === 'function' ? awdBrandTag(r.sku, r) : ''}${r.sku}${typeof dupShipTag === 'function' ? dupShipTag(r.sku) : ''}${reoDisc ? '<div class="awd-reo-disc" title="Discontinued in Reorder' + (reoDisc.note ? ': ' + awdH(reoDisc.note) : '') + '" style="font-size:10px;font-weight:700;color:#6b7280">🚫 discontinued — ship what we have, not reordered</div>' : ''}</td>
@@ -5598,6 +5609,7 @@ function awdBrandMark(sku, clear, kind) {
   wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku, why, clear: !!clear, kind: no ? 'nosend' : '' }) }).then(r => r.json()).then(d => {
     if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; }
     if (clear) delete AWD_BRAND[code]; else AWD_BRAND[code] = { code, sku, why, by: d.by, at: d.at, kind: no ? 'nosend' : '' };
+    if (typeof awdDoneMark === 'function') awdDoneMark(code, sku, clear ? '' : (no ? '🚷 not sending' : '🚫 needs brand approval')); // ✓ crossed out until refresh
     awd_planner_toast(clear ? '↩ ' + code + ' can ship again' : (no ? '🚷 ' + code + ' — not sending; off Recommendations, left out of every export' : '🚫 ' + code + ' marked — left out of every export'), 'success'); renderRecs(); if (typeof renderInv === 'function') renderInv(); renderBuilder();
   }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
 }
@@ -5634,7 +5646,7 @@ function awdBlockEdit(code) {
 function awdBlockRelease(code) {
   const x = AWD_BRAND[code]; if (!x || !confirm('↩ ' + code + (x.sku ? ' (' + x.sku + ')' : '') + ' — ship it to Amazon again (back on Recommendations)?')) return;
   wFetch(W + '/awd/brand-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, sku: x.sku || '', clear: true }) }).then(r => r.json()).then(d => {
-    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; } delete AWD_BRAND[code]; awd_planner_toast('↩ ' + code + ' can ship again', 'success'); awdBlockList();
+    if (!d || !d.ok) { awd_planner_toast((d && d.error) || 'Not saved', 'error'); return; } delete AWD_BRAND[code]; if (typeof awdDoneMark === 'function') awdDoneMark(code, x.sku, ''); awd_planner_toast('↩ ' + code + ' can ship again', 'success'); awdBlockList();
     if (S.loaded) { renderRecs(); if (typeof renderInv === 'function') renderInv(); if (typeof renderBuilder === 'function') renderBuilder(); }
   }).catch(() => awd_planner_toast('Not saved — check WiFi', 'error'));
 }

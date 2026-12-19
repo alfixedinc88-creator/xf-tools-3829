@@ -19298,6 +19298,29 @@ console.log('\n🔁 Recommendations: an FBM listing of an ASIN is never sent; ot
     /✓ picked by Chen · 2 other SKUs hidden/.test(tc) && !/dup-others|Ship this one instead|dup-keep/.test(tc) && /↺ change/.test(tc) && c.S.joined.filter(r => !c.f.hide(r.sku)).map(r => r.sku).join('|') === '23-3-1=1-', tc);
 }
 
+// Owner (2026-12-19): "as soon as I confirm in the 'no sales - our weird XFITTING brand' / 'discontinued' / 'need brand approval' it will just make a cross line on
+// the box, so it will be easier for us to see which one we have already done, and next time when we refresh it will not be there anymore".
+console.log('\n✓ Recommendations: a row just marked 🚷 / 🚫 / ✕ stays, crossed out, until a refresh (then gone); Add All Visible never takes it');
+{
+  const { readFileSync: rf } = await import('node:fs');
+  const ah = rf(fileURLToPath(new URL('../awd.html', import.meta.url)), 'utf8');
+  const grab = n => { const a = ah.indexOf('function ' + n + '('); let d = 0, i = ah.indexOf('{', a); for (; i < ah.length; i++) { if (ah[i] === '{') d++; else if (ah[i] === '}' && !--d) break; } return ah.slice(a, i + 1); };
+  const S = { joined: [{ sku: '10-1/2F19 BW.EAR', asin: 'B07XWR1D9J', name: 'ball valve', netDays: 0, recSend: 1 }, { sku: '10-1/2F19BW', asin: 'B07XWR1D9J', name: 'ball valve', netDays: 0, recSend: 2 },
+    { sku: '55-5-5=10', asin: 'B0DISC0001', name: 'cap', netDays: 5, recSend: 3 }, { sku: '66-6-6=10', asin: 'B0KEEP0001', name: 'tee', netDays: 5, recSend: 3 }] };
+  const DISC = { skus: new Set(['55-5-5=10']) }, AWD_DONE_NOW = {};
+  const F = new Function('S', 'DISC', 'AWD_DONE_NOW', 'ge', 'awdRecSort', 'awdBrandOf', 'dupHideSku', grab('awdDoneMark') + '\n' + grab('visRecs') + '\nreturn { awdDoneMark, visRecs };')(S, DISC, AWD_DONE_NOW, id => ({ value: id === 'rec-f' ? 'all' : '' }), () => 0, () => null, () => false);
+  F.awdDoneMark('B07XWR1D9J', '10-1/2F19 BW.EAR', '🚷 not sending');
+  check('🚷 on one listing of B07XWR1D9J → every SKU of that ASIN is "done now" (crossed out on screen until refresh); ↩ undo takes it off',
+    AWD_DONE_NOW['10-1/2F19 BW.EAR'] === '🚷 not sending' && AWD_DONE_NOW['10-1/2F19BW'] === '🚷 not sending' && !AWD_DONE_NOW['66-6-6=10'], AWD_DONE_NOW);
+  check('…Add All Visible leaves out a ✕ discontinued SKU (it was not shown but was still added)', F.visRecs().map(r => r.sku).join('|') === '10-1/2F19 BW.EAR|10-1/2F19BW|66-6-6=10', F.visRecs().map(r => r.sku));
+  F.awdDoneMark('B07XWR1D9J', '10-1/2F19 BW.EAR', '');
+  const rr = grab('renderRecs'), td = grab('toggleDiscontinued'), bm = grab('awdBrandMark');
+  check('…the table: a "done now" row is shown first-hand even though it is marked (crossed out: SKU / product / ASIN, "✓ 🚷 not sending — gone after refresh", ↩ Undo), checkbox off; a page refresh starts empty (var AWD_DONE_NOW = {}) → hidden as before; 🚷 / 🚫 and ✕ all mark it',
+    !Object.keys(AWD_DONE_NOW).length && /if \(AWD_DONE_NOW\[r\.sku\.toUpperCase\(\)\]\) return !\(q &&/.test(rr) && /<tr class="awd-done"[^`]*<input type="checkbox" disabled>[^`]*✓ \$\{doneNow\} — gone after refresh/.test(rr)
+      && /\.awd-done td\.sku, \.awd-done td\.rec-name, \.awd-done td\.asin \{ text-decoration:line-through/.test(ah) && /var AWD_DONE_NOW = \{\};/.test(ah)
+      && /AWD_DONE_NOW\[upper\] = '✕ discontinued'/.test(td) && /awdDoneMark\(code, sku, clear \? '' : \(no \? '🚷 not sending' : '🚫 needs brand approval'\)\)/.test(bm), null);
+}
+
 // Owner (2026-12-17): "check, the 'picking by scan' and 'packing' it take it forever, check and fix".
 console.log('\n⚡ Picking by scan / Packing: a label never waits for the old UPC sheet, the order re-check skips the Auto Label story');
 {
