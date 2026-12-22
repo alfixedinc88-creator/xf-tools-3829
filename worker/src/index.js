@@ -2599,6 +2599,11 @@ async function amzCodeMap(env, code) {
   const out = {};
   Object.values(by).forEach(o => { const all = [...o.parts].sort(), known = all.filter(p => inMgr.has(p)), parts = known.length ? known : all;
     out[o.code] = { code: o.code, kind: o.kind, part: parts.length === 1 ? parts[0] : null, parts }; });
+  // 🔗 An ASIN Amazon's copies don't tie to ONE part # (none, or 2+) uses the part # a person saved for it in Inventory → 🔗 ASIN → SKU
+  // (owner 2026-12-22). An ASIN that already had one part # keeps it — nothing that worked changes.
+  try { (((await env.DB.prepare('SELECT asin, part FROM asin_sku_map' + (code ? ' WHERE asin = ?' : '')).bind(...(code ? [code] : [])).all()).results) || []).forEach(m => {
+    const c = String(m.asin || '').toUpperCase(), p = reorderCleanPart(m.part); if (!AMZ_CODE_RE.test(c) || !p || (out[c] && out[c].part)) return;
+    out[c] = { code: c, kind: 'ASIN', part: p, parts: [p], saved: true }; }); } catch (_) {}
   return out;
 }
 async function amzCodeToPart(env, code) {
@@ -12010,6 +12015,8 @@ const _app = {
     if (url.pathname === '/amazon/sdwa-scan' && method === 'POST') return await amazonSdwaScan(request, env, session);
     if (url.pathname === '/amazon/sdwa-paste' && method === 'POST') return await amazonSdwaPaste(request, env, session);
     if (url.pathname === '/amazon/sdwa-step' && method === 'POST') return await amazonSdwaStep(request, env, session);
+    if (url.pathname === '/inventory/asin-sku/match' && method === 'POST') return await asinSkuMatch(request, env, session); // 🔗 ASIN → our part # (owner 2026-12-22)
+    if (url.pathname === '/inventory/asin-sku/map' && (method === 'GET' || method === 'POST')) return await asinSkuMap(request, env, session);
     if (url.pathname === '/inventory/bigco-history' && method === 'GET') return await invBigCoHistory(url, env, session);
     // 📤 Owner (2026-10-25): Shipment Builder → "Send to Stock Out Big Company" — what to grab for this shipment, before any label.
     if (url.pathname === '/awd/ship-send' && (method === 'GET' || method === 'POST')) return await awdShipSend(request, env, session, url);
@@ -24460,6 +24467,117 @@ async function amazonSdwaStep(request, env, session) {
   const res = { ok: true, parent, step, note, by: who, at: now };
   if (rid) await recordRequestResult(env, rid, res);
   return apxJ(res);
+}
+// 🔗 Owner (2026-12-22): "match up the ASIN with our SKU … each ASIN was under which SKU, so it will be easy to file the claims with Amazon
+// later". Amazon's Policy Compliance list (Safe Drinking Water Act) shows ONE Amazon SKU per ASIN, and many are old / odd SKUs
+// (0W-CEBP-EWIH, 10-3/8PA) — our part # (#-#-#=#…) is what we need. For each ASIN, in this order:
+//   1. ✏️ saved here (Inventory → 🔗 ASIN → SKU) — a person said which part # it is;
+//   2. the Amazon SKU itself is our part # in SKU Mgr (✏️ mapped names too: 3-3-2= 10 → 3-3-2=10);
+//   3. another Amazon SKU of the same ASIN is our part # (Amazon listings, FBA inventory / catalog, live barcode copy, typed ASINs);
+//   4. 🤔 a guess, marked "X+" (the owner checks it): several part #s on the ASIN → the one with the title's pack count; an Amazon SKU shaped like
+//      ours but not in SKU Mgr → the SKU Mgr part with the same parent + pack; the same product title (other pack count) already matched → its
+//      parent + this title's pack count, if SKU Mgr has it;
+//   5. none → "need a SKU" (map it here; the next run fills it).
+// Nothing here changes stock or a listing. Every saved map keeps who / when, and the old → new (asin_sku_map_log).
+const ASKU_GOOD_RE = /^\d+-\d+-\d+=\S/;
+async function asinSkuTables(env) {
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS asin_sku_map (asin TEXT PRIMARY KEY, part TEXT NOT NULL, amz_sku TEXT, note TEXT, by_user TEXT, at TEXT)').run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS asin_sku_map_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_user TEXT, asin TEXT, old_part TEXT, part TEXT, amz_sku TEXT, note TEXT)').run();
+}
+// pack count from a title: "10 Pack", "25 Pcs", "2 Pieces", "Pack of 5", "1000 Pack"; none → ''
+function asinSkuTitlePack(t) {
+  t = String(t || ''); const m = /\b(\d{1,4})\s*-?\s*(?:packs?|pcs?|pieces?|piece|count|ct|pk)\b/i.exec(t) || /\b(?:pack|set)\s+of\s+(\d{1,4})\b/i.exec(t);
+  return m ? String(+m[1]) : '';
+}
+// the product without its pack count / brand, to find the same product in another pack size
+function asinSkuTitleKey(t) {
+  return String(t || '').toLowerCase().replace(/\b(?:pack|set)\s+of\s+\d+\b/g, ' ').replace(/\b\d{1,4}\s*-?\s*(?:packs?|pcs?|pieces?|piece|count|ct|pk)\b/g, ' ')
+    .replace(/xfitting/g, ' ').replace(/''|"|”|“|\binches\b|\binch\b|\bin\b/g, ' in ').replace(/[^a-z0-9/.]+/g, ' ').replace(/\b(?:in|x|with|and|for|the|a)\b/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function asinSkuPackOf(part) { const i = String(part || '').indexOf('='); return i < 0 ? '' : (/^\d+/.exec(part.slice(i + 1)) || [''])[0].replace(/^0+(?=\d)/, ''); }
+async function asinSkuIndex(env) {
+  const all = async (q, ...a) => { try { return (await env.DB.prepare(q).bind(...a).all()).results || []; } catch (_) { return []; } };
+  const U = x => String(x || '').trim().toUpperCase();
+  const mgr = {}; (await all("SELECT DISTINCT part_num FROM master_list WHERE part_num IS NOT NULL AND part_num != ''")).forEach(r => { const p = String(r.part_num).trim(), k = reorderCleanPart(p); if (!mgr[k] || p.length < mgr[k].length) mgr[k] = p; });
+  const alias = {}; (await all('SELECT raw, part FROM reorder_alias')).forEach(r => { alias[U(r.raw)] = reorderCleanPart(r.part); });
+  const P = raw => { const r = U(raw), c = reorderCleanPart(r); return alias[r] || alias[c] || c; };
+  const inMgr = raw => { const k = P(raw); return k && mgr[k] && ASKU_GOOD_RE.test(k) ? mgr[k] : ''; };
+  const byParentPack = {}; Object.keys(mgr).forEach(k => { if (!ASKU_GOOD_RE.test(k)) return; const id = parentOf(k) + '=' + asinSkuPackOf(k); (byParentPack[id] = byParentPack[id] || []).push(mgr[k]); });
+  const ofAsin = {}, add = (asin, sku, title) => { asin = U(asin); sku = String(sku || '').trim(); if (!/^[A-Z0-9]{10}$/.test(asin) || !sku) return;
+    const o = ofAsin[asin] = ofAsin[asin] || { skus: {}, title: '' }; o.skus[sku] = 1; if (title && !o.title) o.title = String(title); };
+  (await all('SELECT sku, asin, title FROM amz_price_list')).forEach(r => add(r.asin, r.sku, r.title));
+  (await all('SELECT sku, asin, product_name FROM amazon_fba_inventory')).forEach(r => add(r.asin, r.sku, r.product_name));
+  (await all('SELECT sku, asin, product_name FROM fba_catalog')).forEach(r => add(r.asin, r.sku, r.product_name));
+  (await all('SELECT sku, asin, name FROM amazon_barcode_live')).forEach(r => add(r.asin, r.sku, r.name));
+  (await all('SELECT sku, asin FROM amazon_asin_fix')).forEach(r => add(r.asin, r.sku, ''));
+  const saved = {}; (await all('SELECT * FROM asin_sku_map')).forEach(r => { saved[U(r.asin)] = r; });
+  return { mgr, P, inMgr, byParentPack, ofAsin, saved };
+}
+// one parent + pack in SKU Mgr: the exact "=10" first, else the only one (=10X), else none (several → not guessed)
+function asinSkuPick(ix, parent, pack) { const l = ix.byParentPack[parent + '=' + pack] || []; const ex = l.find(p => reorderCleanPart(p) === parent + '=' + pack); return ex || (l.length === 1 ? l[0] : ''); }
+// POST /inventory/asin-sku/match { items: [{ asin, sku, title }] } → { rows: [{ asin, amzSku, part, guess, need, how, others }] }
+async function asinSkuMatch(request, env, session) {
+  if (!apxMgmt(session)) return apxJ({ ok: false, error: 'Management access required' }, 403);
+  await apxTables(env); await asinSkuTables(env);
+  const b = await request.json().catch(() => ({}));
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 10000).map(x => ({ asin: String(x.asin || '').trim().toUpperCase(), sku: String(x.sku == null ? '' : x.sku).trim(), title: String(x.title || '').trim() }));
+  const ix = await asinSkuIndex(env);
+  const res = items.map(x => {
+    const o = ix.ofAsin[x.asin] || { skus: {}, title: '' }, title = x.title || o.title, pack = asinSkuTitlePack(title);
+    const otherSkus = Object.keys(o.skus).filter(s => s.toUpperCase() !== x.sku.toUpperCase());
+    const r = { asin: x.asin, amzSku: x.sku, part: '', guess: false, need: false, how: '', others: otherSkus };
+    const sv = ix.saved[x.asin];
+    if (sv) { r.part = sv.part; r.how = '✏️ Saved by ' + (sv.by_user || '?') + ' ' + String(sv.at || '').slice(0, 10) + (sv.note ? ' — ' + sv.note : ''); return r; }
+    const own = ix.inMgr(x.sku);
+    if (own) { r.part = own; r.how = own.toUpperCase() === x.sku.toUpperCase() ? 'Amazon SKU is our part #' : 'Amazon SKU ' + x.sku + ' = our ' + own; return r; }
+    const fromOthers = [...new Set(otherSkus.map(s => ix.inMgr(s)).filter(Boolean))];
+    if (fromOthers.length === 1) { r.part = fromOthers[0]; r.how = 'Another Amazon SKU on this ASIN: ' + otherSkus.filter(s => ix.inMgr(s) === fromOthers[0]).join(', '); return r; }
+    if (fromOthers.length > 1) {
+      const byPack = fromOthers.filter(p => pack && asinSkuPackOf(p) === pack);
+      r.part = byPack.length === 1 ? byPack[0] : fromOthers.sort()[0]; r.guess = true;
+      r.how = 'GUESS — this ASIN has ' + fromOthers.length + ' of our part #s (' + fromOthers.join(', ') + '); ' + (byPack.length === 1 ? 'picked the one with the title\'s ' + pack + ' pack' : 'none clearly matches the title\'s pack count — please check');
+      return r;
+    }
+    const k = ix.P(x.sku);
+    if (ASKU_GOOD_RE.test(k)) { const g = asinSkuPick(ix, parentOf(k), asinSkuPackOf(k));
+      if (g) { r.part = g; r.guess = true; r.how = 'GUESS — ' + x.sku + ' is not in SKU Mgr; SKU Mgr has ' + g + ' (same parent ' + parentOf(k) + ', same ' + asinSkuPackOf(k) + ' pack)'; return r; } }
+    r.need = true; r.how = ASKU_GOOD_RE.test(k) ? 'Looks like our part # but ' + x.sku + ' is not in SKU Mgr' : 'No part # on record for this ASIN';
+    return r;
+  });
+  // 🤔 the same product title in another pack size already matched (not a guess) → its parent + this title's pack count
+  const keyParent = {};
+  res.forEach((r, i) => { if (!r.part || r.guess) return; const key = asinSkuTitleKey(items[i].title || (ix.ofAsin[r.asin] || {}).title); if (!key) return; (keyParent[key] = keyParent[key] || new Set()).add(parentOf(r.part)); });
+  Object.entries(ix.ofAsin).forEach(([a, o]) => { const p = Object.keys(o.skus).map(s => ix.inMgr(s)).find(Boolean); const key = asinSkuTitleKey(o.title); if (p && key) (keyParent[key] = keyParent[key] || new Set()).add(parentOf(p)); });
+  res.forEach((r, i) => { if (!r.need) return; const title = items[i].title || (ix.ofAsin[r.asin] || {}).title, key = asinSkuTitleKey(title), pack = asinSkuTitlePack(title), ps = key && keyParent[key];
+    if (!ps || ps.size !== 1 || !pack) return; const parent = [...ps][0], g = asinSkuPick(ix, parent, pack); if (!g) return;
+    r.part = g; r.guess = true; r.need = false; r.how = 'GUESS — same product as ' + parent + ' (matched by title), ' + pack + ' pack → ' + g; });
+  const n = k => res.filter(k).length;
+  return apxJ({ ok: true, rows: res, counts: { total: res.length, ours: n(r => r.part && !r.guess && r.part.toUpperCase() === r.amzSku.toUpperCase()),
+    changed: n(r => r.part && !r.guess && r.part.toUpperCase() !== r.amzSku.toUpperCase()), guess: n(r => r.guess), need: n(r => r.need) } });
+}
+// GET /inventory/asin-sku/map → every saved map + the last 300 changes; POST { asin, part, amzSku, note, _requestId } (part '' = take it off)
+async function asinSkuMap(request, env, session) {
+  if (!apxMgmt(session)) return apxJ({ ok: false, error: 'Management access required' }, 403);
+  await asinSkuTables(env);
+  if (request.method === 'GET') return apxJ({ ok: true, maps: (await env.DB.prepare('SELECT * FROM asin_sku_map ORDER BY at DESC').all()).results || [],
+    log: (await env.DB.prepare('SELECT * FROM asin_sku_map_log ORDER BY id DESC LIMIT 300').all()).results || [] });
+  const b = await request.json().catch(() => ({}));
+  const asin = String(b.asin || '').trim().toUpperCase(), raw = String(b.part || '').trim().toUpperCase().slice(0, 60), note = String(b.note || '').trim().slice(0, 200), amzSku = String(b.amzSku || '').trim().slice(0, 80);
+  if (!/^[A-Z0-9]{10}$/.test(asin)) return apxJ({ ok: false, error: 'An ASIN is 10 letters / numbers, e.g. B07BCNXV1Q' }, 400);
+  let part = '';
+  if (raw) { const ix = await asinSkuIndex(env); part = ix.inMgr(raw);
+    if (!part) return apxJ({ ok: false, error: raw + ' is not a part # in SKU Mgr (#-#-#=#…). Add it in SKU Mgr first, or check the spelling.' }, 400); }
+  const rid = b._requestId ? String(b._requestId).slice(0, 80) : '';
+  if (rid) { const c = await claimRequestId(env, rid, 'inventory/asin-sku/map'); if (c.isDuplicate) return apxJ(c.cachedResponse || { ok: true, duplicate: true }); }
+  const who = sdwaWho(session), now = new Date().toISOString(), old = await env.DB.prepare('SELECT part FROM asin_sku_map WHERE asin = ?').bind(asin).first();
+  if (part) await env.DB.prepare('INSERT INTO asin_sku_map (asin, part, amz_sku, note, by_user, at) VALUES (?,?,?,?,?,?) ON CONFLICT(asin) DO UPDATE SET part = excluded.part, amz_sku = COALESCE(NULLIF(excluded.amz_sku, \'\'), asin_sku_map.amz_sku), note = excluded.note, by_user = excluded.by_user, at = excluded.at')
+    .bind(asin, part, amzSku, note, who, now).run();
+  else await env.DB.prepare('DELETE FROM asin_sku_map WHERE asin = ?').bind(asin).run();
+  await env.DB.prepare('INSERT INTO asin_sku_map_log (at, by_user, asin, old_part, part, amz_sku, note) VALUES (?,?,?,?,?,?,?)').bind(now, who, asin, old ? old.part : '', part, amzSku, note).run();
+  if (session && session.userId) await logUserActivity(env, session.userId, 'asin_sku_map', { asin, from: old ? old.part : '', to: part }).catch(() => {});
+  const out = { ok: true, asin, part, old: old ? old.part : '', by: who, at: now };
+  if (rid) await recordRequestResult(env, rid, out);
+  return apxJ(out);
 }
 async function amazonPriceSet(request, env, session) {
   if (!apxCan(session)) return apxJ({ ok: false, error: 'Only Admin / Owner (or the "price" permission) can change prices' }, 403);
