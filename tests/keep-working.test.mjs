@@ -19522,5 +19522,82 @@ console.log('\n🔗 Picking by scan: a label with no saved order asks Veeqo, els
       && /_psLinkBoxHtml\(tr, 'pks'\)/.test(ph) && /if \(mode === 'pks'\) \{[^\n]*return psPksStart\(tracking, true\); \}/.test(ph) && /var pickP = linked \? Promise\.resolve\(\)/.test(ph), null);
 }
 
+// Owner (2026-12-22): "match up the ASIN with our SKU … weird SKU like 0W-CEBP-EWIH or 10-3/8PA: if we have the good SKU (#-#-#=#…) put it in
+// column C and their old SKU in column D; if not, 'need a SKU' and a new Inventory tab to map it; what you figure out yourself gets 'X+' after
+// our SKU and a column next to D saying so, so we can double check — each ASIN under which SKU, to file the claims with Amazon later".
+console.log('\n🔗 Inventory → ASIN → SKU: every ASIN of Amazon\'s list gets our part # (C), the old Amazon SKU (D), how (E), X+ = a guess');
+{
+  sq.exec(`INSERT INTO master_list (base_sku, name, part_num, location, cases, units_per_case) VALUES ('973-1-1','valve','973-1-1=10','C1=9-9-1',2,10),
+    ('973-1-1','valve','973-1-1=1','C1=9-9-2',2,100), ('973-3-2','cpvc','973-3-2=10','C1=9-9-3',1,10), ('974-4-3','adapter','974-4-3=5X','C1=9-9-4',1,20),
+    ('975-1-1','tee','975-1-1=2','C1=9-9-5',1,50), ('975-1-1','tee','975-1-1=10','C1=9-9-6',1,10)`);
+  await post('/amazon/sdwa-paste', { items: [] }); // makes the Amazon listing tables
+  sq.exec(`INSERT OR REPLACE INTO amz_price_list (sku, asin, title) VALUES ('0W-CEBP-EWIH','B0ASKU0001','10 Pack XFITTING Pex Barb 1 Inch Ball Valve, Brass'),
+    ('973-1-1=10','B0ASKU0001','10 Pack XFITTING Pex Barb 1 Inch Ball Valve, Brass'), ('975-1-1=2','B0ASKU0007','Tee'), ('975-1-1=10','B0ASKU0007','Tee')`);
+  sq.exec(`CREATE TABLE IF NOT EXISTS fba_catalog (sku TEXT PRIMARY KEY, asin TEXT, fnsku TEXT, product_name TEXT, available INTEGER, updated_at TEXT)`);
+  sq.exec(`INSERT OR REPLACE INTO fba_catalog (sku, asin, product_name, available) VALUES ('975-1-1=2','B0ASKU0007','Tee',1), ('975-1-1=10','B0ASKU0007','Tee',1), ('973-1-1=10','B0ASKU0001','Valve',1)`);
+  const items = [
+    { asin: 'B0ASKU0001', sku: '0W-CEBP-EWIH', title: '10 Pack XFITTING Pex Barb 1 Inch Ball Valve, Brass' },
+    { asin: 'B0ASKU0002', sku: '973-3-2= 10', title: '10 Pack CPVC' },
+    { asin: 'B0ASKU0003', sku: '973-1-1=1', title: '1 Pack valve' },
+    { asin: 'B0ASKU0004', sku: '974-4-3=5', title: '5 Pack adapter' },
+    { asin: 'B0ASKU0005', sku: '10-3/8PA', title: '1 Pack XFITTING Pex Barb 1 Inch Ball Valve, Brass' },
+    { asin: 'B0ASKU0006', sku: 'ZZ-QQQQ-1234', title: 'Something else' },
+    { asin: 'B0ASKU0007', sku: 'AB-CDEF-GHIJ', title: '10 Pcs XFITTING Tee' }];
+  const m = await post('/inventory/asin-sku/match', { items }), R = a => (m.rows || []).find(r => r.asin === a) || {};
+  check('Amazon SKU 0W-CEBP-EWIH → another Amazon SKU on the same ASIN is ours: 973-1-1=10 (not a guess)', R('B0ASKU0001').part === '973-1-1=10' && !R('B0ASKU0001').guess && R('B0ASKU0001').others.includes('973-1-1=10'), R('B0ASKU0001'));
+  check('"973-3-2= 10" → 973-3-2=10 (the same SKU, cleaned); "973-1-1=1" is already ours', R('B0ASKU0002').part === '973-3-2=10' && !R('B0ASKU0002').guess && R('B0ASKU0003').part === '973-1-1=1' && !R('B0ASKU0003').guess, [R('B0ASKU0002'), R('B0ASKU0003')]);
+  check('🤔 guesses (X+): 974-4-3=5 not in SKU Mgr → 974-4-3=5X (same parent + pack); 10-3/8PA → same product title as 973-1-1, 1 Pack → 973-1-1=1; ASIN on 975-1-1=2 and =10 → the title\'s 10',
+    R('B0ASKU0004').part === '974-4-3=5X' && R('B0ASKU0004').guess && R('B0ASKU0005').part === '973-1-1=1' && R('B0ASKU0005').guess && /title/.test(R('B0ASKU0005').how)
+      && R('B0ASKU0007').part === '975-1-1=10' && R('B0ASKU0007').guess, [R('B0ASKU0004'), R('B0ASKU0005'), R('B0ASKU0007')]);
+  check('nothing on record → "need a SKU"; counts add up to every row (1 ours + 2 changed + 3 guesses + 1 need = 7)', R('B0ASKU0006').need && !R('B0ASKU0006').part
+    && m.counts.total === 7 && m.counts.ours === 1 && m.counts.changed === 2 && m.counts.guess === 3 && m.counts.need === 1 && m.counts.ours + m.counts.changed + m.counts.guess + m.counts.need === m.counts.total, m.counts);
+  const lk0 = await get('/inventory/lookup?code=B0ASKU0007');
+  const bad = await post('/inventory/asin-sku/map', { asin: 'B0ASKU0006', part: '999-9-9=1' });
+  const s1 = await post('/inventory/asin-sku/map', { asin: 'B0ASKU0006', part: '975-1-1=2', amzSku: 'ZZ-QQQQ-1234', _requestId: 'asku-t1' });
+  const s1b = await post('/inventory/asin-sku/map', { asin: 'B0ASKU0006', part: '975-1-1=2', amzSku: 'ZZ-QQQQ-1234', _requestId: 'asku-t1' });
+  const s2 = await post('/inventory/asin-sku/map', { asin: 'B0ASKU0007', part: '975-1-1=10', note: 'checked the box' });
+  const mp = await get('/inventory/asin-sku/map'), m2 = await post('/inventory/asin-sku/match', { items }), R2 = a => (m2.rows || []).find(r => r.asin === a) || {};
+  check('✏️ map: a part # not in SKU Mgr is refused; a saved one is kept once (same request sent twice), with who / when and old → new in the changes',
+    bad.ok === false && /not a part #/.test(bad.error) && s1.ok && s1b.ok && mp.maps.some(x => x.asin === 'B0ASKU0006' && x.part === '975-1-1=2' && x.by_user === 'TS' && x.amz_sku === 'ZZ-QQQQ-1234')
+      && mp.log.filter(l => l.asin === 'B0ASKU0006').length === 1 && mp.log.find(l => l.asin === 'B0ASKU0006').old_part === '' && s2.ok, { bad, s1, mp });
+  check('…the next match uses it: need a SKU → 975-1-1=2 (Saved by TS), the X+ guess → saved 975-1-1=10 (no longer a guess)',
+    R2('B0ASKU0006').part === '975-1-1=2' && !R2('B0ASKU0006').need && /Saved by TS/.test(R2('B0ASKU0006').how) && R2('B0ASKU0007').part === '975-1-1=10' && !R2('B0ASKU0007').guess && m2.counts.need === 0, [R2('B0ASKU0006'), R2('B0ASKU0007')]);
+  const lk1 = await get('/inventory/lookup?code=B0ASKU0007'), lk2 = await get('/inventory/lookup?code=B0ASKU0001');
+  await post('/inventory/asin-sku/map', { asin: 'B0ASKU0001', part: '975-1-1=2' });
+  const lk3 = await get('/inventory/lookup?code=B0ASKU0001');
+  check('scanning an ASIN: on 2 part #s it was not guessed; once mapped here → 975-1-1=10. An ASIN that already had ONE part # (973-1-1=10) keeps it',
+    lk0.partNum === null && lk1.partNum === '975-1-1=10' && lk2.partNum === '973-1-1=10' && lk3.partNum === '973-1-1=10', [lk0.partNum, lk1.partNum, lk2.partNum, lk3.partNum]);
+  const off = await post('/inventory/asin-sku/map', { asin: 'B0ASKU0001', part: '' }), mp2 = await get('/inventory/asin-sku/map');
+  check('…taking a map off is kept too (old → none)', off.ok && !mp2.maps.some(x => x.asin === 'B0ASKU0001') && mp2.log[0].asin === 'B0ASKU0001' && mp2.log[0].old_part === '975-1-1=2' && mp2.log[0].part === '', mp2.log[0]);
+  const noMgmt = await worker.fetch(new Request('https://w/inventory/asin-sku/match', { method: 'POST', body: '{}' }), env, { waitUntil() {} });
+  check('needs a sign-in (no token → refused)', noMgmt.status === 401 || noMgmt.status === 403, noMgmt.status);
+
+  // the page: load the owner's sheet (ASIN in B, SKU in C, empty "Column 15" in D) → the ⬇ file has C = ours, D = old SKU, E = how, the rest kept
+  const { readFileSync: rfA } = await import('node:fs');
+  const ih = rfA(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  const js = ih.slice(ih.indexOf('// 🔗 ASIN → SKU (owner 2026-12-22) — see the panel'), ih.indexOf('</script>', ih.indexOf('// 🔗 ASIN → SKU (owner 2026-12-22) — see the panel')));
+  const els = {}, elOf = id => els[id] = els[id] || { id, value: '', style: {}, textContent: '', innerHTML: '' };
+  // like the owner's file: nothing in column A, so the sheet starts at B (the reader gives the rows from B) — the file must keep ASIN in B
+  const aoa = [['XFITTING Policy Compliance'], [], ['ASIN', 'SKU', 'Column 15', 'Product title', 'Address by'],
+    ...items.map(x => [x.asin, x.sku, null, x.title, '2027-02-15'])];
+  const win = { XLSX: { read: () => ({ SheetNames: ['Compliance Reports'], Sheets: { 'Compliance Reports': { '!ref': 'B1:F10' } } }),
+    utils: { sheet_to_json: () => aoa, decode_range: r => ({ s: { r: 0, c: r.charCodeAt(0) - 65 } }) } } };
+  const f0 = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { const r = await call(String(u).replace(/^https:\/\/[^/]+/, ''), { method: o.method, headers: H, body: o.body }); return r; };
+  try {
+    new Function('window', 'document', 'localStorage', 'XLSX', js)(win, { getElementById: elOf }, { getItem: k => k === 'xf_cred_token' ? H['X-Cred-Token'] : null }, win.XLSX);
+    await win.askuLoad({ files: [{ name: 'XFITTING_Policy_Compliance.xlsx', arrayBuffer: async () => new ArrayBuffer(0) }], value: '' });
+  } finally { globalThis.fetch = f0; }
+  const out = win.askuBuildAoa(), hd = out[2], row = a => out.find(r => r[1] === a) || [];
+  check('⬇ file: header B ASIN · C Our SKU · D Old Amazon SKU · E How we found it (X+ = our guess) · then the other columns, + Other Amazon SKUs at the end',
+    hd[1] === 'ASIN' && hd[2] === 'Our SKU (part #)' && hd[3] === 'Old Amazon SKU' && /X\+ = our guess/.test(hd[4]) && hd[5] === 'Product title' && hd[6] === 'Address by' && hd[7] === 'Other Amazon SKUs on this ASIN' && out[0][1] === 'XFITTING Policy Compliance', hd);
+  check('…rows: 0W-CEBP-EWIH → C 973-1-1=10, D 0W-CEBP-EWIH; already ours → D empty; guess → C 974-4-3=5XX+ (X+ after our SKU), D 974-4-3=5; title + date kept in their columns',
+    row('B0ASKU0001')[2] === '973-1-1=10' && row('B0ASKU0001')[3] === '0W-CEBP-EWIH' && row('B0ASKU0003')[2] === '973-1-1=1' && row('B0ASKU0003')[3] === ''
+      && row('B0ASKU0004')[2] === '974-4-3=5XX+' && row('B0ASKU0004')[3] === '974-4-3=5' && /GUESS/.test(row('B0ASKU0004')[4]) && row('B0ASKU0004')[5] === '5 Pack adapter' && row('B0ASKU0004')[6] === '2027-02-15'
+      && out.length === aoa.length && out[2][0] === '', { status: elOf('asku-status').textContent + elOf('asku-status').innerHTML, out: out.slice(3, 5) });
+  check('…a "need a SKU" row: C says need a SKU, D keeps the weird SKU', win.askuOut({ need: true, part: '', amzSku: '10-3/8PA', how: 'x' }).c === 'need a SKU' && win.askuOut({ need: true, part: '', amzSku: '10-3/8PA' }).d === '10-3/8PA', null);
+  sq.exec("DELETE FROM master_list WHERE base_sku IN ('973-1-1','973-3-2','974-4-3','975-1-1'); DELETE FROM amz_price_list WHERE asin LIKE 'B0ASKU%'; DELETE FROM fba_catalog WHERE asin LIKE 'B0ASKU%'; DELETE FROM asin_sku_map; DELETE FROM asin_sku_map_log");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

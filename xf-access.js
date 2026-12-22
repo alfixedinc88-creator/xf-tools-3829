@@ -239,7 +239,10 @@ document.addEventListener('input', function (e) {
         { key: 'qty', label: '🚫 Change listing quantities', sel: '#inv-panel-soldout > .icard:has(#so-results)' },
         { key: 'addlisting', label: '+ Add a missing listing', sel: '#inv-panel-soldout button[onclick="soToggleAdd()"], #so-add' },
         { key: 'unlink', label: '✕ Unlink a deleted listing / 🙈 unlinked (↩ Link back)', sel: '#so-results .so-unlink, #so-unl' },
-        { key: 'log', label: '📜 Quantity changes', sel: '#inv-panel-soldout > .icard:has(#so-log)' } ] }] },
+        { key: 'log', label: '📜 Quantity changes', sel: '#inv-panel-soldout > .icard:has(#so-log)' } ] },
+      { key: 'asinsku', label: '🔗 ASIN → SKU', sel: '#inv-tab-asinsku', needs: 'Mgmt', parts: [
+        { key: 'match', label: '🔗 Amazon list → our part # (⬆ Load, ⬇ Download filled file)', sel: '#asku-card' },
+        { key: 'map', label: '✏️ Map an ASIN to our part # (+ 📜 changes)', sel: '#asku-map-card' } ] }] },
     { key: 'packship', file: 'packship.html', name: '📦 Pack & Ship', needs: 'any sign-in', card: card('packship.html'), tabs: [
       { key: 'pickscan', label: '🧭 Picking by scan', sel: '#ps-tab-pickscan', parts: [
         { key: 'top3', label: '🏆 Top 3 — most orders in 60 minutes (everyone; ✕ / tap for orders: Admin / Owner)', sel: '#ps-speed-top-pickscan' } ] },

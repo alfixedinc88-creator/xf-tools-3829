@@ -609,6 +609,7 @@ window.invCredLogin = async function() {
   <button class="itab" id="inv-tab-location" onclick="invSwitchTab('location')">📍 Location Plan</button>
   <button class="itab" id="inv-tab-history" onclick="invSwitchTab('history')">&#x1F4DC; History</button>
   <button class="itab" id="inv-tab-soldout" onclick="invSwitchTab('soldout')">🚫 Sold Out</button>
+  <button class="itab" id="inv-tab-asinsku" onclick="invSwitchTab('asinsku')">🔗 ASIN → SKU</button>
 </div>
 <!-- 🏢 Owner (2026-12-03): "move Stock Out Big Company to the front page, its own box, and everything under it (AWD shipments ready, Scan a
      Big Company label…) its own tab, like the other boxes". The front-page box opens this same screen (inventory.html#bigco): only Big
@@ -1845,6 +1846,44 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
   </div>
 </div>
 
+<!-- ══ 🔗 ASIN → SKU (owner 2026-12-22): "match up the ASIN with our SKU … each ASIN was under which SKU, so it will be easy to file the claims with
+     Amazon later". Load Amazon's Policy Compliance list (.xlsx / .csv, an ASIN + SKU column); every ASIN gets our part # (#-#-#=#…): C = our part #,
+     D = Amazon's old SKU (when it is not ours), the next column says how it was found. "X+" after a part # = a guess, please double check.
+     "need a SKU" = not on record → map it below (kept, who / when). Worker: /inventory/asin-sku/*. Nothing here changes stock or a listing. -->
+<div class="ipanel" id="inv-panel-asinsku">
+  <div class="icard" id="asku-card">
+    <div class="icard-label">🔗 Amazon list → our part #</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.5">
+      Load Amazon's list (e.g. Account Health → Policy Compliance, saved as <b>.xlsx</b> or <b>.csv</b>, with an <b>ASIN</b> and a <b>SKU</b> column).
+      Each ASIN gets <b>our part #</b> (#-#-#=#…): from what you saved here, the Amazon SKU itself (SKU Mgr), or another Amazon SKU on the same ASIN.
+      <b>X+</b> after a part # = the app's guess, please double check. <b>need a SKU</b> = not on record yet: map it below.
+      The ⬇ file keeps every column: <b>C</b> = our part #, <b>D</b> = Amazon's old SKU, then a column saying how each one was found.
+    </div>
+    <input type="file" id="asku-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="askuLoad(this)">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button type="button" onclick="document.getElementById('asku-file').click()" style="padding:8px 14px;border:none;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;font-weight:700;cursor:pointer">⬆ Load Amazon list</button>
+      <button type="button" id="asku-again" onclick="askuRun()" style="display:none;padding:8px 14px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg3);color:var(--text2);font-size:13px;font-weight:700;cursor:pointer">🔄 Match again</button>
+      <button type="button" id="asku-dl" onclick="askuDownload()" style="display:none;padding:8px 14px;border:none;border-radius:8px;background:#15803D;color:#fff;font-size:13px;font-weight:700;cursor:pointer">⬇ Download filled file</button>
+    </div>
+    <div id="asku-status" style="font-size:12px;color:var(--text3);margin-top:8px"></div>
+    <div id="asku-sum" style="display:none;margin-top:10px;gap:6px;flex-wrap:wrap"></div>
+    <input id="asku-q" type="search" placeholder="Find an ASIN / SKU / title" oninput="askuRender()" style="display:none;width:100%;margin-top:8px;padding:7px 9px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px">
+    <div id="asku-list" style="margin-top:8px"></div>
+  </div>
+  <div class="icard" id="asku-map-card">
+    <div class="icard-label">✏️ Map an ASIN to our part #</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:8px;line-height:1.5">The app then uses it everywhere it reads an ASIN (here, and a scanned ASIN with no part # yet). Every change is kept: who, when, old → new.</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <input id="asku-m-asin" placeholder="ASIN (B0…)" style="width:130px;padding:7px 9px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px">
+      <input id="asku-m-part" placeholder="Our part # (e.g. 23-1-1=10)" style="width:190px;padding:7px 9px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px">
+      <input id="asku-m-note" placeholder="Note (optional)" style="flex:1;min-width:140px;padding:7px 9px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px">
+      <button type="button" onclick="askuSaveForm()" style="padding:7px 14px;border:none;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;font-weight:700;cursor:pointer">💾 Save</button>
+    </div>
+    <div id="asku-maps" style="margin-top:10px"></div>
+    <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--text2)">📜 Changes (who / when)</summary><div id="asku-log" style="margin-top:6px"></div></details>
+  </div>
+</div>
+
 <!-- ══ SOLD OUT — set listing quantities on every marketplace (mgmt) ══
      Same search as the Repricer's SKU Lookup, but the quantity is changed
      directly through each channel's API. Worker: /inventory/soldout/*. -->
@@ -2313,6 +2352,8 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     g("inv-panel-history").className   = "ipanel hist-prices-hidden" + (tab === "history"  ? " iactive" : ""); // 💲 prices hidden each time
     g("inv-panel-soldout").className   = "ipanel" + (tab === "soldout"  ? " iactive" : "");
     g("inv-tab-soldout").className     = "itab"   + (tab === "soldout"  ? " iactive" : "");
+    g("inv-panel-asinsku").className   = "ipanel" + (tab === "asinsku"  ? " iactive" : "");
+    g("inv-tab-asinsku").className     = "itab"   + (tab === "asinsku"  ? " iactive" : "");
     g("inv-tab-scan").className        = "itab"   + (tab === "scan"     ? " iactive" : "");
     g("inv-tab-stockout").className    = "itab"   + (tab === "stockout" ? " iactive" : "");
     g("inv-tab-stockoutco").className  = "itab"   + (tab === "stockoutco" ? " iactive" : "");
@@ -2346,7 +2387,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     if (tab === "putshelf") { invPutShelfReset(); invPutShelfDay(); }
     if (tab === "check") { invAuditLoadMode(); ckLoadSizes(); setTimeout(function() { var x = g('ck-inp'); if (x) x.focus(); }, 60); }
     if (tab === "audit") { invAuditTallyRender(); ckLoadSizes(); rcStatus(); rcRestore(); invAuditLoadMode(); invPopulateAllPrefixDropdowns(); if(typeof invLoadPrefixes==='function') invLoadPrefixes(); }
-    if ((tab === "skumgr" || tab === "history" || tab === "soldout" || tab === "location") && !invUnlocked) {
+    if ((tab === "skumgr" || tab === "history" || tab === "soldout" || tab === "location" || tab === "asinsku") && !invUnlocked) {
       window._skumgrPendingTab = tab; // remember which tab to open after unlock
       invSwitchTab('review');
       return;
@@ -2354,6 +2395,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     if (tab === "history") { histPricesSetup(); histLoad(); histLoadReport(); }
     if (tab === "skumgr") { skumgrAutoLoad(); skumgrLoadCost(); skumgrLoadValue(); }
     if (tab === "location") lpLoad();
+    if (tab === "asinsku" && typeof askuLoadMaps === 'function') askuLoadMaps();
     if (tab === "soldout" && typeof soLoadLog === 'function') { soLoadLog(); if (typeof lwLoad === 'function') lwLoad(); setTimeout(function(){ var q = g('so-q'); if (q) q.focus(); }, 50); }
   };
 
@@ -20035,6 +20077,167 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         + esc(x.listing_id) + (x.sku ? ' · ' + esc(x.sku) : '') + (x.quantity == null ? ' — <i>' + esc(x.detail) + '</i>' : ' → <b>' + esc(x.quantity) + '</b>')
         + (x.by_user ? ' · ' + esc(x.by_user) : '') + (x.ok ? '' : '<div style="color:var(--red)">' + esc(x.detail) + '</div>') + '</div>';
     }).join('') : '<span style="color:var(--text3)">No changes yet.</span>';
+  };
+})();
+</script>
+<script>
+// 🔗 ASIN → SKU (owner 2026-12-22) — see the panel comment above #inv-panel-asinsku.
+(function() {
+  var W = 'https://xfitting-lookup.alfixedinc88.workers.dev';
+  var A = { file: '', aoa: [], hdr: -1, cAsin: -1, cSku: -1, cTitle: -1, items: [], rows: [], counts: null, filter: 'all', maps: [] };
+  function el(id) { return document.getElementById(id); }
+  function esc(v) { return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function tok() { try { return localStorage.getItem('xf_cred_token') || ''; } catch (e) { return ''; } }
+  async function call(path, opts) {
+    opts = opts || {};
+    var r = await fetch(W + path, { method: opts.method || 'GET', headers: Object.assign({ 'X-Cred-Token': tok() }, opts.body ? { 'Content-Type': 'application/json' } : {}),
+      body: opts.body ? JSON.stringify(opts.body) : undefined });
+    var d = await r.json().catch(function() { return { ok: false, error: 'HTTP ' + r.status }; });
+    if (!r.ok && d.ok !== false) d.ok = false;
+    return d;
+  }
+  function loadXlsx() {
+    if (window.XLSX) return Promise.resolve();
+    return new Promise(function(ok, bad) { var sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+      sc.onload = ok; sc.onerror = function() { bad(new Error('Could not load the spreadsheet reader (internet needed)')); }; document.head.appendChild(sc); });
+  }
+  // the header row = the first row with an "ASIN" cell; SKU = "SKU" / "Seller SKU" / "Merchant SKU"; title = a "title" / "impacted" / "product" column
+  function askuFindCols(aoa) {
+    for (var i = 0; i < Math.min(aoa.length, 40); i++) {
+      var h = (aoa[i] || []).map(function(c) { return String(c == null ? '' : c).trim().toLowerCase(); }), a = h.indexOf('asin');
+      if (a < 0) continue;
+      var s = h.findIndex(function(c) { return c === 'sku' || c === 'seller sku' || c === 'merchant sku' || c === 'seller-sku'; });
+      var t = h.findIndex(function(c) { return /title|impacted|product name|item name/.test(c); });
+      return { hdr: i, cAsin: a, cSku: s, cTitle: t };
+    }
+    return null;
+  }
+  window.askuFindCols = askuFindCols;
+  window.askuLoad = async function(input) {
+    var f = input.files && input.files[0]; input.value = ''; if (!f) return;
+    var st = el('asku-status'); st.textContent = 'Reading ' + f.name + '…';
+    try {
+      await loadXlsx();
+      var wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true }), got = null, aoa = null;
+      // the sheet's columns / rows stay where they are (a sheet that starts at B keeps ASIN in B, our SKU in C, the old SKU in D)
+      var pad = function(ws, rows) { var rg = ws && ws['!ref'] && XLSX.utils.decode_range ? XLSX.utils.decode_range(ws['!ref']) : { s: { r: 0, c: 0 } }, l = [];
+        for (var k = 0; k < rg.s.r; k++) l.push([]);
+        return l.concat(rows.map(function(r) { var x = []; for (var k = 0; k < rg.s.c; k++) x.push(''); return x.concat(r); })); };
+      for (var n = 0; n < wb.SheetNames.length && !got; n++) { var ws0 = wb.Sheets[wb.SheetNames[n]]; aoa = pad(ws0, XLSX.utils.sheet_to_json(ws0, { header: 1, raw: true, defval: '', blankrows: true })); got = askuFindCols(aoa); }
+      if (!got) throw new Error('No "ASIN" column found in ' + f.name);
+      if (got.cSku < 0) throw new Error('No "SKU" column found next to the ASIN column');
+      A.file = f.name.replace(/\.[^.]+$/, ''); A.aoa = aoa; A.hdr = got.hdr; A.cAsin = got.cAsin; A.cSku = got.cSku; A.cTitle = got.cTitle;
+      A.items = []; var seen = {};
+      for (var i = got.hdr + 1; i < aoa.length; i++) { var a = String(aoa[i][got.cAsin] || '').trim().toUpperCase(); if (!/^[A-Z0-9]{10}$/.test(a)) continue;
+        A.items.push({ asin: a, sku: String(aoa[i][got.cSku] == null ? '' : aoa[i][got.cSku]).trim(), title: got.cTitle >= 0 ? String(aoa[i][got.cTitle] || '').trim() : '', r: i }); seen[a] = 1; }
+      if (!A.items.length) throw new Error('No ASINs under the ASIN column');
+      st.textContent = f.name + ': ' + A.items.length + ' rows, ' + Object.keys(seen).length + ' different ASINs. Matching…';
+      await window.askuRun();
+    } catch (e) { st.innerHTML = '<span style="color:var(--red)">✗ ' + esc(e.message || e) + '</span>'; }
+  };
+  window.askuRun = async function() {
+    if (!A.items.length) return;
+    var st = el('asku-status'), d = await call('/inventory/asin-sku/match', { method: 'POST', body: { items: A.items.map(function(x) { return { asin: x.asin, sku: x.sku, title: x.title }; }) } });
+    if (d.ok === false) { st.innerHTML = '<span style="color:var(--red)">✗ ' + esc(d.error || 'Match failed') + '</span>'; return; }
+    A.rows = d.rows || []; A.counts = d.counts || {};
+    st.textContent = A.file + ': ' + A.items.length + ' rows matched (' + new Date().toLocaleTimeString() + ')';
+    el('asku-again').style.display = ''; el('asku-dl').style.display = ''; el('asku-q').style.display = '';
+    window.askuRender();
+  };
+  // what goes in C (our part #, "X+" = a guess, "need a SKU") and D (Amazon's old SKU when it isn't ours)
+  function askuOut(r) {
+    var c = r.need || !r.part ? 'need a SKU' : r.part + (r.guess ? 'X+' : '');
+    var d = r.need || !r.part || r.guess || String(r.part).toUpperCase() !== String(r.amzSku).toUpperCase() ? r.amzSku : '';
+    return { c: c, d: d, how: r.how || '' };
+  }
+  window.askuOut = askuOut;
+  window.askuFilter = function(k) { A.filter = k; window.askuRender(); };
+  window.askuRender = function() {
+    var c = A.counts || {}, sum = el('asku-sum');
+    var chip = function(k, label, n, col) { return '<button type="button" onclick="askuFilter(\'' + k + '\')" style="padding:5px 10px;border-radius:14px;border:1.5px solid ' + (A.filter === k ? col : 'var(--border)')
+      + ';background:' + (A.filter === k ? col : 'var(--bg3)') + ';color:' + (A.filter === k ? '#fff' : 'var(--text2)') + ';font-size:12px;font-weight:700;cursor:pointer">' + label + ' ' + n + '</button>'; };
+    sum.style.display = 'flex';
+    sum.innerHTML = chip('all', 'All', c.total || 0, 'var(--accent)') + chip('ours', '✅ Already our part #', c.ours || 0, '#15803D') + chip('changed', '🔁 Old SKU → our part #', c.changed || 0, '#1D4ED8')
+      + chip('guess', '🤔 Guess X+ (check)', c.guess || 0, '#B45309') + chip('need', '❗ need a SKU', c.need || 0, '#B91C1C');
+    var q = (el('asku-q').value || '').trim().toUpperCase();
+    var list = A.rows.map(function(r, i) { return { r: r, it: A.items[i] }; }).filter(function(o) { var r = o.r, f = A.filter;
+      if (f === 'ours' && !(r.part && !r.guess && r.part.toUpperCase() === r.amzSku.toUpperCase())) return false;
+      if (f === 'changed' && !(r.part && !r.guess && r.part.toUpperCase() !== r.amzSku.toUpperCase())) return false;
+      if (f === 'guess' && !r.guess) return false; if (f === 'need' && !r.need) return false;
+      return !q || (r.asin + ' ' + r.amzSku + ' ' + (r.part || '') + ' ' + (o.it && o.it.title || '')).toUpperCase().indexOf(q) >= 0; });
+    var more = list.length > 300 ? '<div style="font-size:12px;color:var(--text3);margin-top:6px">Showing 300 of ' + list.length + ' — type to find one, or ⬇ Download for all.</div>' : '';
+    el('asku-list').innerHTML = list.slice(0, 300).map(function(o) { var r = o.r, out = askuOut(r), col = r.need ? '#B91C1C' : r.guess ? '#B45309' : out.d ? '#1D4ED8' : '#15803D';
+      return '<div class="asku-row" style="border:1px solid var(--border);border-left:4px solid ' + col + ';border-radius:8px;padding:7px 9px;margin-bottom:6px;font-size:12.5px">'
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b style="font-family:monospace">' + esc(r.asin) + '</b>'
+        + '<span style="font-weight:800;color:' + col + '">' + esc(out.c) + '</span>' + (out.d ? '<span style="color:var(--text3)">Amazon SKU: ' + esc(out.d) + '</span>' : '') + '</div>'
+        + '<div style="color:var(--text3);margin-top:2px">' + esc((o.it && o.it.title) || '').slice(0, 140) + '</div>'
+        + '<div style="color:var(--text2);margin-top:2px">' + esc(out.how) + (r.others && r.others.length ? ' · Other Amazon SKUs: ' + esc(r.others.join(', ')) : '') + '</div>'
+        + (r.need || r.guess ? '<div style="display:flex;gap:6px;margin-top:5px;flex-wrap:wrap"><input class="asku-in" data-asin="' + esc(r.asin) + '" placeholder="Our part #" value="' + esc(r.guess ? r.part : '')
+          + '" style="width:170px;padding:5px 8px;border:1.5px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);font-size:12.5px">'
+          + '<button type="button" onclick="askuSaveRow(\'' + esc(r.asin) + '\', this)" style="padding:5px 12px;border:none;border-radius:7px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;cursor:pointer">'
+          + (r.guess ? '✓ Right — save' : '💾 Save') + '</button></div>' : '')
+        + '</div>'; }).join('') + more;
+  };
+  async function askuSave(asin, part, note, amzSku) {
+    var rid = 'asku-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    var d = await call('/inventory/asin-sku/map', { method: 'POST', body: { asin: asin, part: part, note: note || '', amzSku: amzSku || '', _requestId: rid } });
+    if (d.ok === false) { alert('✗ ' + (d.error || 'Not saved')); return null; }
+    A.rows.forEach(function(r) { if (r.asin !== asin) return;
+      var was = { part: r.part, guess: r.guess, need: r.need, ours: r.part && !r.guess && r.part.toUpperCase() === r.amzSku.toUpperCase() };
+      r.part = d.part; r.guess = false; r.need = !d.part; r.how = d.part ? '✏️ Saved by ' + d.by + ' ' + String(d.at).slice(0, 10) + (note ? ' — ' + note : '') : 'No part # on record for this ASIN';
+      var c = A.counts; if (c) { if (was.guess) c.guess--; else if (was.need) c.need--; else if (was.ours) c.ours--; else if (was.part) c.changed--;
+        if (r.need) c.need++; else if (r.part.toUpperCase() === r.amzSku.toUpperCase()) c.ours++; else c.changed++; } });
+    window.askuLoadMaps(); return d;
+  }
+  window.askuSaveRow = async function(asin, btn) {
+    var inp = btn.parentNode.querySelector('.asku-in'), part = (inp.value || '').trim().replace(/X\+$/i, '');
+    if (!part) { inp.focus(); return; }
+    var r = A.rows.find(function(x) { return x.asin === asin; }) || {};
+    btn.disabled = true; var d = await askuSave(asin, part, '', r.amzSku); btn.disabled = false; if (d) window.askuRender();
+  };
+  window.askuSaveForm = async function() {
+    var asin = (el('asku-m-asin').value || '').trim().toUpperCase(), part = (el('asku-m-part').value || '').trim().replace(/X\+$/i, '');
+    if (!asin) { el('asku-m-asin').focus(); return; }
+    if (!part && !confirm('No part # typed: take the saved part # off ' + asin + '?')) return;
+    var r = A.rows.find(function(x) { return x.asin === asin; }) || {};
+    var d = await askuSave(asin, part, (el('asku-m-note').value || '').trim(), r.amzSku);
+    if (d) { el('asku-m-asin').value = ''; el('asku-m-part').value = ''; el('asku-m-note').value = ''; if (A.rows.length) window.askuRender(); }
+  };
+  window.askuLoadMaps = async function() {
+    var d = await call('/inventory/asin-sku/map'); if (d.ok === false) { el('asku-maps').innerHTML = '<span style="color:var(--red);font-size:12px">✗ ' + esc(d.error || '') + '</span>'; return; }
+    A.maps = d.maps || [];
+    el('asku-maps').innerHTML = A.maps.length ? '<div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:4px">Saved: ' + A.maps.length + '</div>'
+      + A.maps.slice(0, 200).map(function(m) { return '<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)"><b style="font-family:monospace">' + esc(m.asin) + '</b> → <b>' + esc(m.part) + '</b>'
+        + (m.amz_sku ? ' <span style="color:var(--text3)">(Amazon SKU ' + esc(m.amz_sku) + ')</span>' : '') + ' <span style="color:var(--text3)">· ' + esc(m.by_user || '') + ' ' + esc(String(m.at || '').slice(0, 10)) + (m.note ? ' · ' + esc(m.note) : '') + '</span></div>'; }).join('')
+      : '<div style="font-size:12px;color:var(--text3)">Nothing saved yet.</div>';
+    el('asku-log').innerHTML = (d.log || []).map(function(l) { return '<div style="font-size:11.5px;color:var(--text2);padding:2px 0">' + esc(String(l.at || '').replace('T', ' ').slice(0, 16)) + ' · ' + esc(l.by_user || '') + ' · <b>' + esc(l.asin) + '</b> '
+      + esc(l.old_part || '(none)') + ' → ' + esc(l.part || '(taken off)') + (l.note ? ' · ' + esc(l.note) : '') + '</div>'; }).join('') || '<div style="font-size:12px;color:var(--text3)">No changes yet.</div>';
+  };
+  // ⬇ the same sheet back: C = our part #, D = Amazon's old SKU, then "How we found it", every other column kept; + "Other Amazon SKUs on this ASIN"
+  function askuBuildAoa() {
+    var aoa = A.aoa, s = A.cSku, h = A.hdr, byRow = {};
+    A.items.forEach(function(it, i) { byRow[it.r] = A.rows[i]; });
+    var nextHead = String((aoa[h] || [])[s + 1] == null ? '' : aoa[h][s + 1]).trim(), reuse = (!nextHead || /^column\s*\d+$/i.test(nextHead))
+      && aoa.slice(h + 1).every(function(r) { return r[s + 1] == null || r[s + 1] === ''; });
+    var width = aoa.reduce(function(m, r) { return Math.max(m, r.length); }, 0);
+    return aoa.map(function(row, i) {
+      var r = row.slice(); while (r.length < width) r.push('');
+      var head = r.slice(0, s + 1), tail = r.slice(s + (reuse ? 2 : 1)), m = byRow[i];
+      if (i === h) return head.slice(0, s).concat(['Our SKU (part #)', 'Old Amazon SKU', 'How we found it (X+ = our guess, please double check)'], tail, ['Other Amazon SKUs on this ASIN']);
+      if (!m) return head.concat(['', ''], tail, ['']);
+      var o = askuOut(m); head[s] = o.c;
+      return head.concat([o.d, o.how], tail, [(m.others || []).join(', ')]);
+    });
+  }
+  window.askuBuildAoa = askuBuildAoa;
+  window.askuDownload = async function() {
+    if (!A.rows.length) return;
+    try { await loadXlsx(); } catch (e) { alert(e.message); return; }
+    var aoa = askuBuildAoa(), ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true }), wb = XLSX.utils.book_new();
+    ws['!cols'] = (aoa[A.hdr] || []).map(function(c, i) { return { wch: i === A.cSku + 2 ? 60 : /title/i.test(String(c)) ? 60 : 16 }; });
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: A.hdr, c: 0 }, e: { r: aoa.length - 1, c: (aoa[A.hdr] || []).length - 1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, 'ASIN to SKU');
+    XLSX.writeFile(wb, (A.file || 'Amazon list') + ' - our SKU.xlsx');
   };
 })();
 </script>
