@@ -11903,6 +11903,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       + '<th style="' + thS + '" title="When the cases at this spot got here and from where (container 📦 Received, Receive PO, moved from another spot, Stock In) — from History. Taken out oldest first, so this is the oldest still here. Below: the last time any was taken out.">📅 Got here</th>'
       + '<th style="' + sortableThS + ';text-align:right" onclick="skumgrSortBy(\'cases\')">Cases' + skumgrSortIcon('cases') + '</th>'
       + '<th style="' + thS + ';text-align:right">Ea/Case</th>'
+      + '<th style="' + thS + '" title="Outside box UPC / inside bag UPC — the ones every scan uses (✏️ to change; saved like 🔢 UPC codes, kept in History)">UPC box / bag</th>'
       + '<th style="' + thS + ';text-align:right">Price</th>'
       + '<th style="' + thS + '">Vendor</th>'
       + '<th style="' + thS + '">Notes</th>'
@@ -11919,13 +11920,14 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
         + '<td id="skumgr-got-' + idx + '" style="' + td + 'font-size:11px;color:var(--text3);min-width:130px">…</td>'
         + '<td style="' + td + 'text-align:right;font-family:var(--mono);font-weight:700">' + (row.cases !== undefined && row.cases !== null ? row.cases : '—') + skumgrCostHtml(row) + skumgrPendingHtml(row) + '</td>'
         + '<td style="' + td + 'text-align:right;font-family:var(--mono);color:var(--text2)">' + (row.units_per_case||'—') + '</td>'
+        + '<td class="skumgr-upc" data-p="' + invEsc(skumgrUpcKey(row.part_num)) + '" style="' + td + 'font-family:var(--mono);font-size:11.5px;white-space:nowrap;min-width:140px">' + skumgrUpcCell(skumgrUpcKey(row.part_num)) + '</td>'
         + '<td style="' + td + 'text-align:right;font-family:var(--mono);color:var(--text2)">' + (row.price ? '$' + parseFloat(row.price).toFixed(2) : '—') + '</td>'
         + '<td style="' + td + 'color:var(--text2)">' + (row.vendor||'—') + '</td>'
         + '<td style="' + td + 'color:var(--text3);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;text-decoration:underline dotted" title="Click to see edit history" onclick=\'skumgrShowRowHistory(' + JSON.stringify(row.part_num||'') + ',' + JSON.stringify(row.location||'') + ')\'>' + (row.prev_notes||'—') + '</td>'
         + '<td style="' + td + 'white-space:nowrap"><button onclick="skumgrStartEdit(' + globalIdx + ')" style="padding:5px 12px;background:var(--bg3);border:1.5px solid var(--accent);color:var(--accent);border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">✏ Edit</button></td>'
         + '</tr>';
       // Edit row — expands inline below the row
-      html += '<tr id="skumgr-edit-row-' + idx + '" style="display:none"><td colspan="10" style="padding:12px 10px;background:var(--bg2);border-bottom:1px solid var(--border)">';
+      html += '<tr id="skumgr-edit-row-' + idx + '" style="display:none"><td colspan="11" style="padding:12px 10px;background:var(--bg2);border-bottom:1px solid var(--border)">';
       html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">';
       html += skumgrInlineField('Part #',    'skumgr-f-partnum-'  + idx, row.part_num||'',     'text',   true);
       html += skumgrInlineField('Name',      'skumgr-f-name-'     + idx, row.name||'',         'text',   false);
@@ -11949,7 +11951,57 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     res.innerHTML = html;
     skumgrBulkBar();
     skumgrLoadArrivals(pageRows);
+    skumgrLoadUpcs(pageRows);
   }
+  // 🔢 Owner (2026-12-24): "SKU Mgr — add the outside and inside UPC when we search, and be able to edit them". The UPCs every scan uses (🔢 saved
+  // here first), loaded for the page in one trip; ✏️ → two boxes → 💾 saved the same way as 🔢 UPC codes (checked first; a UPC already on another
+  // part # asks before it moves; managers only; every change kept in History).
+  var _skumgrUpc = {};
+  function skumgrUpcKey(p) { return String(p || '').trim().toUpperCase().replace(/-+$/, ''); }
+  function skumgrUpcCell(k) {
+    var u = _skumgrUpc[k], e = invEsc;
+    if (!k) return '—'; if (!u) return '<span style="color:var(--text3)">…</span>';
+    return '<div title="Outside box UPC">📦 ' + (u.outside ? e(u.outside) : '<span style="color:var(--text3)">—</span>') + '</div><div title="Inside bag UPC">🛍 ' + (u.inside ? e(u.inside) : '<span style="color:var(--text3)">—</span>') + '</div>'
+      + '<button type="button" class="skumgr-upc-edit" onclick="skumgrUpcEdit(this.dataset.p)" data-p="' + e(k) + '" style="margin-top:2px;padding:1px 7px;border-radius:5px;border:1px solid var(--accent);background:var(--bg);color:var(--accent);font-size:10.5px;cursor:pointer">✏️ UPC</button>';
+  }
+  function skumgrUpcPaint(k) { Array.prototype.forEach.call(document.querySelectorAll('#skumgr-results td.skumgr-upc'), function(td) { if (td.getAttribute('data-p') === k) td.innerHTML = skumgrUpcCell(k); }); }
+  function skumgrLoadUpcs(rows) {
+    var want = []; (rows || []).forEach(function(r) { var k = skumgrUpcKey(r.part_num); if (k && !_skumgrUpc[k] && want.indexOf(k) < 0) want.push(k); });
+    if (!want.length) return;
+    wFetch(W + '/inventory/upc-manager?parts=' + encodeURIComponent(want.join(','))).then(function(r) { return r.json(); }).then(function(d) {
+      if (!d || !d.ok) return; Object.keys(d.upc || {}).forEach(function(k) { _skumgrUpc[k] = d.upc[k]; });
+      want.forEach(function(k) { if (!_skumgrUpc[k]) _skumgrUpc[k] = { outside: '', inside: '' }; skumgrUpcPaint(k); });
+    }).catch(function() {});
+  }
+  window.skumgrUpcEdit = function(k) {
+    var u = _skumgrUpc[k] || { outside: '', inside: '' }, e = invEsc, id = 'skumgr-upce-' + k.replace(/[^A-Z0-9]/g, '_');
+    var inp = function(f, v, ph) { return '<input class="skumgr-upce-' + f + '" value="' + e(v) + '" placeholder="' + ph + '" inputmode="numeric" style="width:130px;padding:4px 6px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:12px;background:var(--bg);color:var(--text)">'; };
+    Array.prototype.forEach.call(document.querySelectorAll('#skumgr-results td.skumgr-upc'), function(td) { if (td.getAttribute('data-p') !== k) return;
+      td.innerHTML = '<div id="' + id + '">📦 ' + inp('o', u.outside, 'outside box') + '<br>🛍 ' + inp('i', u.inside, 'inside bag')
+        + '<div style="margin-top:3px"><button type="button" class="skumgr-upce-save" onclick="skumgrUpcSave(this)" data-p="' + e(k) + '" style="padding:2px 9px;border-radius:5px;border:none;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer">💾 Save</button> '
+        + '<button type="button" onclick="skumgrUpcPaint(this.dataset.p)" data-p="' + e(k) + '" style="padding:2px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);font-size:11px;cursor:pointer">Cancel</button></div>'
+        + '<div class="skumgr-upce-msg" style="font-size:10.5px;white-space:normal;max-width:220px"></div></div>'; });
+  };
+  window.skumgrUpcPaint = skumgrUpcPaint;
+  window.skumgrUpcSave = function(btn) {
+    var box = btn.closest('div[id^="skumgr-upce-"]'), k = btn.getAttribute('data-p'), m = box.querySelector('.skumgr-upce-msg');
+    var ov = String(box.querySelector('.skumgr-upce-o').value || '').trim(), iv = String(box.querySelector('.skumgr-upce-i').value || '').trim();
+    var row = { part: k, outside: ov || 'NONE', inside: iv || 'NONE' }; // an empty box = no UPC (the same as 🔢 UPC codes ✏️)
+    m.style.color = 'var(--text3)'; m.textContent = 'Checking…'; btn.disabled = true;
+    upcPost([row], true).then(function(d) {
+      var r = d && d.rows && d.rows[0];
+      if (!d || !d.ok || !r) { m.style.color = 'var(--red)'; m.textContent = '✗ ' + ((d && d.error) || 'failed'); btn.disabled = false; return; }
+      if (r.problems.length) { m.style.color = 'var(--red)'; m.textContent = '✗ ' + r.problems.join('; '); btn.disabled = false; return; }
+      if (r.status === 'same') { m.style.color = 'var(--text3)'; m.textContent = 'no change'; btn.disabled = false; return; }
+      // ⚠ a warning (a typo in the last digit, a UPC on another part #…) → asked first, never saved quietly
+      if ((r.needsConfirm || (r.warn || []).length) && !confirm('⚠ ' + k + ':\n' + r.warn.join('\n') + '\n\n' + (r.needsConfirm ? 'Move it to ' + k + ' and save?' : 'Save anyway?'))) { m.textContent = 'not saved'; btn.disabled = false; return; }
+      upcPost([row], false, r.needsConfirm ? [k] : []).then(function(s2) {
+        if (!s2 || !s2.ok || !s2.saved.length) { m.style.color = 'var(--red)'; m.textContent = '✗ ' + ((s2 && (s2.error || (s2.skipped[0] && s2.skipped[0].problems.join('; ')))) || 'not saved (managers only)'); btn.disabled = false; return; }
+        _skumgrUpc[k] = { outside: ov.replace(/[\s-]/g, ''), inside: iv.replace(/[\s-]/g, '') }; skumgrUpcPaint(k);
+        invFlash('🔢 ' + k + ' UPC saved — every scan uses it now', 'success');
+      }).catch(function() { m.style.color = 'var(--red)'; m.textContent = '✗ network error'; btn.disabled = false; });
+    }).catch(function() { m.style.color = 'var(--red)'; m.textContent = '✗ network error'; btn.disabled = false; });
+  };
   // ☑ Change many rows at once (owner 2026-12-15: "search, tick all the ones I want to change and change it like Price and Ea/Case at
   // once … 23-6-2 instead of the price 0.8327 our system showing 1.83 … instead of one by one"). Tick rows (or all rows of the search),
   // type the new Price and / or Ea/Case (blank = left as it is) → 🔎 Check shows every row old → new (and pieces before → after

@@ -5974,6 +5974,12 @@ async function upcKnownPart(env, p) {
 async function inventoryUpcManager(url, env) {
   const J = o => cors(new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } }));
   const U = x => String(x || '').trim().toUpperCase();
+  // 🔢 Owner (2026-12-24): "SKU Mgr — show the outside and inside UPC when we search, and let us edit them": ?parts=A,B,… → the UPCs every scan uses
+  // for those part #s (the same pick as below: 🔢 saved here first), one trip for the whole page of results
+  const pl = url.searchParams.get('parts');
+  if (pl != null) { const P = [...new Set(pl.split(',').map(x => U(x).replace(/-+$/, '')).filter(Boolean))].slice(0, 400), src = await upcSources(env, P), upc = {};
+    P.forEach(k => { const u = upcInUse(src[k] || []); upc[k] = { outside: u.outside, inside: u.inside, outsideFrom: u.outsideFrom, insideFrom: u.insideFrom }; });
+    return J({ ok: true, upc }); }
   const sheet = (await invUpcSheetCached(env)).values || [];
   const sheetRows = sheet.filter(r => String(r[1] || '').trim()).length;
   const q = U(url.searchParams.get('q')).replace(/\s+/g, '');

@@ -19599,5 +19599,23 @@ console.log('\n🔗 Inventory → ASIN → SKU: every ASIN of Amazon\'s list get
   sq.exec("DELETE FROM master_list WHERE base_sku IN ('973-1-1','973-3-2','974-4-3','975-1-1'); DELETE FROM amz_price_list WHERE asin LIKE 'B0ASKU%'; DELETE FROM fba_catalog WHERE asin LIKE 'B0ASKU%'; DELETE FROM asin_sku_map; DELETE FROM asin_sku_map_log");
 }
 
+// Owner (2026-12-24): "Inventory → SKU Mgr: add the outside and inside UPC code when we search there, and be able to edit the UPC code too"
+console.log('\n🔢 SKU Mgr: the outside box / inside bag UPC on every row of a search, ✏️ to change it');
+{
+  sq.prepare("INSERT INTO upc (variant_id, sku, base_sku, inside_upc, outside_upc, updated_at) VALUES ('', '971-5-6=10', '971-5-6', '850097156102', '10850097156109', ?)").run(new Date().toISOString());
+  const u1 = await get('/inventory/upc-manager?parts=' + encodeURIComponent('971-5-6=10,971-5-6=10-,972-1-1=5'));
+  const sv = await post('/inventory/upc-manager/save', { rows: [{ part: '971-5-6=10', outside: '10850097156116', inside: '850097156102' }], dryRun: false });
+  const u2 = await get('/inventory/upc-manager?parts=971-5-6=10');
+  check('GET /inventory/upc-manager?parts=… → the UPCs every scan uses for the whole page in one trip (971-5-6=10 📦 10850097156109 🛍 850097156102; =10- read as =10; none → empty); after 💾 (the same save as 🔢 UPC codes) → the new outside box UPC is used',
+    u1.ok && u1.upc['971-5-6=10'].outside === '10850097156109' && u1.upc['971-5-6=10'].inside === '850097156102' && u1.upc['972-1-1=5'].outside === '' && !u1.upc['971-5-6=10-']
+      && sv.ok && u2.upc['971-5-6=10'].outside === '10850097156116' && u2.upc['971-5-6=10'].outsideFrom === 'edit', { u1, sv, u2 });
+  const { readFileSync: rfUP } = await import('node:fs');
+  const ih = rfUP(fileURLToPath(new URL('../inventory.html', import.meta.url)), 'utf8');
+  check('…the page: a "UPC box / bag" column after Ea/Case (📦 outside · 🛍 inside), loaded for the page in one trip; ✏️ UPC → 2 boxes → 💾 Save (checked first: a warning — a typo in the last digit, a UPC on another part # — asks before saving; managers only; kept in History)',
+    /title="Outside box UPC \/ inside bag UPC[^"]*">UPC box \/ bag<\/th>/.test(ih) && /class="skumgr-upc" data-p="/.test(ih) && /skumgrLoadUpcs\(pageRows\);/.test(ih) && /'\/inventory\/upc-manager\?parts='/.test(ih)
+      && /class="skumgr-upc-edit"/.test(ih) && /if \(\(r\.needsConfirm \|\| \(r\.warn \|\| \[\]\)\.length\) && !confirm\(/.test(ih) && /colspan="11"/.test(ih), null);
+  sq.exec("DELETE FROM upc WHERE sku = '971-5-6=10'; DELETE FROM upc_edit WHERE part = '971-5-6=10'");
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
