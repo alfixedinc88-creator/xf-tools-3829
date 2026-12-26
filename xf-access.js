@@ -350,7 +350,8 @@ document.addEventListener('input', function (e) {
     { key: 'todo', file: 'todo.html', name: '✅ To-Do', needs: 'any sign-in', card: card('todo.html'), tabs: [ // 🗂 its own page since 2026-11-25 (owner); sections Office / Warehouse / Maintenance
       { key: 'office', label: '🧑‍💼 Office', sel: '#td-tab-office' }, { key: 'warehouse', label: '🏭 Warehouse', sel: '#td-tab-warehouse' },
       { key: 'maintenance', label: '🔧 Maintenance', sel: '#td-tab-maintenance' } ], parts: [
-      { key: 'todoadmin', label: '＋ Add / ✏️ Change / 🗑 Remove / 🕘 History (Mgmt / Admin / Owner — the server checks too)', sel: '#xf-todo-admin, #xf-todo .xf-todo-edit, #xf-todo .xf-todo-del' } ] },
+      { key: 'todoadmin', label: '＋ Add / ✏️ Change / 🗑 Remove / 🕘 History (Mgmt / Admin / Owner — the server checks too)', sel: '#xf-todo-admin, #xf-todo .xf-todo-edit, #xf-todo .xf-todo-del' },
+      { key: 'tododoneby', label: '📝 Done by… — put who did it + a note (Admin / Owner — the server checks too)', sel: '#xf-todo .xf-todo-doneby, #xf-todo .td-doneby' } ] },
     { key: 'messenger', file: 'index.html', name: '💬 Messenger', needs: 'any sign-in', card: card("launchApp('messenger')"), tabs: [] },
     { key: 'training', file: 'training.html', name: '🎓 Training', needs: 'any sign-in', card: card('training.html'), tabs: [], parts: [
       { key: 'picker', label: '🧺 Picker Guide', sel: '#modules a.mod[href="#picker"]' },

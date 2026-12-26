@@ -18023,6 +18023,8 @@ async function todoTables(env) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS todo_log (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER, title TEXT, action TEXT, day TEXT, by_user TEXT, at TEXT, detail TEXT)').run();
   // 🗂 Owner (2026-11-25): sections 1. Office 2. Warehouse 3. Maintenance, and the staff who needs to do it (empty = anyone)
   for (const c of ['section TEXT', 'assignee TEXT']) { try { await env.DB.prepare('ALTER TABLE todo_task ADD COLUMN ' + c).run(); } catch (_) {} }
+  // 📝 Owner (2026-12-26): Admin and up put "who did it" + a note — who entered it is kept too
+  for (const c of ['done_note TEXT', 'done_entered_by TEXT']) { try { await env.DB.prepare('ALTER TABLE todo_state ADD COLUMN ' + c).run(); } catch (_) {} }
 }
 const TODO_SECTIONS = ['office', 'warehouse', 'maintenance'];
 const todoSection = v => TODO_SECTIONS.includes(String(v || '').toLowerCase()) ? String(v).toLowerCase() : 'warehouse';
@@ -18030,7 +18032,7 @@ async function todoRoute(request, url, env, session) {
   const J = (o, st) => cors(new Response(JSON.stringify(o), { status: st || 200, headers: { 'Content-Type': 'application/json' } }));
   if (!session) return J({ ok: false, error: 'Sign in' }, 401);
   await todoTables(env);
-  const roles = (session && session.roles) || [], boss = roles.some(r => r === 'mgmt' || r === 'admin' || r === 'owner');
+  const roles = (session && session.roles) || [], boss = roles.some(r => r === 'mgmt' || r === 'admin' || r === 'owner'), admin = roles.some(r => r === 'admin' || r === 'owner');
   const who = String(session.displayName || session.username || '?').slice(0, 40), day = shipTodayKey(), t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
   const list = async () => {
     const tasks = ((await env.DB.prepare('SELECT id, title, notes, kind, sort, created_by, created_at, section, assignee FROM todo_task WHERE active = 1 ORDER BY kind DESC, sort, id').all()).results || []);
@@ -18038,7 +18040,8 @@ async function todoRoute(request, url, env, session) {
     // a finished "to do next" task stays on the list the day it was finished (crossed out), then only in the history
     const out = tasks.map(x => { const s0 = st[x.id + '|' + (x.kind === 'daily' ? day : 'once')] || null;
       return { id: x.id, title: x.title, notes: x.notes || '', kind: x.kind, by: x.created_by, at: x.created_at, section: todoSection(x.section), assignee: x.assignee || '',
-        status: s0 ? s0.status : 'open', takenBy: s0 ? s0.taken_by : null, takenAt: s0 ? s0.taken_at : null, doneBy: s0 ? s0.done_by : null, doneAt: s0 ? s0.done_at : null }; })
+        status: s0 ? s0.status : 'open', takenBy: s0 ? s0.taken_by : null, takenAt: s0 ? s0.taken_at : null, doneBy: s0 ? s0.done_by : null, doneAt: s0 ? s0.done_at : null,
+        doneNote: s0 ? s0.done_note || '' : '', doneEnteredBy: s0 ? s0.done_entered_by || '' : '' }; })
       .filter(x => !(x.kind === 'once' && x.status === 'done' && Date.parse(x.doneAt || 0) < Date.now() - 86400000));
     return out;
   };
@@ -18052,7 +18055,7 @@ async function todoRoute(request, url, env, session) {
     // the staff to pick from when adding (Mgmt and up): every active sign-in's name
     const staff = boss ? (((await env.DB.prepare('SELECT display_name, username FROM cred_users WHERE active = 1 ORDER BY display_name').all().catch(() => ({ results: [] }))).results) || [])
       .map(u => String(u.display_name || u.username || '').trim()).filter((v, i, a) => v && a.indexOf(v) === i) : [];
-    return J({ ok: true, day, boss, me: who, staff, tasks: await list() });
+    return J({ ok: true, day, boss, admin, me: who, staff, tasks: await list() });
   }
   const b = await request.json().catch(() => ({}));
   const rid = t(b._requestId, 80);
@@ -18099,6 +18102,19 @@ async function todoRoute(request, url, env, session) {
     await env.DB.prepare('INSERT INTO todo_state (task_id, day, status, taken_by, taken_at, done_by, done_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(task_id, day) DO UPDATE SET status = excluded.status, done_by = excluded.done_by, done_at = excluded.done_at, taken_by = COALESCE(todo_state.taken_by, excluded.taken_by), taken_at = COALESCE(todo_state.taken_at, excluded.taken_at)')
       .bind(id, d, 'done', who, now, who, now).run();
     await log(id, task.title, 'done', d === 'once' ? '' : d, cur && cur.taken_by && cur.taken_by !== who ? 'taken by ' + cur.taken_by : ''); return done({ ok: true, tasks: await list() });
+  }
+  // 📝 Owner (2026-12-26): "one more button for Admin level and up — put who did it, and a note". Done by the person picked (a staff name), with the
+  // note; who entered it is kept (shown and in 🕘 History). On a task done already it corrects who / the note.
+  if (action === 'doneby') {
+    if (!admin) return done({ ok: false, error: 'Only Admin / Owner can put who did it', status: 403 });
+    const by = t(b.who, 40), note = t(b.note, 600);
+    if (!by) return done({ ok: false, error: 'Pick who did it' });
+    await env.DB.prepare(`INSERT INTO todo_state (task_id, day, status, taken_by, taken_at, done_by, done_at, done_note, done_entered_by) VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(task_id, day) DO UPDATE SET status = 'done', done_by = excluded.done_by, done_at = COALESCE(todo_state.done_at, excluded.done_at), done_note = excluded.done_note, done_entered_by = excluded.done_entered_by,
+      taken_by = COALESCE(todo_state.taken_by, excluded.taken_by), taken_at = COALESCE(todo_state.taken_at, excluded.taken_at)`)
+      .bind(id, d, 'done', by, now, by, now, note, who).run();
+    await log(id, task.title, 'doneby', d === 'once' ? '' : d, 'done by ' + by + (cur && cur.status === 'done' && cur.done_by && cur.done_by !== by ? ' (was ' + cur.done_by + ')' : '') + (note ? ' · 📝 ' + note : ''));
+    return done({ ok: true, tasks: await list() });
   }
   if (action === 'giveback' || action === 'undo') {
     if (action === 'undo' && !boss && !(cur && cur.done_by === who)) return done({ ok: false, error: 'Only the person who finished it (or Mgmt) can undo it', status: 403 });

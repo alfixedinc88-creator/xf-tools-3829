@@ -15323,6 +15323,40 @@ console.log('\n🗂 To-Do: Office / Warehouse / Maintenance tabs; pick the tab a
   sq.exec("DELETE FROM todo_task; DELETE FROM todo_state; DELETE FROM todo_log");
 }
 
+// Owner (2026-12-26): "for 'to-do' tab, I want it to added one more button for admin level up can put 'who done it' and also put the note there".
+console.log('\n📝 To-Do: Admin / Owner put who did it + a note');
+{
+  sq.exec("DELETE FROM todo_task; DELETE FROM todo_state; DELETE FROM todo_log");
+  const pkT = (await (await call('/auth/login', { method: 'POST', body: '{"username":"picker","password":"password1"}' })).json()).token;
+  const P = async (b, tok) => { const r = await call('/todo', { method: 'POST', headers: { 'X-Cred-Token': tok || login.token, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); const d = await r.json(); d._st = r.status; return d; };
+  const G = async tok => (await (await call('/todo', { headers: { 'X-Cred-Token': tok || login.token } })).json());
+  const a = await P({ action: 'add', title: 'Sweep the garage', kind: 'daily' }), b = await P({ action: 'add', title: 'Fix the dock door', kind: 'once', section: 'maintenance' });
+  const L0 = await G(), Lm = await G(mg.token), Lp = await G(pkT);
+  check('the list says who may put "done by" — Admin yes; Mgmt and a picker no', L0.admin === true && Lm.admin === false && Lp.admin === false, { a: L0.admin, m: Lm.admin, p: Lp.admin });
+  const rm = await P({ action: 'doneby', id: a.id, who: 'PK', note: 'x' }, mg.token), rp = await P({ action: 'doneby', id: a.id, who: 'PK', note: 'x' }, pkT), rn = await P({ action: 'doneby', id: a.id, who: '', note: 'x' });
+  check('Mgmt and a picker are refused (403); with no "who" it is refused too; nothing saved', rm._st === 403 && rp._st === 403 && !rn.ok
+    && sq.prepare('SELECT COUNT(*) n FROM todo_state').get().n === 0, { rm, rp, rn });
+  const d1 = await P({ action: 'doneby', id: a.id, who: 'PK', note: 'swept + took out trash', _requestId: 'todo-db-t1' }), d1b = await P({ action: 'doneby', id: a.id, who: 'PK', note: 'swept + took out trash', _requestId: 'todo-db-t1' });
+  const L1 = await G(pkT), x1 = L1.tasks.find(x => x.id === a.id);
+  check('Admin puts "done by PK" + a note on an open task → ✅ done by PK, the note kept, "put in by TS"; everyone sees it; sent twice (same request #) is kept once',
+    d1.ok && x1.status === 'done' && x1.doneBy === 'PK' && x1.doneNote === 'swept + took out trash' && x1.doneEnteredBy === 'TS'
+      && sq.prepare("SELECT COUNT(*) n FROM todo_log WHERE action = 'doneby'").get().n === 1, { d1, d1b, x1 });
+  await P({ action: 'take', id: b.id }, pkT); await P({ action: 'done', id: b.id }, pkT);
+  const d2 = await P({ action: 'doneby', id: b.id, who: 'ZZ', note: 'ZZ did it, PK only pressed done' }), x2 = (await G()).tasks.find(x => x.id === b.id);
+  const lg = await (await call('/todo?log=7', { headers: { 'X-Cred-Token': login.token } })).json(), l2 = (lg.log || []).find(l => l.task_id === b.id && l.action === 'doneby');
+  check('correcting a done one: done by PK → ZZ, kept in 🕘 History ("done by ZZ (was PK) · 📝 note", by TS)',
+    d2.ok && x2.doneBy === 'ZZ' && x2.takenBy === 'PK' && x2.doneNote === 'ZZ did it, PK only pressed done' && l2 && /done by ZZ/.test(l2.detail) && /was PK/.test(l2.detail) && /📝 ZZ did it/.test(l2.detail), { x2, l2 });
+  await P({ action: 'undo', id: b.id }); const x3 = (await G()).tasks.find(x => x.id === b.id);
+  check('↩ Undo clears it (open again, no note)', x3.status === 'open' && !x3.doneNote && !x3.doneBy, x3);
+  const { readFileSync: rfT } = await import('node:fs');
+  const tp = rfT(fileURLToPath(new URL('../todo.html', import.meta.url)), 'utf8'), xa = rfT(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  check('page: 📝 Done by… button for Admin only → pick who + note → 💾 Save (kept on the device with no WiFi); the done line shows "put in by" + 📝 note; 🕘 History names it; in 🧩 Pages & Tabs',
+    /if \(TD\.admin\) btns \+= ' <button type="button" class="td-btn gh xf-todo-doneby"/.test(tp) && /id="xf-todo-db-who"/.test(tp) && /id="xf-todo-db-note"/.test(tp) && /action: 'doneby', id: id, who: who, note: note, _requestId: 'todo-db-'/.test(tp)
+      && /var q = obRead\(\); q\.push\(body\); obWrite\(q\);/.test(tp.slice(tp.indexOf('window.xfTodoDoneBySave'))) && /put in by ' \+ esc\(x\.doneEnteredBy\)/.test(tp) && /'<br>📝 ' \+ esc\(x\.doneNote\)/.test(tp)
+      && /doneby: '📝 put who did'/.test(tp) && /key: 'tododoneby'.*sel: '#xf-todo \.xf-todo-doneby, #xf-todo \.td-doneby'/.test(xa), null);
+  sq.exec("DELETE FROM todo_task; DELETE FROM todo_state; DELETE FROM todo_log");
+}
+
 // Owner (2026-11-25): "Stock Out Shelving — remove the 'scan the box you are putting away', we don't need that here, that's for the Stock In;
 // Stock Out Shelving is only for the stock out".
 console.log('\n📋 The Stock In list (scan the box you are putting away) shows on Stock In only — not on Stock Out Shelving / Big Company');
