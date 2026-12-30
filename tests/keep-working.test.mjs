@@ -13734,7 +13734,7 @@ console.log('\n💲 Profit Check → 💲 Change prices (Amazon): max / min / bu
   // price, it just do $0.03 then what we offer in regular price … same ASIN only have to show up once, when we change one price, it auto change both or all the ASIN listing"
   const { readFileSync: rfP } = await import('node:fs'), pf = rfP(fileURLToPath(new URL('../profit.html', import.meta.url)), 'utf8');
   const code = pf.slice(pf.indexOf('var PX = null, pxPage = 0'), pf.indexOf('async function pxLogLoad()'));
-  const T = new Function('window', 'document', 'esc', 'toast', 'money', 'mcls', 'DATA', 'wapi', 'USER', code + '; return { set: function (p) { PX = p; }, E: PXE, REF: PXREF, STEP: PX_STEP, pxGroups, pxSuggest, pxCheck, pxWantFor, pxLastHtml };')(
+  const T = new Function('window', 'document', 'esc', 'toast', 'money', 'mcls', 'DATA', 'wapi', 'USER', code + '; return { set: function (p) { PX = p; }, E: PXE, REF: PXREF, STEP: PX_STEP, pxGroups, pxSuggest, pxCheck, pxWantFor, pxLastHtml, pxSugsHtml };')(
     {}, { getElementById: () => null }, v => String(v), () => {}, v => '$' + v, () => '', null, async () => ({ ok: true }), null);
   const rows = [{ sku: 'T1', asin: 'B0TEST0001', price: 9.99, fba: false, info: { business: 9.49, min: 8, max: 19, qd: null } },
     { sku: 'T1-FBA', asin: 'B0TEST0001', price: 9.99, fba: true, info: { business: null, min: null, max: 18, qd: null } },
@@ -13742,6 +13742,11 @@ console.log('\n💲 Profit Check → 💲 Change prices (Amazon): max / min / bu
   const G = T.pxGroups(rows); T.set({ rows, groups: G, bigJump: 0.3 });
   const g1 = G.find(g => g.asin === 'B0TEST0001'), g3 = G.find(g => g.asin === 'B0TEST0003');
   const s1 = T.pxSuggest(g1, 75, false), s1b = T.pxSuggest(g1, 75, true), s3 = T.pxSuggest(g3, 75, false);
+  { // Owner (2026-12-30): "I want I am able to change the max and min price too" — the 💡 / ⬆ buttons follow a Max typed in the box at once
+    const before = T.pxSugsHtml(g3); T.E[g3.key] = { max: '20' }; const after = T.pxSugsHtml(g3); delete T.E[g3.key];
+    check('✏️ type a new Max → the 💡 / ⬆ buttons are redrawn with it right away: $5 + 75% stops at the old Max $7.50 "(Max)"; with Max $20 typed → $8.75, no "(Max)"; empty min / max boxes show the number now',
+      /\$7\.50 <span class="px-warn">\(Max\)/.test(before) && /💡 \$8\.75<\/button>/.test(after) && !/💡 [^<]*<span class="px-warn">\(Max\)/.test(after)
+        && /if \(f === 'max'\) \{ var sb = document\.getElementById\('px-sugs-'/.test(pf) && /placeholder="now '/.test(pf), { before, after }); }
   check('one row per ASIN (B0TEST0001 = T1 FBM + T1-FBA together); 💡 suggested = price now + 75%: $9.99 → $17.48 ($17.99 with .99); never above the lowest Maximum ($5 + 75% = $8.75 → stops at Max $7.50)',
     G.length === 2 && g1.rows.length === 2 && s1.price === 17.48 && !s1.capped && s1b.price === 17.99 && s3.price === 7.5 && s3.capped, { G: G.map(g => g.key), s1, s1b, s3 });
   { const st1 = T.pxSuggest(g1, T.STEP, false), st3 = T.pxSuggest(g3, T.STEP, false);

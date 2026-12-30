@@ -864,14 +864,23 @@ function pxCheckHtml(g) {
   return c.bad.map(function (x) { return '<div class="px-bad">❌ ' + esc(x) + '</div>'; }).join('') + c.warn.map(function (x) { return '<div class="px-warn">⚠ ' + esc(x) + '</div>'; }).join('') + c.ok.map(function (x) { return '<div class="px-ok">' + esc(x) + '</div>'; }).join('') + hold;
 }
 function pxVals(g, f) { var v = g.rows.map(function (r) { return f(r); }), s = {}; v.forEach(function (x) { s[x == null ? '—' : pxN(x)] = 1; }); return Object.keys(s).join(' / '); }
+// 💡 / ⬆ buttons of one ASIN — redrawn as soon as a new Max is typed, so "(Max)" always uses the Max in the box
+function pxSugsHtml(g) {
+  if (!pxGReady(g)) return '';
+  var k = esc(JSON.stringify(g.key)), pct = pxPct(), e99 = (document.getElementById('px-99') || {}).checked, sg = pxSuggest(g, pct, e99), st = pxSuggest(g, PX_STEP, e99);
+  return (sg ? '<button type="button" class="btn px-sug" title="The price now + ' + pct + '%' + (sg.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ')">💡 ' + pxN(sg.price) + (sg.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '')
+    + (st ? '<button type="button" class="btn px-step" title="The price now + ' + PX_STEP + '%' + (st.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ',PX_STEP)">⬆ +' + PX_STEP + '% ' + pxN(st.price) + (st.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '');
+}
 window.pxRender = function () {
   var L = pxRows(), pages = Math.max(1, Math.ceil(L.length / PX_PER)); if (pxPage >= pages) pxPage = pages - 1;
   var P = L.slice(pxPage * PX_PER, pxPage * PX_PER + PX_PER), pct = pxPct(), e99 = (document.getElementById('px-99') || {}).checked;
   document.getElementById('px-pageinfo').textContent = L.length + ' ASIN' + (L.length === 1 ? '' : 's') + ' · page ' + (pxPage + 1) + ' of ' + pages;
   if (!PX) return;
   document.getElementById('px-body').innerHTML = !P.length ? '<tr><td colspan="8" class="l muted">' + (PX.rows.length ? 'No listing matches.' : 'Tap ↻ Load Amazon listings.') + '</td></tr>' : P.map(function (g) {
-    var e = PXE[g.key] || {}, rf = PXREF[g.asin], k = esc(JSON.stringify(g.key)), ready = pxGReady(g), sg = ready ? pxSuggest(g, pct, e99) : null, st = ready ? pxSuggest(g, PX_STEP, e99) : null, id = esc(g.key.replace(/[^A-Za-z0-9]/g, '_'));
-    var inp = function (f, v) { return '<input type="number" step="0.01" min="0" id="px-in-' + f + '-' + id + '" value="' + esc(v == null ? '' : v) + '" oninput="pxEdit(' + k + ',\'' + f + '\',this.value)">'; };
+    var e = PXE[g.key] || {}, rf = PXREF[g.asin], k = esc(JSON.stringify(g.key)), ready = pxGReady(g), id = esc(g.key.replace(/[^A-Za-z0-9]/g, '_'));
+    // an empty min / max box shows the listing's number now (grey), so it's clear typing there changes it
+    var ph = function (f) { if (!ready || (f !== 'min' && f !== 'max')) return ''; var v = g.rows.map(function (r) { return r.info[f]; }).filter(function (x) { return x != null; }); return v.length ? ' placeholder="now ' + esc(v.map(function (x) { return (+x).toFixed(2); }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(' / ')) + '"' : ' placeholder="none"'; };
+    var inp = function (f, v) { return '<input type="number" step="0.01" min="0" id="px-in-' + f + '-' + id + '" value="' + esc(v == null ? '' : v) + '"' + ph(f) + ' oninput="pxEdit(' + k + ',\'' + f + '\',this.value)">'; };
     var bizShown = e.business !== '' && e.business != null ? e.business : (e.price !== '' && e.price != null && pxGHasBiz(g) ? pxR2(+e.price - PX_BIZ_GAP).toFixed(2) : '');
     var sold = g.rows.map(function (r) { var pr = pxProfitOf(r.sku); return pr ? pr.units + ' · <span class="' + mcls(pr.perUnit) + '">' + money(pr.perUnit) + '</span>' : ''; }).filter(Boolean).join('<br>');
     var vals = function (lbl, f) { return '<div class="px-sub">' + lbl + ' <b>' + (ready ? pxVals(g, f) : '…') + '</b></div>'; };
@@ -881,8 +890,7 @@ window.pxRender = function () {
       + '<td class="num"><b style="font-size:14px">' + pxVals(g, function (r) { return r.price; }) + '</b>' + vals('business', function (r) { return r.info.business; }) + vals('min', function (r) { return r.info.min; }) + vals('max', function (r) { return r.info.max; }) + '</td>'
       + '<td class="num"><div class="px-sub">was · threshold <b>' + (rf ? pxN(rf.was) + ' · ' + pxN(rf.cpt) : '—') + '</b></div><div class="px-sub">sold · profit/unit</div>' + (sold ? '<div class="px-sub">' + sold + '</div>' : '<div class="px-sub">—</div>') + '</td>'
       + '<td class="l">' + pxLastHtml(g) + '</td>'
-      + '<td class="l px-btns" style="min-width:150px">' + (sg ? '<button type="button" class="btn px-sug" title="The price now + ' + pct + '%' + (sg.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ')">💡 ' + pxN(sg.price) + (sg.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '')
-        + (st ? '<button type="button" class="btn px-step" title="The price now + ' + PX_STEP + '%' + (st.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ',PX_STEP)">⬆ +' + PX_STEP + '% ' + pxN(st.price) + (st.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '') + inp('price', e.price) + '</td>'
+      + '<td class="l px-btns" style="min-width:150px"><span id="px-sugs-' + id + '">' + pxSugsHtml(g) + '</span>' + inp('price', e.price) + '</td>'
       + '<td class="l"><span class="px-lbl">business' + (pxGHasBiz(g) && (e.business === '' || e.business == null) ? ' (auto −$0.03)' : '') + '</span>' + inp('business', bizShown) + '<span class="px-lbl">min</span>' + inp('min', e.min) + '<span class="px-lbl">max</span>' + inp('max', e.max) + '</td>'
       + '<td class="msg" id="px-msg-' + id + '">' + pxCheckHtml(g) + '</td></tr>';
   }).join('');
@@ -897,6 +905,7 @@ window.pxEdit = function (key, f, v) {
   g.rows.forEach(function (r) { delete PXRES[r.sku]; });
   if (v !== '') { PXTICK[key] = true; var ck = document.getElementById('px-ck-' + key.replace(/[^A-Za-z0-9]/g, '_')); if (ck) ck.checked = true; }
   pxRedrawRow(g);
+  if (f === 'max') { var sb = document.getElementById('px-sugs-' + key.replace(/[^A-Za-z0-9]/g, '_')); if (sb) sb.innerHTML = pxSugsHtml(g); }
 };
 window.pxUseSuggest = function (key, pct) {
   var g = PX.groups.find(function (x) { return x.key === key; }), sg = g && pxSuggest(g, pct || pxPct(), (document.getElementById('px-99') || {}).checked); if (!sg) return;
