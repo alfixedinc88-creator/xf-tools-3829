@@ -19656,5 +19656,25 @@ console.log('\n🔢 SKU Mgr: the outside box / inside bag UPC on every row of a 
   sq.exec("DELETE FROM upc WHERE sku = '971-5-6=10'; DELETE FROM upc_edit WHERE part = '971-5-6=10'");
 }
 
+// 🌐 Owner (2026-12-30): "check which listing we lost money, and which make money … SKU Mgr cost … % for the import and
+// container fees … Amazon, eBay, Walmart, Shopify fees … plus the shipping fees … each listing on each market"
+console.log('\n📊 Profit Check — every marketplace: profit per listing adds up');
+{
+  const { buildAll, skuMgrPrices } = await import('../profit-worker/src/all.js');
+  const priceOf = skuMgrPrices([{ part_num: '30-3-4=10X', price: 0.20, updated_at: '2026-10-01' }, { part_num: '30-3-4=100', price: 0.18, updated_at: '2026-11-01' }]);
+  const res = buildAll({ priceOf, alias: {}, fba: new Set(['30-3-4=10X']), settings: { importPct: 30, thinPct: 15 },
+    sales: [{ market: 'amazon', sku: '30-3-4=10X', units: 10, revenue: 129.80 }, { market: 'ebay', sku: '30-3-4=10X', units: 5, revenue: 30.00 },
+      { market: 'walmart', sku: '30-3-4=10X', units: 4, revenue: 52.00 }, { market: 'shopify', sku: 'ZZ-9999', units: 1, revenue: 9.99 }],
+    labels: [{ channel: 'eBay', items: [{ s: '30-3-4=10X', q: 5 }], cost: 12.00 }, { channel: 'Walmart', items: [{ s: '30-3-4=10X', q: 4 }], cost: 7.20 }, { channel: 'Etsy', items: [{ s: '1-1-1', q: 1 }], cost: 4.00 }] });
+  const R = m => res.rows.find(r => r.market === m);
+  check('SKU Mgr $0.20 / piece × 10 pieces × 1.30 import & container; Amazon FBA 15% + $3.50 → profit $49.33 🟢; eBay 13.6% + $0.40 + $12 label → −$1.08 🔴; Walmart 15% + $7.20 label → $26.60; no part # → ⚠ not counted (not $0); labels on listings $19.20 + not matched $4 = $23.20 paid; totals = sum of rows',
+    R('amazon').profit === 49.33 && R('amazon').status === 'good' && R('ebay').profit === -1.08 && R('ebay').status === 'loss' && R('walmart').profit === 26.6
+      && R('shopify').profit === null && R('shopify').status === 'nocost' && res.check.shipping[0] === 23.2 && res.check.shipping[1] === 23.2 && res.unmatchedLabels.total === 4
+      && res.totals.all.profit === 74.85 && res.totals.all.revenue === 221.79 && res.checkOk, { rows: res.rows, totals: res.totals.all, check: res.check });
+  const { readFileSync: rfAL } = await import('node:fs'), ph = rfAL(fileURLToPath(new URL('../profit.html', import.meta.url)), 'utf8');
+  check('…the page: 🌐 every-marketplace table on the 📊 Profit tab (Amazon / eBay / Walmart / Shopify), the import & container % and each marketplace\'s fee rates saved on it; the Amazon order detail kept below',
+    /<div id="pf-all">/.test(ph) && /api\('\/profit\/all\?days=' \+ AL_DAYS\)/.test(ph) && /id="al-imp"/.test(ph) && /importPct: document\.getElementById\('al-imp'\)\.value/.test(ph) && /<div id="pf-amz"/.test(ph) && /id="pf-table"/.test(ph), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
