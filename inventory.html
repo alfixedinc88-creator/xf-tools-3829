@@ -525,6 +525,7 @@ window.invCredLogin = async function() {
 #inv-app .iflash-inner{padding:18px 28px;border-radius:14px;font-size:16px;font-weight:700;color:#fff;box-shadow:0 4px 24px rgba(0,0,0,.15);max-width:85vw;text-align:center}
 #inv-app .iflash.success .iflash-inner{background:var(--green)}
 #inv-app .iflash.error .iflash-inner{background:var(--red)}
+#inv-app .iflash.info .iflash-inner{background:var(--accent)}
 #inv-app .ixfr-mode-btn{flex:1;padding:10px 8px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg3);color:var(--text3);font-size:13px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif;transition:all .15s;min-height:42px}
 #inv-app .ixfr-mode-btn.ixfr-active{border-color:var(--purple);background:var(--purple-bg);color:var(--purple)}
 #inv-app .xfr-cart-item{background:var(--bg3);border:1.5px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px}
@@ -7796,6 +7797,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
       wrap.innerHTML = '<div style="font-size:12px;color:var(--text3);padding:6px 0">Nothing reported out of stock right now.</div>' + pullNote;
       return;
     }
+    setTimeout(_invSoPrefetch, 0); // ⚡ look the items up ahead, so a tap goes on the Pull List at once
     wrap.innerHTML = _invStockoutOpenList.map(function(s, idx) {
       if (invStockoutOnPull(s)) return ''; // on a Pull List → not shown here (owner 2026-10-29)
       var when = '';
@@ -7960,6 +7962,7 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
     // oldest first, FBA bags last, one spot when one spot has them all).
     // The "choose location" list still shows below for "found it".
     var repQty = invStockoutQtyOf(s);
+    invFlash('⏳ Finding the spot for ' + primary + '…', 'info');
     _invLookupWithFallback(primary, fallback, inp, function(d) {
       if (invMode !== 'out') return;
       if (invStockOutDest !== 'shelving') invSwitchTab('stockout');
@@ -8002,10 +8005,31 @@ body.inv-bco[data-bco="print"] #inv-scanprint-card { display:block !important; }
   // actually reported.
   // onDone(d) runs after whichever result is shown (Stock Out Reports use
   // it to auto-pick the spot).
+  // ⚡ Owner (2026-12-30): "the item under the Stock Out Shelving → Stock Out Reports take forever to go to the grab listing". While the
+  // reports list is open, each report's item is looked up ahead (the same lookup a tap does); a tap within 20 s uses it at once, an older
+  // one is asked again (20 s = how long the server keeps the 🔒 held cases too). Used once: the next tap of the same item asks fresh.
+  var _invSoPre = {};
+  function _invSoPreKey(code, sets) { return String(code || '').trim().toUpperCase() + '|' + sets; }
+  function _invSoPrefetch() {
+    if (!_invStockoutListShown || invMode !== 'out' || invStockOutDest !== 'shelving') return;
+    var now = Date.now(), n = 0;
+    Object.keys(_invSoPre).forEach(function(k) { if (now - _invSoPre[k].t >= 20000) delete _invSoPre[k]; });
+    invStockoutWaiting().forEach(function(s) {
+      if (n >= 8 || _invStockoutClickedIds[s.id]) return;
+      var code = (s.binLocation || '').trim() || (s.sku || '').trim(); if (!code) return;
+      var k = _invSoPreKey(code, true); if (_invSoPre[k]) return;
+      n++; var e = _invSoPre[k] = { t: now, p: null };
+      e.p = _invFetchLookupRaw(code, true).catch(function() { if (_invSoPre[k] === e) delete _invSoPre[k]; return null; });
+    });
+  }
+  function _invSoPreTake(code, sets) {
+    var k = _invSoPreKey(code, sets), e = _invSoPre[k]; delete _invSoPre[k];
+    return e && Date.now() - e.t < 20000 ? e.p.then(function(d) { return d || _invFetchLookupRaw(code, sets); }) : null;
+  }
   function _invLookupWithFallback(primaryCode, fallbackCode, searchInp, onDone) {
     var show = function(code, d) { _invRenderLookupResult(code, d); if (onDone) onDone(d); };
     var sets = invMode === 'out' && invStockOutDest === 'shelving' ? true : invMode === 'out' && invStockOutDest === 'company' ? 'hold' : false;
-    _invFetchLookupRaw(primaryCode, sets).then(function(d1) {
+    (_invSoPreTake(primaryCode, sets) || _invFetchLookupRaw(primaryCode, sets)).then(function(d1) {
       if (_invHasRealStock(d1) || !fallbackCode) { show(primaryCode, d1); return; }
       _invFetchLookupRaw(fallbackCode, sets).then(function(d2) {
         if (_invHasRealStock(d2)) {

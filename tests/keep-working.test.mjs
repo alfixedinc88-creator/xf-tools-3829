@@ -19651,5 +19651,25 @@ console.log('\n🔢 SKU Mgr: the outside box / inside bag UPC on every row of a 
   sq.exec("DELETE FROM upc WHERE sku = '971-5-6=10'; DELETE FROM upc_edit WHERE part = '971-5-6=10'");
 }
 
+// Owner (2026-12-30): "the item under the 'stock out shelving' 'stock out reports' take forever to go to the grab listing".
+console.log('\n⚡ Stock Out Reports: the items are looked up ahead, so a tap goes on the Pull List at once');
+{
+  const a = invH.indexOf('var _invSoPre = {};'), z = invH.indexOf('function _invLookupWithFallback(');
+  const f = new Function('ctx', 'with (ctx) {' + invH.slice(a, z) + '; return { pre: _invSoPrefetch, take: _invSoPreTake, cache: _invSoPre }; }');
+  const asked = [], reps = [{ id: 1, binLocation: '61-5-5', sku: '61-5-5=10' }, { id: 2, binLocation: '', sku: '63-5-5=10' }, { id: 3, binLocation: '64-1-1' }];
+  const ctx = { _invStockoutListShown: true, invMode: 'out', invStockOutDest: 'shelving', _invStockoutClickedIds: { 3: true }, Date,
+    invStockoutWaiting: () => reps, _invFetchLookupRaw: (code, sets) => { asked.push(code + '|' + sets); return Promise.resolve({ partNum: code, n: asked.length }); } };
+  const F = f(ctx);
+  F.pre(); F.pre(); // opened, then shown again: each item asked once
+  const first = asked.slice();
+  const d = await F.take('61-5-5', true), again = F.take('61-5-5', true);
+  ctx.invStockOutDest = 'company'; F.cache['X|true'] = { t: Date.now() - 21000, p: Promise.resolve({ old: 1 }) }; const before = asked.length; F.pre();
+  const old = F.take('X', true);
+  check('open list → each waiting report\'s item looked up once (bin, else SKU; a tapped one skipped); the tap uses it (no 2nd ask), used once; older than 20 s → asked fresh; Big Company tab → none',
+    JSON.stringify(first) === JSON.stringify(['61-5-5|true', '63-5-5=10|true']) && d.partNum === '61-5-5' && again === null && asked.length === before && old === null, { first, d, again, asked });
+  check('…the tap uses it (_invLookupWithFallback asks _invSoPreTake first), the list starts it, and the tap says ⏳ Finding the spot right away',
+    /\(_invSoPreTake\(primaryCode, sets\) \|\| _invFetchLookupRaw\(primaryCode, sets\)\)\.then\(function\(d1\)/.test(invH) && /setTimeout\(_invSoPrefetch, 0\)/.test(invH)
+      && /invFlash\('⏳ Finding the spot for ' \+ primary/.test(invH) && /\.iflash\.info \.iflash-inner\{background:var\(--accent\)\}/.test(invH), null);
+}
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);
