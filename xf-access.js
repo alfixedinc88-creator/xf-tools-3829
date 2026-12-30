@@ -472,6 +472,11 @@ document.addEventListener('input', function (e) {
       { key: 'sales', label: '💰 Sales Snapshot', sel: '#ldash-mid-row > div:has(> #ldash-sales-content)' },
       { key: 'invhealth', label: '📋 Inventory Health', sel: '#ldash-app div:has(> #ldash-ih-content)' } ] },
     { key: 'profit', file: 'profit.html', name: '💵 Profit Check', needs: 'Mgmt', card: card('profit.html'), tabs: [
+      // 🌐 Owner (2026-12-30): profit per listing on every marketplace (Amazon, eBay, Walmart, Shopify)
+      { key: 'profittab', label: '📊 Profit', sel: '#pf-tabbtn-profit, #pf-tab-profit', parts: [
+        { key: 'allmkt', label: '🌐 Every marketplace: profit per listing', sel: '#pf-all' },
+        { key: 'allset', label: '⚙ Costs & fees (import & container %, fee rates)', sel: '#al-set' },
+        { key: 'amzdetail', label: '🅰 Amazon order detail', sel: '#pf-amz' } ] },
       // 💲 Owner (2026-11-09): "added that to 'profit check' added one more tab for that"
       { key: 'pricetab', label: '💲 Change prices (Amazon)', sel: '#pf-tabbtn-price, #pf-tab-price', parts: [
         { key: 'priceapply', label: '💾 Change on Amazon (Admin / Owner — the server checks too)', sel: '#px-apply' },
