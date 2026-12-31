@@ -2534,6 +2534,8 @@ body {
       <!-- 📦 Owner (2026-12-03): "customer says the label was scanned … our system shows it was never picked or packed (11/27) — why is it not on
            Not printed?" → it DID print (the Print Log read it), then nobody picked / packed it: listed here, apart from "not printed". -->
       <div id="ps-np-lost" style="font-size:12.5px;margin-top:14px"></div>
+      <!-- 🏷 Owner (2026-12-31): "all the label we buy and somehow we never get it scan on picking and packing must showing here after 1 business day" -->
+      <div id="ps-np-bought" style="font-size:12.5px;margin-top:14px"></div>
     </div>
   </div>
   <div class="ps-panel" id="ps-panel-printlog">
@@ -12659,8 +12661,9 @@ window.psAlWatchReprint = async function(id, btn) {
 var PSNP = { sel: {} };
 window.psNpLoad = async function() {
   var box = document.getElementById('ps-np-list'); if (!box) return;
-  var d = await _psAlFetch('/veeqo/autolabel/print-watch').catch(function(e) { return { ok: false, error: e.message }; });
+  var d = await _psAlFetch('/veeqo/autolabel/print-watch?bought=1').catch(function(e) { return { ok: false, error: e.message }; });
   if (!d || d.ok === false) { box.innerHTML = '<span style="color:var(--red)">✗ ' + _psAlEsc((d && d.error) || 'failed') + '</span>'; return; }
+  if (Array.isArray(d.bought)) PSNP.bought = d.bought;
   _psAlWatchApply(d); PSNP.at = Date.now(); psNpRender();
 };
 function psNpRows() { var age = parseInt((document.getElementById('ps-np-age') || {}).value, 10) || 0, now = Date.now();
@@ -12669,8 +12672,10 @@ window.psNpRender = function() {
   var box = document.getElementById('ps-np-list'), e = _psAlEsc; if (!box) return;
   var all = (window._psAlWatch && window._psAlWatch.missing) || [], L = psNpRows(), b = document.getElementById('ps-np-badge');
   var lost = (window._psAlWatch && window._psAlWatch.lost) || [];
-  if (b) { b.textContent = all.length + lost.length; b.style.display = (all.length + lost.length) ? '' : 'none'; }
+  var bought = PSNP.bought || [];
+  if (b) { b.textContent = all.length + lost.length + bought.length; b.style.display = (all.length + lost.length + bought.length) ? '' : 'none'; }
   if (typeof psNpLostRender === 'function') psNpLostRender(lost);
+  psNpBoughtRender(bought);
   var t = function(x) { return x ? new Date(x).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
   if (!L.length) { box.innerHTML = '<div style="color:var(--green);font-weight:700">✅ Nothing here — every label printed ' + (all.length ? 'that long ago ' : '') + 'was scanned.' + (all.length ? ' <span style="color:var(--text3);font-weight:400">(' + all.length + ' newer ones — change "printed … ago")</span>' : '') + '</div>'; psNpCount(); return; }
   box.innerHTML = L.map(function(l) { var on = !!PSNP.sel[l.id];
@@ -12699,6 +12704,34 @@ window.psNpFix = async function(id) {
   if (window._psAlWatch && window._psAlWatch.missing) window._psAlWatch.missing = window._psAlWatch.missing.filter(function(x) { return x.id !== id; });
   if (window._psAlWatch && window._psAlWatch.lost) window._psAlWatch.lost = window._psAlWatch.lost.filter(function(x) { return x.id !== id; });
   psNpRender(); _psToast('✓ ' + (l.order_number || 'Label') + ' cleared — not printed (on record)', '');
+};
+// 🏷 Every label we bought (any way: Auto Label, by hand in Veeqo, merged, Stamps.com) never scanned at Picking or Packing, its ship day over
+// (owner 2026-12-31) — the lists above only know the 🖨 Printer station's labels. ✓ Fix (by tracking #) takes one off, kept on record.
+function psNpBoughtRender(L) {
+  var box = document.getElementById('ps-np-bought'), e = _psAlEsc; if (!box) return;
+  var d = function(k) { var p = String(k || '').split('-'); return p.length === 3 ? (+p[1]) + '/' + (+p[2]) : k; };
+  box.innerHTML = '<div style="font-size:15px;font-weight:800;color:#B91C1C;margin-bottom:4px">🏷 Bought but never picked or packed' + (L.length ? ' (' + L.length + ')' : '') + '</div>'
+    + '<div style="color:var(--text3);margin-bottom:6px;line-height:1.5">Every label we <b>bought</b> — Auto Label, bought by hand in Veeqo, merged boxes, Stamps.com — that nobody scanned at <b>Picking</b> or <b>Packing</b>, '
+    + '1 business day after its ship day. Labels the 🖨 Printer station printed are in the lists above. Find the package (or cancel the label to get the money back), or tap ✓ Fix to say what happened (kept on record). Last 7 days.</div>'
+    + (!L.length ? '<div style="color:var(--green);font-weight:700">✅ None — every label we bought was picked or packed.</div>'
+      : L.map(function(l) {
+        return '<div class="ps-np-bought-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 4px;border-bottom:1px solid var(--border);background:#FEF2F2">'
+          + '<span style="font-family:var(--mono);font-weight:700">' + e(l.order_number || '(no order #)') + '</span><span>' + e(l.channel || '') + '</span><span>' + e([l.carrier, l.service].filter(Boolean).join(' ')) + '</span>'
+          + '<span style="font-family:var(--mono);color:var(--text3)">' + e(l.tracking || '') + '</span>'
+          + '<span style="color:var(--text3)">bought ' + e(d(l.boughtOn)) + (l.printLog ? ' · ✓ Print Log read it' : ' · not read by the Print Log') + '</span>'
+          + '<span style="color:#B91C1C;font-weight:700">❗ not picked · not packed</span>'
+          + (l.otherScanned && l.otherScanned.length ? '<span style="color:#B45309">another label of this order was scanned (' + e(l.otherScanned.join(', ')) + ') — this one may need cancelling</span>' : '')
+          + '<button type="button" class="ps-np-fix" onclick="psNpBoughtFix(\'' + e(l.tracking) + '\')" title="Found it / shipped another way / cancelled — take it off this list (who / when / why kept)" style="margin-left:auto;padding:4px 10px;border-radius:7px;border:1.5px solid #15803D;background:#fff;color:#15803D;font-weight:800;cursor:pointer">✓ Fix</button></div>';
+      }).join(''));
+}
+window.psNpBoughtFix = async function(tr) {
+  var l = (PSNP.bought || []).find(function(x) { return x.tracking === tr; }); if (!l) return;
+  var why = prompt('✓ Take ' + (l.order_number || l.tracking) + ' off the "Bought but never picked or packed" list?\n\nWhat happened (kept on record):', 'found it — shipped');
+  if (why == null) return;
+  var d = await _psAlFetch('/veeqo/autolabel/print-watch', { method: 'POST', body: { action: 'checked_trk', trackings: [tr], note: String(why || 'checked').slice(0, 200) } }).catch(function(e) { return { ok: false, error: e.message }; });
+  if (!d || d.ok === false) { _psToast('✗ Not cleared — ' + ((d && d.error) || 'try again'), 'err'); return; }
+  PSNP.bought = (PSNP.bought || []).filter(function(x) { return x.tracking !== tr; });
+  psNpRender(); _psToast('✓ ' + (l.order_number || 'Label') + ' cleared (on record)', '');
 };
 // 📦 Printed (the Print Log read it) but never scanned at Picking or Packing, ship day over (owner 2026-12-03) — find the package
 function psNpLostRender(lost) {
@@ -12779,5 +12812,5 @@ window.psAlSlipAdd = async function() {
 };
 </script>
 <script src="shelf-map.js?v=20261107a"></script>
-<script src="xf-access.js?v=20261226a"></script>
+<script src="xf-access.js?v=20261231a"></script>
 </html>

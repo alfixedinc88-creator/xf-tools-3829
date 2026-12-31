@@ -33934,7 +33934,44 @@ async function labelWatchCheck(env, nowMs) {
   // missing between the printer and the box. Listed apart (not "not printed"); ✓ Fix takes it off the same way (who / when / why kept).
   const lost = list.filter(l => l.state === 'picked' && !l.pickAt && !l.packAt && nyKey(now) > l.shipDay && !checked.has(l.id)).map(l => ({ ...l, lost: true }));
   return { settings, hold, inRow, missing, lost, problems: missing.filter(l => l.problem), awaiting: missing.filter(l => !l.problem), waiting: list.filter(l => l.state === 'waiting').length, picked: list.filter(l => l.state === 'picked').length, watched: list.length,
-    later: list.filter(l => l.state === 'later') }; // 📜 Print Log missed it, but Picking / Packing scanned it — history only, no reminder
+    later: list.filter(l => l.state === 'later'), // 📜 Print Log missed it, but Picking / Packing scanned it — history only, no reminder
+    all: list.map(l => ({ id: l.id, tracking: l.tracking })) }; // every station label watched (🏷 bought list leaves these to the lists above)
+}
+// 🏷 Owner (2026-12-31): "all the label we buy and somehow we never get it scanned on picking and packing must show here after 1 business
+// day". The two lists above only know labels the 🖨 Printer station printed; this one is EVERY label bought (Veeqo shipments on Ship Manifest:
+// Auto Label, bought by hand in Veeqo, merged boxes, Stamps.com links) in the last 7 days that was never scanned at Picking or Packing, once
+// its ship day is over (New York; Saturday / Sunday → Monday, so it shows the next business day). Labels the station printed are left to the
+// lists above (never twice); a cancelled label (✕ Cancel label / cancelled order) is not listed; ✓ Fix takes one off (who / when / why kept).
+const LABEL_BOUGHT_DAYS = 7;
+function labelWatchTracks(w) { const s = new Set(); (w && w.all || []).forEach(l => { const t = normalizeShipTracking(String(l.tracking || '')); if (t) s.add(t); }); return s; }
+async function labelBoughtUnscanned(env, nowMs, stationTracks) {
+  const now = nowMs || Date.now(), today = nyKey(now);
+  const addDays = (k, d) => { const [y, m, dd] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + d)).toISOString().slice(0, 10); };
+  const shipDay = k => { const wd = new Date(k + 'T12:00:00Z').getUTCDay(); return wd === 6 ? addDays(k, 2) : wd === 0 ? addDays(k, 1) : k; }; // the date only (no time): Sat → Mon too
+  const from = addDays(today, -LABEL_BOUGHT_DAYS), scanFrom = addDays(from, -1);
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS label_watch_checked_trk (tracking TEXT PRIMARY KEY, by_user TEXT, at TEXT, note TEXT)').run().catch(() => {});
+  const N = t => normalizeShipTracking(String(t || ''));
+  const [man, picks, packs, prints, chk, cancelled] = await Promise.all([
+    d1All(env, `SELECT date, tracking, order_num, channel, carrier, service, uploaded_by FROM ship_manifest_log WHERE date >= ? AND date < ? ORDER BY date DESC, id DESC`, [from, today]).catch(() => []),
+    d1All(env, 'SELECT DISTINCT tracking t, order_num o FROM ship_pick_log WHERE date >= ?', [scanFrom]).catch(() => []),
+    d1All(env, 'SELECT DISTINCT tracking t, order_num o FROM ship_scan_log WHERE date >= ?', [scanFrom]).catch(() => []),
+    d1All(env, 'SELECT DISTINCT tracking t FROM ship_print_log WHERE date >= ?', [scanFrom]).catch(() => []),
+    d1All(env, 'SELECT tracking FROM label_watch_checked_trk').catch(() => []),
+    ebayCancelledTrackings(env).catch(() => new Set()),
+  ]);
+  const scanned = new Set(), scannedOrders = {}, printed = new Set(prints.map(r => N(r.t))), checked = new Set(chk.map(r => N(r.tracking)));
+  [picks, packs].forEach(L => L.forEach(r => { const t = N(r.t); scanned.add(t);
+    String(r.o || '').split('+').map(x => x.trim().toUpperCase()).filter(Boolean).forEach(o => { (scannedOrders[o] = scannedOrders[o] || []).includes(t) || scannedOrders[o].push(t); }); }));
+  const seen = new Set(), out = [];
+  for (const r of man) {
+    const t = N(r.tracking); if (!t || seen.has(t)) continue; seen.add(t);
+    if (scanned.has(t) || (stationTracks && stationTracks.has(t)) || checked.has(t) || cancelled.has(t) || cancelled.has(String(r.tracking || '').trim().toUpperCase())) continue;
+    const sd = shipDay(r.date); if (!(today > sd)) continue; // 1 business day: shows once its ship day is over
+    const other = [].concat(...String(r.order_num || '').split('+').map(x => scannedOrders[x.trim().toUpperCase()] || [])).filter(x => x !== t);
+    out.push({ tracking: r.tracking, order_number: r.order_num || '', channel: r.channel || '', carrier: r.carrier || '', service: r.service || '', boughtOn: r.date, shipDay: sd,
+      source: r.uploaded_by || '', printLog: printed.has(t), otherScanned: [...new Set(other)].slice(0, 3) });
+  }
+  return out;
 }
 // 🖨 Labels bought but not printed: how many wait, since when, when the last one printed, and when the printer
 // station last checked in (label_station_tick, every minute) / last asked for labels to print (label_station_seen).
@@ -37727,7 +37764,10 @@ async function handleAutolabelRoute(path, method, url, request, env, session) {
     // ?station=1 → the 🖨 Printer station's minute check: remember it (owner 2026-10-11: "since 3 pm labels bought but
     // nothing printed, and nothing told us why") so every manager's bar can say what is wrong.
     if (url.searchParams.get('station') === '1') await autolabelSetKey(env, 'label_station_tick', JSON.stringify({ at: new Date().toISOString(), by: String((session && (session.displayName || session.username)) || '').slice(0, 40) })).catch(() => {});
-    return veeqoResp({ ok: true, ...(await labelWatchRun(env)), printWait: await labelPrintWait(env) });
+    const w = await labelWatchRun(env);
+    const bought = url.searchParams.get('bought') !== '1' ? undefined : await labelBoughtUnscanned(env, null, labelWatchTracks(w)).catch(e => { console.error('[label bought]', e.message); return []; });
+    const { all: _all, ...wOut } = w; // the station list's trackings are only for leaving them out above, not sent
+    return veeqoResp({ ok: true, ...wOut, bought, printWait: await labelPrintWait(env) });
   }
   // POST { action: 'release' | 'checked' | 'settings', ids, note, on, n }
   if (path === '/veeqo/autolabel/print-watch' && method === 'POST') {
@@ -37756,6 +37796,18 @@ async function handleAutolabelRoute(path, method, url, request, env, session) {
         await autolabelLog(env, { action: 'print_watch_checked', customer: who, orderNumber: r ? r.order_number : '', tracking: r ? r.tracking : '',
           reason: `✓ Not-picked-up label checked by ${who || '?'}` + (note ? ': ' + note : '') });
       }
+    } else if (b.action === 'checked_trk') {
+      // 🏷 a bought label (not the station's) off the list: by tracking # (who / when / why kept)
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS label_watch_checked_trk (tracking TEXT PRIMARY KEY, by_user TEXT, at TEXT, note TEXT)').run().catch(() => {});
+      const trs = (Array.isArray(b.trackings) ? b.trackings : []).map(x => normalizeShipTracking(String(x || ''))).filter(Boolean).slice(0, 200);
+      if (!trs.length) return veeqoResp({ ok: false, error: 'No tracking #' }, 400);
+      const note = String(b.note || '').slice(0, 200);
+      for (const t of trs) {
+        await d1Run(env, 'INSERT INTO label_watch_checked_trk (tracking, by_user, at, note) VALUES (?,?,?,?) ON CONFLICT(tracking) DO UPDATE SET by_user=excluded.by_user, at=excluded.at, note=excluded.note', [t, who, now, note]);
+        const r = await d1First(env, 'SELECT order_num FROM ship_manifest_log WHERE UPPER(tracking) = ? ORDER BY id DESC LIMIT 1', [t]).catch(() => null);
+        await autolabelLog(env, { action: 'print_watch_checked', customer: who, orderNumber: r ? r.order_num || '' : '', tracking: t,
+          reason: `✓ Bought label never picked / packed — checked by ${who || '?'}` + (note ? ': ' + note : '') });
+      }
     } else if (b.action === 'checked_all') {
       // 🩺 Owner (2026-10-12): "I already fixed it — clear that error so it can't stop the auto print". Every label on the
       // not-picked-up list right now → checked (who / when / note), one line each in the log.
@@ -37770,7 +37822,9 @@ async function handleAutolabelRoute(path, method, url, request, env, session) {
       await autolabelSetKey(env, LABEL_WATCH_KEY, JSON.stringify(next));
       await autolabelLog(env, { action: 'config', customer: who, reason: `Print watch ${next.on ? 'ON' : 'OFF'} · hold after ${next.n} in a row (${who || '?'})` });
     } else return veeqoResp({ ok: false, error: 'unknown action' }, 400);
-    return veeqoResp({ ok: true, ...(await labelWatchRun(env)) });
+    const w = await labelWatchRun(env);
+    const { all: _all, ...wOut } = w;
+    return veeqoResp({ ok: true, ...wOut, bought: b.bought ? await labelBoughtUnscanned(env, null, labelWatchTracks(w)).catch(() => []) : undefined });
   }
 
   if (path === '/veeqo/autolabel/log' && method === 'GET') {

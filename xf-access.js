@@ -336,7 +336,8 @@ document.addEventListener('input', function (e) {
         { key: 'npprint', label: '🖨 Print selected', sel: '#ps-np-print' },
         { key: 'npkick', label: '🖨 Labels not printing? Tap — print again (big button on the printer station computer)', sel: '.ps-al-kick' },
         { key: 'npfix', label: '✓ Fix — no print (cancelled in Veeqo: clear it off the list, kept on record)', sel: '.ps-np-fix' },
-        { key: 'nplost', label: '📦 Printed but never picked or packed (ship day over)', sel: '#ps-np-lost' } ] },
+        { key: 'nplost', label: '📦 Printed but never picked or packed (ship day over)', sel: '#ps-np-lost' },
+        { key: 'npbought', label: '🏷 Bought (any way) but never picked or packed (1 business day)', sel: '#ps-np-bought' } ] },
       { key: 'printlog', label: '🖨️ Print Log', sel: '#ps-tab-printlog', parts: [
         { key: 'operator', label: 'Printing-as name', sel: '#ps-panel-printlog > .ps-card:has(#ps-pl-operator-display)' },
         { key: 'stats', label: 'Printed Today / UPS / USPS', sel: '#ps-panel-printlog > div:has(#ps-pl-count)' },

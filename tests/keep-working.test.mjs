@@ -16635,6 +16635,52 @@ console.log('\n📦 Not printed? tab: labels printed (Print Log read) but never 
   ['label_print_queue', 'label_print_batch', 'ship_print_log', 'label_watch_checked'].forEach(t => sq.prepare('DELETE FROM ' + t).run());
 }
 
+// Owner (2026-12-31): "for this 'not printed' … I want all the label we buy and somehow we never get it scan on picking and packing must
+// showing here after 1 business day" → 🏷 Bought but never picked or packed: every label on Ship Manifest (any way bought), not only the station's.
+console.log('\n🏷 Not printed? tab: every label we bought, never picked or packed, 1 business day after its ship day → listed');
+{
+  await get('/veeqo/autolabel/labels?status=new&limit=1'); await get('/ship/scans?date=2000-01-01').catch(() => {});
+  ['label_print_queue', 'label_print_batch', 'label_watch_checked'].forEach(t => { try { sq.prepare('DELETE FROM ' + t).run(); } catch (_) {} }); // (the shipping logs are kept: later checks use them; only BL- rows are judged)
+  const ny = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), today = ny(Date.now());
+  let k = 2, D; for (; k < 7; k++) { D = ny(Date.now() - k * 86400000); const wd = new Date(D + 'T12:00:00Z').getUTCDay(); if (wd >= 1 && wd <= 5) break; } // a weekday 2+ days ago
+  const T = n => '9400111206213' + String(n).padStart(9, '0');
+  const man = (n, order, date, by) => sq.prepare("INSERT INTO ship_manifest_log (date, tracking, order_num, channel, carrier, service, uploaded_by, reconcile_status) VALUES (?,?,?,?,?,?,?,?)").run(date, T(n), order, 'Walmart', 'USPS', 'Ground Advantage', by || 'veeqo-sync', 'Pending');
+  man(1, 'BL-1', D); man(2, 'BL-2', D); man(3, 'BL-3', D); man(4, 'BL-4', D); man(5, 'BL-5', D); man(6, 'BL-6', today); man(7, 'BL-7', D); man(8, 'BL-7', D, 'autolabel-merge');
+  const scan = (tb, n, order) => sq.prepare(`INSERT INTO ${tb} (date, timestamp, tracking, carrier, initials, order_num) VALUES (?,?,?,?,?,?)`).run(D, D + 'T15:00:00.000Z', T(n), 'USPS', 'PK', order);
+  scan('ship_pick_log', 2, 'BL-2'); scan('ship_scan_log', 3, 'BL-3'); scan('ship_scan_log', 8, 'BL-7');
+  sq.prepare("INSERT INTO ship_print_log (date, timestamp, tracking, carrier, source) VALUES (?,?,?,?,?)").run(D, D + 'T14:00:00.000Z', T(1), 'USPS', 'auto');
+  sq.prepare("INSERT INTO ship_cancel_label_log (date, timestamp, tracking, order_num, carrier, canceled_by) VALUES (?,?,?,?,?,?)").run(D, D + 'T16:00:00.000Z', T(5), 'BL-5', 'USPS', 'TS');
+  // BL-4 went through the 🖨 Printer station → its own lists above (never twice)
+  const id4 = Number(sq.prepare("INSERT INTO label_print_queue (order_id, alloc_id, order_number, channel, tracking, carrier, service, source, created_at, printed_at, printed_by, print_count, items) VALUES (4,4,'BL-4','Walmart',?,'USPS','Ground','{}',?,?,'ST',1,'[]')")
+    .run(T(4), new Date(Date.now() - k * 86400000).toISOString(), new Date(Date.now() - k * 86400000).toISOString()).lastInsertRowid);
+  sq.prepare("INSERT OR REPLACE INTO app_config (key, value) VALUES ('label_print_watch_start', ?)").run(new Date(Date.now() - 8 * 86400000).toISOString());
+  sq.prepare('INSERT INTO label_print_batch (ts, day, by_user, source, count, label_ids) VALUES (?,?,?,?,?,?)').run(new Date(Date.now() - k * 86400000).toISOString(), D, 'ST', 'printer station', 1, JSON.stringify([id4]));
+  let w = await get('/veeqo/autolabel/print-watch?bought=1');
+  const B = (w.bought || []).filter(l => /^BL-/.test(l.order_number)), ord = B.map(l => l.order_number).sort().join();
+  const b1 = B.find(l => l.order_number === 'BL-1'), b7 = B.find(l => l.order_number === 'BL-7');
+  check('bought ' + D + ': BL-1 (never scanned) + BL-7 (its 2nd box packed, this one not) listed; BL-2 picked, BL-3 packed, BL-5 label cancelled, BL-6 bought today (ship day not over), BL-4 the station\'s (lists above) → not',
+    w.ok && ord === 'BL-1,BL-7' && b1.printLog === true && b1.tracking === T(1) && b1.boughtOn === D && b7.printLog === false && b7.otherScanned.join() === T(8)
+      && !(w.missing || []).concat(w.lost || []).some(l => l.order_number === 'BL-1'), { ord, B });
+  const plain = await get('/veeqo/autolabel/print-watch'), st = await get('/veeqo/autolabel/print-watch?station=1');
+  check('…only the Not printed? tab asks for it (?bought=1): the banner and the printer station\'s minute check don\'t; the station\'s own list is not sent', plain.bought === undefined && st.bought === undefined && w.all === undefined && plain.all === undefined, null);
+  const bad = await post('/veeqo/autolabel/print-watch', { action: 'checked_trk', trackings: [] });
+  const fx = await post('/veeqo/autolabel/print-watch', { action: 'checked_trk', trackings: [' ' + T(1).toLowerCase() + ' '], note: 'found it — shipped', bought: true });
+  check('…✓ Fix on BL-1 (by tracking #) → off the list, who / why in the Auto Label log; BL-7 stays; no tracking # → refused',
+    bad.ok === false && fx.ok && (fx.bought || []).filter(l => /^BL-/.test(l.order_number)).map(l => l.order_number).join() === 'BL-7'
+      && sq.prepare("SELECT COUNT(*) n FROM autolabel_log WHERE action='print_watch_checked' AND order_number='BL-1' AND reason LIKE '%Bought label never picked / packed%found it — shipped%'").get().n === 1, fx.bought);
+  const { readFileSync: rfBL } = await import('node:fs');
+  const ph = rfBL(fileURLToPath(new URL('../packship.html', import.meta.url)), 'utf8'), xa = rfBL(fileURLToPath(new URL('../xf-access.js', import.meta.url)), 'utf8');
+  const src = ph.slice(ph.indexOf('function psNpBoughtRender(L)'), ph.indexOf('window.psNpBoughtFix'));
+  const el = { innerHTML: '' };
+  new Function('document', '_psAlEsc', src + '; psNpBoughtRender(' + JSON.stringify(B) + ');')({ getElementById: () => el }, v => String(v));
+  check('…the tab: "🏷 Bought but never picked or packed (2)" — order, tracking, bought date, Print Log read or not, "another label of this order was scanned", ✓ Fix; counted in the tab badge; in 🧩 Pages & Tabs',
+    /🏷 Bought but never picked or packed \(2\)/.test(el.innerHTML) && el.innerHTML.includes(T(1)) && /✓ Print Log read it/.test(el.innerHTML) && /another label of this order was scanned/.test(el.innerHTML)
+      && el.innerHTML.includes("psNpBoughtFix('" + T(7) + "')") && /print-watch\?bought=1/.test(ph) && /all\.length \+ lost\.length \+ bought\.length/.test(ph) && /id="ps-np-bought"/.test(ph)
+      && /key: 'npbought'[^\n]*sel: '#ps-np-bought'/.test(xa), el.innerHTML.slice(0, 300));
+  ['label_print_queue', 'label_print_batch', 'label_watch_checked', 'label_watch_checked_trk'].forEach(t => { try { sq.prepare('DELETE FROM ' + t).run(); } catch (_) {} });
+  ['ship_manifest_log', 'ship_pick_log', 'ship_scan_log', 'ship_print_log', 'ship_cancel_label_log'].forEach(t => sq.prepare(`DELETE FROM ${t} WHERE tracking LIKE '9400111206213%'`).run());
+}
+
 // ➕ Owner (2026-12-03, Reorder → Import check: read from lines 4,499 boxes · 335,428 pcs · 61,317 units, saved 4,498 · 335,128 · 61,257 — "why the read
 // from lines and saved is not match?"): the same part # twice on one pallet replaced the 1st line. Every line counted once, added together.
 {
