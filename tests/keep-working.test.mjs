@@ -13734,7 +13734,7 @@ console.log('\n💲 Profit Check → 💲 Change prices (Amazon): max / min / bu
   // price, it just do $0.03 then what we offer in regular price … same ASIN only have to show up once, when we change one price, it auto change both or all the ASIN listing"
   const { readFileSync: rfP } = await import('node:fs'), pf = rfP(fileURLToPath(new URL('../profit.html', import.meta.url)), 'utf8');
   const code = pf.slice(pf.indexOf('var PX = null, pxPage = 0'), pf.indexOf('async function pxLogLoad()'));
-  const T = new Function('window', 'document', 'esc', 'toast', 'money', 'mcls', 'DATA', 'wapi', 'USER', code + '; return { set: function (p) { PX = p; }, E: PXE, REF: PXREF, STEP: PX_STEP, pxGroups, pxSuggest, pxCheck, pxWantFor, pxLastHtml };')(
+  const T = new Function('window', 'document', 'esc', 'toast', 'money', 'mcls', 'DATA', 'wapi', 'USER', code + '; return { set: function (p) { PX = p; }, E: PXE, REF: PXREF, STEP: PX_STEP, pxGroups, pxSuggest, pxCheck, pxWantFor, pxLastHtml, pxSugsHtml };')(
     {}, { getElementById: () => null }, v => String(v), () => {}, v => '$' + v, () => '', null, async () => ({ ok: true }), null);
   const rows = [{ sku: 'T1', asin: 'B0TEST0001', price: 9.99, fba: false, info: { business: 9.49, min: 8, max: 19, qd: null } },
     { sku: 'T1-FBA', asin: 'B0TEST0001', price: 9.99, fba: true, info: { business: null, min: null, max: 18, qd: null } },
@@ -13742,6 +13742,11 @@ console.log('\n💲 Profit Check → 💲 Change prices (Amazon): max / min / bu
   const G = T.pxGroups(rows); T.set({ rows, groups: G, bigJump: 0.3 });
   const g1 = G.find(g => g.asin === 'B0TEST0001'), g3 = G.find(g => g.asin === 'B0TEST0003');
   const s1 = T.pxSuggest(g1, 75, false), s1b = T.pxSuggest(g1, 75, true), s3 = T.pxSuggest(g3, 75, false);
+  { // Owner (2026-12-30): "I want I am able to change the max and min price too" — the 💡 / ⬆ buttons follow a Max typed in the box at once
+    const before = T.pxSugsHtml(g3); T.E[g3.key] = { max: '20' }; const after = T.pxSugsHtml(g3); delete T.E[g3.key];
+    check('✏️ type a new Max → the 💡 / ⬆ buttons are redrawn with it right away: $5 + 75% stops at the old Max $7.50 "(Max)"; with Max $20 typed → $8.75, no "(Max)"; empty min / max boxes show the number now',
+      /\$7\.50 <span class="px-warn">\(Max\)/.test(before) && /💡 \$8\.75<\/button>/.test(after) && !/💡 [^<]*<span class="px-warn">\(Max\)/.test(after)
+        && /if \(f === 'max'\) \{ var sb = document\.getElementById\('px-sugs-'/.test(pf) && /placeholder="now '/.test(pf), { before, after }); }
   check('one row per ASIN (B0TEST0001 = T1 FBM + T1-FBA together); 💡 suggested = price now + 75%: $9.99 → $17.48 ($17.99 with .99); never above the lowest Maximum ($5 + 75% = $8.75 → stops at Max $7.50)',
     G.length === 2 && g1.rows.length === 2 && s1.price === 17.48 && !s1.capped && s1b.price === 17.99 && s3.price === 7.5 && s3.capped, { G: G.map(g => g.key), s1, s1b, s3 });
   { const st1 = T.pxSuggest(g1, T.STEP, false), st3 = T.pxSuggest(g3, T.STEP, false);
@@ -19671,5 +19676,26 @@ console.log('\n⚡ Stock Out Reports: the items are looked up ahead, so a tap go
     /\(_invSoPreTake\(primaryCode, sets\) \|\| _invFetchLookupRaw\(primaryCode, sets\)\)\.then\(function\(d1\)/.test(invH) && /setTimeout\(_invSoPrefetch, 0\)/.test(invH)
       && /invFlash\('⏳ Finding the spot for ' \+ primary/.test(invH) && /\.iflash\.info \.iflash-inner\{background:var\(--accent\)\}/.test(invH), null);
 }
+
+// 🌐 Owner (2026-12-30): "check which listing we lost money, and which make money … SKU Mgr cost … % for the import and
+// container fees … Amazon, eBay, Walmart, Shopify fees … plus the shipping fees … each listing on each market"
+console.log('\n📊 Profit Check — every marketplace: profit per listing adds up');
+{
+  const { buildAll, skuMgrPrices } = await import('../profit-worker/src/all.js');
+  const priceOf = skuMgrPrices([{ part_num: '30-3-4=10X', price: 0.20, updated_at: '2026-10-01' }, { part_num: '30-3-4=100', price: 0.18, updated_at: '2026-11-01' }]);
+  const res = buildAll({ priceOf, alias: {}, fba: new Set(['30-3-4=10X']), settings: { importPct: 30, thinPct: 15 },
+    sales: [{ market: 'amazon', sku: '30-3-4=10X', units: 10, revenue: 129.80 }, { market: 'ebay', sku: '30-3-4=10X', units: 5, revenue: 30.00 },
+      { market: 'walmart', sku: '30-3-4=10X', units: 4, revenue: 52.00 }, { market: 'shopify', sku: 'ZZ-9999', units: 1, revenue: 9.99 }],
+    labels: [{ channel: 'eBay', items: [{ s: '30-3-4=10X', q: 5 }], cost: 12.00 }, { channel: 'Walmart', items: [{ s: '30-3-4=10X', q: 4 }], cost: 7.20 }, { channel: 'Etsy', items: [{ s: '1-1-1', q: 1 }], cost: 4.00 }] });
+  const R = m => res.rows.find(r => r.market === m);
+  check('SKU Mgr $0.20 / piece × 10 pieces × 1.30 import & container; Amazon FBA 15% + $3.50 → profit $49.33 🟢; eBay 13.6% + $0.40 + $12 label → −$1.08 🔴; Walmart 15% + $7.20 label → $26.60; no part # → ⚠ not counted (not $0); labels on listings $19.20 + not matched $4 = $23.20 paid; totals = sum of rows',
+    R('amazon').profit === 49.33 && R('amazon').status === 'good' && R('ebay').profit === -1.08 && R('ebay').status === 'loss' && R('walmart').profit === 26.6
+      && R('shopify').profit === null && R('shopify').status === 'nocost' && res.check.shipping[0] === 23.2 && res.check.shipping[1] === 23.2 && res.unmatchedLabels.total === 4
+      && res.totals.all.profit === 74.85 && res.totals.all.revenue === 221.79 && res.checkOk, { rows: res.rows, totals: res.totals.all, check: res.check });
+  const { readFileSync: rfAL } = await import('node:fs'), ph = rfAL(fileURLToPath(new URL('../profit.html', import.meta.url)), 'utf8');
+  check('…the page: 🌐 every-marketplace table on the 📊 Profit tab (Amazon / eBay / Walmart / Shopify), the import & container % and each marketplace\'s fee rates saved on it; the Amazon order detail kept below',
+    /<div id="pf-all">/.test(ph) && /api\('\/profit\/all\?days=' \+ AL_DAYS\)/.test(ph) && /id="al-imp"/.test(ph) && /importPct: document\.getElementById\('al-imp'\)\.value/.test(ph) && /<div id="pf-amz"/.test(ph) && /id="pf-table"/.test(ph), null);
+}
+
 console.log('\n' + (failed ? '❌ ' + failed + ' check(s) FAILED' : '✅ all ' + passed + ' checks passed') + '\n');
 process.exit(failed ? 1 : 0);

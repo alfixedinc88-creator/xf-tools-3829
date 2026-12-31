@@ -138,6 +138,53 @@ tr.px-chg td { background:#fffbea; }
     <!-- 💲 Owner (2026-11-09): "added that to 'profit check' added one more tab for that" -->
     <div class="pftabs" id="pf-tabs"><button type="button" id="pf-tabbtn-profit" class="on" onclick="pfTab('profit')">📊 Profit</button><button type="button" id="pf-tabbtn-price" onclick="pfTab('price')">💲 Change prices</button><button type="button" id="pf-tabbtn-sdwa" onclick="pfTab('sdwa')">🚰 Drinking water (Amazon)</button></div>
     <div id="pf-tab-profit">
+    <!-- 🌐 Owner (2026-12-30): "check which listing we lost money, and which make money … SKU Mgr cost … % for the cost of
+         the import and container fees … all the Amazon, eBay, Walmart, Shopify fees … plus the shipping fees … each listing on
+         each market … so we can work one by one to see which one we increase price or not" -->
+    <div id="pf-all">
+      <div class="note blue" style="margin-bottom:14px">
+        <b>🌐 Every listing on every marketplace: do we make or lose money?</b>
+        For each listing: what it sold for − the marketplace's fees − the shipping labels we paid − the product cost
+        (SKU Mgr price per piece × pieces, + <b id="al-imp-lbl">0</b>% import &amp; container).
+        <span class="pill loss">Red</span> = losing money, <span class="pill thin">Yellow</span> = under <b id="al-thin-lbl">15</b>% margin, <span class="pill good">Green</span> = good.
+        Worst first. Click a row to see how it was worked out. This only reads; it never changes a price.
+      </div>
+      <div class="controls">
+        <div class="seg" id="al-days"><button data-d="30" class="on" onclick="alSetDays(30)">Last 30 days</button><button data-d="90" onclick="alSetDays(90)">Last 90 days</button></div>
+        <div class="seg" id="al-mkts"><button data-m="" class="on" onclick="alSetMkt('')">All</button><button data-m="amazon" onclick="alSetMkt('amazon')">Amazon</button><button data-m="ebay" onclick="alSetMkt('ebay')">eBay</button><button data-m="walmart" onclick="alSetMkt('walmart')">Walmart</button><button data-m="shopify" onclick="alSetMkt('shopify')">Shopify</button></div>
+        <input id="al-search" type="text" placeholder="Search SKU or part # (e.g. 30-3-4)" oninput="alRender()">
+        <select id="al-filter" onchange="alRender()">
+          <option value="">All listings</option><option value="loss">🔴 Losing money</option><option value="thin">🟡 Thin margin</option>
+          <option value="good">🟢 Good</option><option value="nocost">⚠ No cost on file</option>
+        </select>
+        <span id="al-status" class="muted"></span>
+      </div>
+      <div class="cards" id="al-cards"></div>
+      <div class="notes" id="al-notes"></div>
+      <div class="tablewrap">
+        <table id="al-table">
+          <thead><tr>
+            <th class="l" data-k="status">Status</th><th class="l" data-k="market">Market</th><th class="l" data-k="sku">SKU</th>
+            <th data-k="units">Units</th><th data-k="revenue">Sold for</th><th data-k="fees">Fees</th><th data-k="shipping">Shipping</th>
+            <th data-k="cost">Product cost</th><th data-k="profit">Profit</th><th data-k="perUnit">Profit / unit</th><th data-k="margin">Margin %</th>
+          </tr></thead>
+          <tbody id="al-body"><tr><td colspan="11" class="l muted">Loading…</td></tr></tbody>
+          <tfoot id="al-foot"></tfoot>
+        </table>
+      </div>
+      <div class="panel" id="al-set">
+        <h3>⚙ Costs &amp; fees used above</h3>
+        <div class="controls" style="margin-bottom:8px">
+          <label><b>Import &amp; container</b> + <input id="al-imp" type="number" min="0" max="300" step="0.5" style="width:80px"> % on top of the SKU Mgr cost</label>
+          <label>Thin margin under <input id="al-thin" type="number" min="0" max="90" step="1" style="width:70px"> %</label>
+        </div>
+        <div style="overflow:auto"><table class="mini" id="al-fees"></table></div>
+        <div class="controls" style="margin-top:8px"><button class="btn btn-primary" onclick="alSaveSettings()">Save</button><span class="muted" id="al-set-note"></span></div>
+      </div>
+    </div>
+
+    <div id="pf-amz" style="margin-top:22px">
+    <h3 style="margin:0 0 10px">🅰 Amazon order detail <span class="muted" style="font-weight:400">(Amazon's real fees per order: needs the Amazon keys on the profit worker)</span></h3>
     <div class="note blue" style="margin-bottom:14px">
       <b>Do we make or lose money on each listing?</b> Amazon only for now. For every listing: what the buyer paid,
       minus Amazon's fees, minus the shipping label (FBM orders), minus what the product cost us.
@@ -212,6 +259,7 @@ tr.px-chg td { background:#fffbea; }
       </div>
       <details><summary class="muted" style="cursor:pointer">History (who pulled data / changed settings)</summary><div id="pf-log" class="muted" style="margin-top:6px"></div></details>
     </div>
+    </div><!-- /pf-amz -->
     </div>
     <div id="pf-tab-price" style="display:none">
       <div class="note yellow" id="px-rules" style="margin-bottom:12px">
@@ -360,6 +408,7 @@ window.pfLogin = async function () {
 function openApp() {
   document.getElementById('pf-login').style.display = 'none';
   document.getElementById('pf-app').style.display = 'flex';
+  alLoad();
   load();
 }
 
@@ -593,6 +642,102 @@ function renderSync() {
 
 // ── 💲 Change prices (owner 2026-11-09) — Amazon. Reads / writes through the main worker (it has the Amazon seller account), the server
 // checks every number again before anything is sent, and keeps who / when / old → new.
+
+// ═══ 🌐 Every marketplace (owner 2026-12-30) — reads /profit/all, renders, saves the import % and fee rates ═══
+var AL = null, AL_DAYS = 30, AL_MKT = '', AL_SORT = { k: null, dir: 1 }, AL_OPEN = null;
+var AL_NAME = { amazon: 'Amazon', ebay: 'eBay', walmart: 'Walmart', shopify: 'Shopify' };
+var AL_FEE_COLS = [['pct', '% of the sale'], ['perUnit', '$ per unit sold'], ['fbaPerUnit', 'FBA fee $ per unit (FBA listings)']];
+window.alSetDays = function (d) { AL_DAYS = d; AL_OPEN = null; document.querySelectorAll('#al-days button').forEach(function (b) { b.classList.toggle('on', +b.dataset.d === d); }); alLoad(); };
+window.alSetMkt = function (m) { AL_MKT = m; document.querySelectorAll('#al-mkts button').forEach(function (b) { b.classList.toggle('on', b.dataset.m === m); }); alRender(); };
+async function alLoad() {
+  var st = document.getElementById('al-status'); st.textContent = 'Loading…';
+  try { AL = await api('/profit/all?days=' + AL_DAYS); st.textContent = ''; alSettingsForm(); alRender(); }
+  catch (e) { st.textContent = ''; document.getElementById('al-body').innerHTML = '<tr><td colspan="11" class="l neg">⚠ ' + esc(e.message) + '</td></tr>'; }
+}
+function alSettingsForm() {
+  var s = AL.settingsSaved || {}, f = s.fees || {};
+  document.getElementById('al-imp').value = s.importPct != null ? s.importPct : 0; document.getElementById('al-imp-lbl').textContent = s.importPct || 0;
+  document.getElementById('al-thin').value = s.thinPct != null ? s.thinPct : 15; document.getElementById('al-thin-lbl').textContent = s.thinPct != null ? s.thinPct : 15;
+  document.getElementById('al-fees').innerHTML = '<tr><th class="l">Marketplace</th>' + AL_FEE_COLS.map(function (c) { return '<th>' + c[1] + '</th>'; }).join('') + '</tr>'
+    + Object.keys(AL_NAME).map(function (m) { return '<tr><td class="l"><b>' + AL_NAME[m] + '</b></td>' + AL_FEE_COLS.map(function (c) {
+      return (f[m] || {})[c[0]] == null ? '<td class="muted">—</td>' : '<td><input type="number" min="0" step="0.01" style="width:80px" id="al-fee-' + m + '-' + c[0] + '" value="' + esc(f[m][c[0]]) + '"></td>'; }).join('') + '</tr>'; }).join('');
+  document.getElementById('al-set-note').innerHTML = (!s.importPctChosen ? ' ⚠ Import &amp; container is 0% until you type your % and Save.' : '')
+    + (!s.feesChosen ? ' ⚠ Fee rates are starting values: check them and Save.' : '');
+}
+window.alSaveSettings = async function () {
+  var fees = {}; Object.keys(AL_NAME).forEach(function (m) { fees[m] = {}; AL_FEE_COLS.forEach(function (c) { var el = document.getElementById('al-fee-' + m + '-' + c[0]); if (el) fees[m][c[0]] = el.value; }); });
+  try {
+    var d = await api('/profit/settings', { method: 'POST', body: JSON.stringify({ importPct: document.getElementById('al-imp').value, thinPct: document.getElementById('al-thin').value, fees: fees }) });
+    toast(d.changes.length ? 'Saved: ' + d.changes.join('; ') : 'Saved (no change)'); alLoad(); if (window.load) load();
+  } catch (e) { toast('⚠ ' + e.message); }
+};
+function alRows() {
+  var q = document.getElementById('al-search').value.trim().toUpperCase(), f = document.getElementById('al-filter').value;
+  var rows = AL.rows.filter(function (r) { return (!AL_MKT || r.market === AL_MKT) && (!f || r.status === f) && (!q || r.sku.toUpperCase().indexOf(q) >= 0 || (r.part || '').indexOf(q) >= 0); });
+  if (AL_SORT.k) rows.sort(function (a, b) { var x = a[AL_SORT.k], y = b[AL_SORT.k]; if (AL_SORT.k === 'status') { x = RANK[x]; y = RANK[y]; }
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * AL_SORT.dir; });
+  else rows.sort(function (a, b) { return RANK[a.status] - RANK[b.status] || (a.profit == null ? a.profitBeforeCost : a.profit) - (b.profit == null ? b.profitBeforeCost : b.profit); });
+  return rows;
+}
+window.alRender = function () {
+  if (!AL) return;
+  var T = AL.totals, mk = AL_MKT || 'all', t = T[mk], card = function (l, v, s) { return '<div class="card"><div class="lbl">' + l + '</div><div class="val">' + v + '</div><div class="sub">' + s + '</div></div>'; };
+  document.getElementById('al-cards').innerHTML = card((AL_MKT ? AL_NAME[AL_MKT] : 'All marketplaces') + ': sold for', money(t.revenue), t.units + ' units · ' + t.listings + ' listings')
+    + card('Fees', money(t.fees), t.revenue ? Math.round(t.fees / t.revenue * 100) + '% of sales' : '') + card('Shipping', money(t.shipping), 'labels we paid')
+    + card('Product cost', money(t.cost), '+' + (AL.settings.importPct || 0) + '% import & container')
+    + card('Profit', '<span class="' + mcls(t.profit) + '">' + money(t.profit) + '</span>', (t.margin != null ? t.margin + '% margin · ' : '') + '🔴 ' + t.loss + ' · 🟡 ' + t.thin + ' · 🟢 ' + t.good)
+    + card('Totals check', AL.checkOk ? '✅ match' : '❌ mismatch', AL.checkOk ? 'rows add up to sales + labels' : 'tell Claude');
+  var n = [];
+  if (!AL_MKT) n.push('<div class="note">' + Object.keys(AL_NAME).map(function (m) { var x = T[m]; return '<b>' + AL_NAME[m] + '</b>: ' + x.listings + ' listings, profit <span class="' + mcls(x.profit) + '">' + money(x.profit) + '</span>' + (x.margin != null ? ' (' + x.margin + '%)' : '') + ' · 🔴 ' + x.loss; }).join(' &nbsp;|&nbsp; ') + '</div>');
+  if (t.noCostListings) n.push('<div class="note red">⚠ <b>' + t.noCostListings + ' listing(s) have no cost on file</b> (' + money(t.noCostRevenue) + ' sold). Their profit is <b>not counted</b> above. Fix: a price in SKU Mgr for the part #, or map the SKU to a part # (Reorder → 🔗 SKU Map). Filter “⚠ No cost on file”.</div>');
+  var est = AL.rows.filter(function (r) { return (!AL_MKT || r.market === AL_MKT) && r.feeSrc === 'estimate'; }).length;
+  if (est) n.push('<div class="note yellow">⚠ Fees on ' + est + ' listing(s) are <b>estimated</b> from the rates in “⚙ Costs &amp; fees” below (the marketplaces don\'t send us their fees yet). Amazon listings use Amazon\'s real fees once the Amazon keys are on the profit worker.</div>');
+  if (AL.unmatchedLabels.total > 0) n.push('<div class="note yellow"><details><summary>📦 ' + money(AL.unmatchedLabels.total) + ' of shipping labels are not on any listing above (shown here, not dropped)</summary><div class="muted" style="margin:6px 0">A store we don\'t list here, or a SKU with no sales in these days.</div>'
+    + AL.unmatchedLabels.list.slice(0, 60).map(function (x) { return '<div>' + esc(x.what) + ': ' + money(x.cost) + '</div>'; }).join('') + '</details></div>');
+  var wk = Object.keys(AL_NAME).map(function (m) { var w = AL.weeks[m] || {}; return AL_NAME[m] + ' ' + (w.from ? esc(w.from) + ' → ' + esc(w.to || '') : 'no sales report yet'); }).join(' · ');
+  n.push('<div class="note">ℹ Sales come from each marketplace\'s weekly sales report (weeks starting since ' + esc(AL.since) + '): ' + wk + '. Shipping = the labels we paid (Pack &amp; Ship); one box with several items is shared out by quantity.</div>');
+  document.getElementById('al-notes').innerHTML = n.join('');
+  var rows = alRows(), h = '';
+  rows.forEach(function (r) {
+    var s = STATUS[r.status];
+    h += '<tr class="row ' + s[0] + '" data-key="' + esc(r.key) + '" onclick="alToggle(this.dataset.key)"><td class="l st"><span class="pill ' + s[0] + '">' + s[1] + '</span></td>'
+      + '<td class="l">' + AL_NAME[r.market] + (r.market === 'amazon' ? '<div class="muted">' + (r.fba ? 'FBA' : 'FBM') + '</div>' : '') + '</td>'
+      + '<td class="l sku"><b class="mono">' + esc(r.sku) + '</b>' + (r.part && r.part !== r.sku.toUpperCase() ? ' <span class="muted">→ ' + esc(r.part) + '</span>' : '')
+      + (r.flags.filter(function (x) { return x !== 'fees estimated'; }).length ? '<div class="warn">⚠ ' + esc(r.flags.filter(function (x) { return x !== 'fees estimated'; }).join(' · ')) + '</div>' : '') + '</td>'
+      + '<td class="num">' + r.units + '</td><td class="num' + mcls(r.revenue) + '">' + money(r.revenue) + '</td>'
+      + '<td class="num">' + money(r.fees) + (r.feeSrc === 'estimate' ? '<div class="muted">est.</div>' : '') + '</td><td class="num">' + money(r.shipping) + '</td>'
+      + '<td class="num">' + (r.cost == null ? '<span class="warn">⚠ no cost</span>' : money(r.cost)) + '</td>'
+      + '<td class="num' + mcls(r.profit) + '"><b>' + (r.profit == null ? '<span class="warn">not counted</span>' : money(r.profit)) + '</b></td>'
+      + '<td class="num' + mcls(r.perUnit) + '">' + money(r.perUnit) + '</td><td class="num' + mcls(r.margin) + '">' + (r.margin == null ? '—' : r.margin + '%') + '</td></tr>';
+    if (AL_OPEN === r.key) h += '<tr class="detail"><td colspan="11">' + alDetail(r) + '</td></tr>';
+  });
+  if (!rows.length) h = '<tr><td colspan="11" class="l muted">' + (AL.rows.length ? 'No listings match.' : 'No sales saved for these days yet.') + '</td></tr>';
+  document.getElementById('al-body').innerHTML = h;
+  var f = { n: rows.length, units: 0, revenue: 0, fees: 0, shipping: 0, cost: 0, profit: 0, nc: 0, ncRev: 0 };
+  rows.forEach(function (r) { f.units += r.units; f.revenue += r.revenue; f.fees += r.fees; f.shipping += r.shipping; if (r.profit == null) { f.nc++; f.ncRev += r.revenue; } else { f.cost += r.cost; f.profit += r.profit; } });
+  var r2 = function (v) { return Math.round(v * 100) / 100; };
+  document.getElementById('al-foot').innerHTML = '<tr><td class="l" colspan="3">Total of ' + f.n + ' row(s) shown' + (f.nc ? ' <span class="warn">(' + f.nc + ' with no cost: not in Profit)</span>' : '') + '</td><td class="num">' + f.units + '</td>'
+    + '<td class="num">' + money(r2(f.revenue)) + '</td><td class="num">' + money(r2(f.fees)) + '</td><td class="num">' + money(r2(f.shipping)) + '</td><td class="num">' + money(r2(f.cost)) + '</td>'
+    + '<td class="num' + mcls(f.profit) + '">' + money(r2(f.profit)) + '</td><td></td><td class="num">' + (f.revenue - f.ncRev > 0 ? Math.round(f.profit / (f.revenue - f.ncRev) * 1000) / 10 + '%' : '—') + '</td></tr>';
+  document.querySelectorAll('#al-table thead th').forEach(function (th) { th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (AL_SORT.k === th.dataset.k ? (AL_SORT.dir > 0 ? ' ▲' : ' ▼') : ''); });
+};
+function alDetail(r) {
+  var fs = AL.settings.fees[r.market] || {}, imp = AL.settings.importPct || 0;
+  var fee = r.feeSrc === 'estimate' ? fs.pct + '% of ' + money(r.revenue) + (fs.perUnit ? ' + ' + r.units + ' × ' + money(fs.perUnit) : '') + (r.fba && fs.fbaPerUnit ? ' + ' + r.units + ' × ' + money(fs.fbaPerUnit) + ' FBA fee' : '') + ' (estimated)' : 'Amazon\'s real fees per unit × ' + r.units;
+  var cost = r.cost == null ? '⚠ ' + esc(r.flags.join(' · ')) : r.units + ' units × ' + r.pack + ' pieces × $' + (+r.costPerPiece).toFixed(4) + ' (' + esc(r.costSrc) + ')' + (imp ? ' × ' + (1 + imp / 100).toFixed(3) + ' (+' + imp + '% import & container)' : '');
+  var per = function (v) { return r.units > 0 && v != null ? ' <span class="muted">(' + money(Math.round(v / r.units * 100) / 100) + ' / unit)</span>' : ''; };
+  return '<div class="kv" style="max-width:860px">'
+    + '<div>Sold for (' + r.units + ' units)</div><div>' + money(r.revenue) + per(r.revenue) + '</div>'
+    + '<div>− Fees: ' + fee + '</div><div>' + money(r.fees) + per(r.fees) + '</div>'
+    + '<div>− Shipping: ' + (r.labels ? r.labels + ' label share(s) we paid' : r.fba ? 'FBA (in the FBA fee)' : '⚠ no label found') + '</div><div>' + money(r.shipping) + per(r.shipping) + '</div>'
+    + '<div>− Product cost: ' + cost + '</div><div>' + (r.cost == null ? '—' : money(r.cost) + per(r.cost)) + '</div>'
+    + '<div><b>= Profit</b></div><div><b class="' + mcls(r.profit) + '">' + (r.profit == null ? 'not counted' : money(r.profit) + per(r.profit)) + '</b></div></div>'
+    + (r.market === 'amazon' ? '<div class="muted" style="margin-top:8px">To try a new price for this listing: tab 💲 Change prices.</div>' : '');
+}
+window.alToggle = function (key) { AL_OPEN = AL_OPEN === key ? null : key; alRender(); };
+document.querySelectorAll('#al-table thead th').forEach(function (th) { th.addEventListener('click', function () { var k = th.dataset.k;
+  if (AL_SORT.k === k) { if (AL_SORT.dir === 1) AL_SORT.dir = -1; else AL_SORT.k = null; } else { AL_SORT.k = k; AL_SORT.dir = 1; } alRender(); }); });
+
 window.pfTab = function (t) {
   document.getElementById('pf-app').classList.toggle('pf-wide', t === 'price');
   if (t === 'sdwa') document.getElementById('pf-app').classList.add('pf-wide'); // 🚰 the drinking-water tab uses the full width too
@@ -719,14 +864,23 @@ function pxCheckHtml(g) {
   return c.bad.map(function (x) { return '<div class="px-bad">❌ ' + esc(x) + '</div>'; }).join('') + c.warn.map(function (x) { return '<div class="px-warn">⚠ ' + esc(x) + '</div>'; }).join('') + c.ok.map(function (x) { return '<div class="px-ok">' + esc(x) + '</div>'; }).join('') + hold;
 }
 function pxVals(g, f) { var v = g.rows.map(function (r) { return f(r); }), s = {}; v.forEach(function (x) { s[x == null ? '—' : pxN(x)] = 1; }); return Object.keys(s).join(' / '); }
+// 💡 / ⬆ buttons of one ASIN — redrawn as soon as a new Max is typed, so "(Max)" always uses the Max in the box
+function pxSugsHtml(g) {
+  if (!pxGReady(g)) return '';
+  var k = esc(JSON.stringify(g.key)), pct = pxPct(), e99 = (document.getElementById('px-99') || {}).checked, sg = pxSuggest(g, pct, e99), st = pxSuggest(g, PX_STEP, e99);
+  return (sg ? '<button type="button" class="btn px-sug" title="The price now + ' + pct + '%' + (sg.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ')">💡 ' + pxN(sg.price) + (sg.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '')
+    + (st ? '<button type="button" class="btn px-step" title="The price now + ' + PX_STEP + '%' + (st.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ',PX_STEP)">⬆ +' + PX_STEP + '% ' + pxN(st.price) + (st.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '');
+}
 window.pxRender = function () {
   var L = pxRows(), pages = Math.max(1, Math.ceil(L.length / PX_PER)); if (pxPage >= pages) pxPage = pages - 1;
   var P = L.slice(pxPage * PX_PER, pxPage * PX_PER + PX_PER), pct = pxPct(), e99 = (document.getElementById('px-99') || {}).checked;
   document.getElementById('px-pageinfo').textContent = L.length + ' ASIN' + (L.length === 1 ? '' : 's') + ' · page ' + (pxPage + 1) + ' of ' + pages;
   if (!PX) return;
   document.getElementById('px-body').innerHTML = !P.length ? '<tr><td colspan="8" class="l muted">' + (PX.rows.length ? 'No listing matches.' : 'Tap ↻ Load Amazon listings.') + '</td></tr>' : P.map(function (g) {
-    var e = PXE[g.key] || {}, rf = PXREF[g.asin], k = esc(JSON.stringify(g.key)), ready = pxGReady(g), sg = ready ? pxSuggest(g, pct, e99) : null, st = ready ? pxSuggest(g, PX_STEP, e99) : null, id = esc(g.key.replace(/[^A-Za-z0-9]/g, '_'));
-    var inp = function (f, v) { return '<input type="number" step="0.01" min="0" id="px-in-' + f + '-' + id + '" value="' + esc(v == null ? '' : v) + '" oninput="pxEdit(' + k + ',\'' + f + '\',this.value)">'; };
+    var e = PXE[g.key] || {}, rf = PXREF[g.asin], k = esc(JSON.stringify(g.key)), ready = pxGReady(g), id = esc(g.key.replace(/[^A-Za-z0-9]/g, '_'));
+    // an empty min / max box shows the listing's number now (grey), so it's clear typing there changes it
+    var ph = function (f) { if (!ready || (f !== 'min' && f !== 'max')) return ''; var v = g.rows.map(function (r) { return r.info[f]; }).filter(function (x) { return x != null; }); return v.length ? ' placeholder="now ' + esc(v.map(function (x) { return (+x).toFixed(2); }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(' / ')) + '"' : ' placeholder="none"'; };
+    var inp = function (f, v) { return '<input type="number" step="0.01" min="0" id="px-in-' + f + '-' + id + '" value="' + esc(v == null ? '' : v) + '"' + ph(f) + ' oninput="pxEdit(' + k + ',\'' + f + '\',this.value)">'; };
     var bizShown = e.business !== '' && e.business != null ? e.business : (e.price !== '' && e.price != null && pxGHasBiz(g) ? pxR2(+e.price - PX_BIZ_GAP).toFixed(2) : '');
     var sold = g.rows.map(function (r) { var pr = pxProfitOf(r.sku); return pr ? pr.units + ' · <span class="' + mcls(pr.perUnit) + '">' + money(pr.perUnit) + '</span>' : ''; }).filter(Boolean).join('<br>');
     var vals = function (lbl, f) { return '<div class="px-sub">' + lbl + ' <b>' + (ready ? pxVals(g, f) : '…') + '</b></div>'; };
@@ -736,8 +890,7 @@ window.pxRender = function () {
       + '<td class="num"><b style="font-size:14px">' + pxVals(g, function (r) { return r.price; }) + '</b>' + vals('business', function (r) { return r.info.business; }) + vals('min', function (r) { return r.info.min; }) + vals('max', function (r) { return r.info.max; }) + '</td>'
       + '<td class="num"><div class="px-sub">was · threshold <b>' + (rf ? pxN(rf.was) + ' · ' + pxN(rf.cpt) : '—') + '</b></div><div class="px-sub">sold · profit/unit</div>' + (sold ? '<div class="px-sub">' + sold + '</div>' : '<div class="px-sub">—</div>') + '</td>'
       + '<td class="l">' + pxLastHtml(g) + '</td>'
-      + '<td class="l px-btns" style="min-width:150px">' + (sg ? '<button type="button" class="btn px-sug" title="The price now + ' + pct + '%' + (sg.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ')">💡 ' + pxN(sg.price) + (sg.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '')
-        + (st ? '<button type="button" class="btn px-step" title="The price now + ' + PX_STEP + '%' + (st.capped ? ' — stopped at the Maximum' : '') + '" onclick="pxUseSuggest(' + k + ',PX_STEP)">⬆ +' + PX_STEP + '% ' + pxN(st.price) + (st.capped ? ' <span class="px-warn">(Max)</span>' : '') + '</button>' : '') + inp('price', e.price) + '</td>'
+      + '<td class="l px-btns" style="min-width:150px"><span id="px-sugs-' + id + '">' + pxSugsHtml(g) + '</span>' + inp('price', e.price) + '</td>'
       + '<td class="l"><span class="px-lbl">business' + (pxGHasBiz(g) && (e.business === '' || e.business == null) ? ' (auto −$0.03)' : '') + '</span>' + inp('business', bizShown) + '<span class="px-lbl">min</span>' + inp('min', e.min) + '<span class="px-lbl">max</span>' + inp('max', e.max) + '</td>'
       + '<td class="msg" id="px-msg-' + id + '">' + pxCheckHtml(g) + '</td></tr>';
   }).join('');
@@ -752,6 +905,7 @@ window.pxEdit = function (key, f, v) {
   g.rows.forEach(function (r) { delete PXRES[r.sku]; });
   if (v !== '') { PXTICK[key] = true; var ck = document.getElementById('px-ck-' + key.replace(/[^A-Za-z0-9]/g, '_')); if (ck) ck.checked = true; }
   pxRedrawRow(g);
+  if (f === 'max') { var sb = document.getElementById('px-sugs-' + key.replace(/[^A-Za-z0-9]/g, '_')); if (sb) sb.innerHTML = pxSugsHtml(g); }
 };
 window.pxUseSuggest = function (key, pct) {
   var g = PX.groups.find(function (x) { return x.key === key; }), sg = g && pxSuggest(g, pct || pxPct(), (document.getElementById('px-99') || {}).checked); if (!sg) return;

@@ -20,9 +20,12 @@
 //   • Orders API getOrders → profit_amazon_orders (FBA or FBM, and which
 //     orders have no fees posted yet — shown as "fees pending").
 //   • profit.html reads /profit/summary, /profit/orders, /profit/try-price.
+//   • /profit/all: profit per listing on EVERY marketplace (Amazon, eBay, Walmart, Shopify) from data the main
+//     worker already saves (weekly sales per SKU, label costs, SKU Mgr price per piece) — see all.js.
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { parseFinancialEvents, buildProfit, partForSku, baseOf, packOf, costPerPiece, tryPrice } from './calc.js';
+import { buildAll, skuMgrPrices, MARKETS, DEFAULT_FEES } from './all.js';
 
 const SP = 'https://sellingpartnerapi-na.amazon.com';
 const CRED_SESSION_ROLLING_MINUTES = 60; // same as the main worker
@@ -117,6 +120,10 @@ async function loadSettings(env) {
   const t = await getSetting(env, 'thin_pct'); if (t != null && !isNaN(+t)) s.thinPct = +t;
   const b = await getSetting(env, 'cost_basis'); if (['unit', 'landed', 'batch'].includes(b)) s.costBasis = b;
   s.costBasisChosen = b != null; s.thinPctChosen = t != null;
+  // 🌐 every marketplace: import & container % on top of the SKU Mgr cost, and each marketplace's fee rates
+  const ip = await getSetting(env, 'import_pct'); s.importPct = ip != null && !isNaN(+ip) ? +ip : 0; s.importPctChosen = ip != null;
+  let mf = null; try { mf = JSON.parse((await getSetting(env, 'market_fees')) || 'null'); } catch (_) {}
+  s.fees = {}; MARKETS.forEach(m => { s.fees[m] = Object.assign({}, DEFAULT_FEES[m], (mf && mf[m]) || {}); }); s.feesChosen = !!mf;
   return s;
 }
 
@@ -405,8 +412,57 @@ async function routeSettings(request, env, origin, s) {
     if (!['unit', 'landed', 'batch'].includes(b.costBasis)) return json({ ok: false, error: 'Cost basis must be unit, landed or batch' }, 400, origin);
     if (b.costBasis !== before.costBasis || !before.costBasisChosen) { await setSetting(env, 'cost_basis', b.costBasis, who(s)); changes.push(`cost basis ${before.costBasis} → ${b.costBasis}`); }
   }
+  if (b.importPct != null) {
+    const ip = +b.importPct;
+    if (!(ip >= 0 && ip <= 300)) return json({ ok: false, error: 'Import & container % must be 0–300' }, 400, origin);
+    if (ip !== before.importPct || !before.importPctChosen) { await setSetting(env, 'import_pct', ip, who(s)); changes.push(`import & container ${before.importPct}% → ${ip}%`); }
+  }
+  if (b.fees != null) {
+    const nf = {}, said = [];
+    for (const m of MARKETS) {
+      const f = (b.fees || {})[m] || {}, o = before.fees[m]; nf[m] = {};
+      for (const k of Object.keys(DEFAULT_FEES[m])) {
+        const v = f[k] != null && f[k] !== '' ? +f[k] : o[k];
+        if (!(v >= 0 && v <= (k === 'pct' ? 60 : 100))) return json({ ok: false, error: `${m} ${k} must be ${k === 'pct' ? '0–60 %' : '$0–$100'}` }, 400, origin);
+        nf[m][k] = v; if (v !== o[k]) said.push(`${m} ${k} ${o[k]} → ${v}`);
+      }
+    }
+    if (said.length || !before.feesChosen) { await setSetting(env, 'market_fees', JSON.stringify(nf), who(s)); if (said.length) changes.push('fees: ' + said.join(', ')); }
+  }
   if (changes.length) await log(env, who(s), 'settings', changes.join('; '));
   return json({ ok: true, settings: await loadSettings(env), changes }, 200, origin);
+}
+// 🌐 GET /profit/all?days=30 — profit per listing on every marketplace (read-only: reads saved data, writes nothing).
+async function routeAll(url, env, origin) {
+  const days = Math.min(365, Math.max(7, parseInt(url.searchParams.get('days')) || 30));
+  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const q = (sql, b) => all(env, sql, b).catch(() => []);
+  // Sales per listing: the weekly sales reports the main worker saves (weeks that start inside the days).
+  const src = { amazon: ['amazon_sales_weekly', 'ordered_product_sales'], ebay: ['ebay_sales_weekly', 'sales_amount'], walmart: ['walmart_sales_weekly', 'sales_amount'], shopify: ['shopify_sales_weekly', 'sales_amount'] };
+  const sales = [], weeks = {};
+  for (const m of MARKETS) {
+    const [t, col] = src[m];
+    for (const r of await q(`SELECT sku, SUM(units_ordered) AS u, SUM(${col}) AS rev FROM ${t} WHERE period_start >= ? GROUP BY sku`, [since]))
+      if ((+r.u || 0) !== 0 || (+r.rev || 0) !== 0) sales.push({ market: m, sku: r.sku, units: +r.u || 0, revenue: +r.rev || 0 });
+    const w = (await q(`SELECT MIN(period_start) AS a, MAX(period_end) AS b, MAX(period_start) AS c FROM ${t} WHERE period_start >= ?`, [since]))[0] || {};
+    weeks[m] = { from: w.a || null, to: w.b || w.c || null };
+  }
+  // Shipping labels we paid in the days — each tracking # once.
+  const labels = (await q(`SELECT UPPER(TRIM(tracking)) AS t, MAX(channel) AS channel, MAX(order_num) AS o, MAX(label_cost) AS c, MAX(line_items) AS li
+    FROM ship_manifest_log WHERE date >= ? AND label_cost > 0 GROUP BY 1`, [since])).map(r => {
+    let items = []; try { items = JSON.parse(r.li || '[]'); } catch (_) {}
+    return { channel: r.channel, order: r.o, cost: +r.c || 0, items: Array.isArray(items) ? items : [] };
+  });
+  const priceOf = skuMgrPrices(await q("SELECT part_num, price, updated_at FROM master_list WHERE price > 0 AND part_num != ''"));
+  const alias = {}; (await q('SELECT raw, part FROM reorder_alias')).forEach(r => { alias[String(r.raw || '').trim().toUpperCase()] = r.part; });
+  const fba = new Set((await q('SELECT sku FROM fba_catalog')).map(r => String(r.sku || '').trim().toUpperCase()));
+  // Amazon's real fees, when this worker has pulled them (needs its Amazon keys).
+  const amazonActual = {};
+  (await q(`SELECT sku, SUM(CASE WHEN kind = 'S' THEN qty ELSE 0 END) AS u, SUM(referral_fee + fba_fee + other_fees) AS f FROM profit_amazon_order_fees WHERE posted_date >= ? GROUP BY sku`, [since]))
+    .forEach(r => { if (+r.u > 0) amazonActual[String(r.sku).trim()] = { units: +r.u, fees: +r.f || 0 }; });
+  const settings = await loadSettings(env);
+  const res = buildAll({ sales, labels, priceOf, alias, fba, amazonActual, settings });
+  return json({ ok: true, days, since, weeks, ...res, settingsSaved: settings }, 200, origin);
 }
 async function routeSync(request, env, origin, s) {
   const b = await request.json().catch(() => ({}));
@@ -446,6 +502,7 @@ export default {
       if (!s.roles.includes('mgmt')) return json({ ok: false, error: 'Management access required' }, 403, origin);
       await ensureTables(env);
       const p = url.pathname.replace(/\/+$/, '');
+      if (p === '/profit/all' && request.method === 'GET') return await routeAll(url, env, origin);
       if (p === '/profit/summary' && request.method === 'GET') return await routeSummary(url, env, origin);
       if (p === '/profit/orders' && request.method === 'GET') return await routeOrders(url, env, origin);
       if (p === '/profit/try-price' && request.method === 'POST') return await routeTryPrice(request, env, origin);
